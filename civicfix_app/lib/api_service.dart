@@ -8,7 +8,7 @@ import 'package:geocoding/geocoding.dart';
 // If testing on a REAL Android phone later, replace with your computer's
 // local IP address (e.g. http://192.168.1.5:8000) since the phone can't
 // reach "127.0.0.1" (that just means "this device itself" to the phone).
-const String baseUrl = 'http://127.0.0.1:8000';
+const String baseUrl = 'https://civicfix-ai-weos.onrender.com';
 
 class AppUser {
   final String id;
@@ -232,6 +232,56 @@ class ApiService {
     } else {
       throw Exception(data['detail'] ?? 'Login failed');
     }
+  }
+
+  static Future<String> forgotPassword({required String email}) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/auth/forgot-password'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email}),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) {
+      return data['message'] as String;
+    }
+    throw Exception(data['detail'] ?? 'Could not send password reset code');
+  }
+
+  static Future<String> verifyPasswordResetOtp({
+    required String email,
+    required String otp,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/auth/verify-password-reset-otp'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email, 'otp': otp}),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) {
+      return data['reset_token'] as String;
+    }
+    throw Exception(data['detail'] ?? 'Could not verify password reset code');
+  }
+
+  static Future<String> resetPassword({
+    required String email,
+    required String resetToken,
+    required String newPassword,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/auth/reset-password'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'email': email,
+        'reset_token': resetToken,
+        'new_password': newPassword,
+      }),
+    );
+    final data = jsonDecode(response.body);
+    if (response.statusCode == 200) {
+      return data['message'] as String;
+    }
+    throw Exception(data['detail'] ?? 'Could not reset password');
   }
 
   static void logout() {

@@ -286,6 +286,26 @@ class _LoginScreenState extends State<LoginScreen> {
                 icon: Icons.lock_outline,
                 obscureText: true,
               ),
+              if (!_isRegisterMode)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _loading
+                        ? null
+                        : () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const ForgotPasswordScreen(),
+                              ),
+                            ),
+                    child: const Text(
+                      'Forgot Password?',
+                      style: TextStyle(
+                        color: kPrimaryGreen,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
 
               if (_errorText != null) ...[
                 const SizedBox(height: 14),
@@ -382,6 +402,229 @@ class _LoginScreenState extends State<LoginScreen> {
       MaterialPageRoute(builder: (_) => const HomeScreen()),
     );
   }
+}
+
+// ================= FORGOT PASSWORD =================
+class ForgotPasswordScreen extends StatefulWidget {
+  const ForgotPasswordScreen({super.key});
+
+  @override
+  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+}
+
+class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+  final _emailController = TextEditingController();
+  final _otpController = TextEditingController();
+  final _newPasswordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
+
+  int _step = 0;
+  bool _loading = false;
+  String? _resetToken;
+  String? _errorText;
+  String? _infoText;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _otpController.dispose();
+    _newPasswordController.dispose();
+    _confirmPasswordController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendOtp() async {
+    final email = _emailController.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _errorText = 'Enter your registered email address.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _errorText = null;
+      _infoText = null;
+    });
+    try {
+      final message = await ApiService.forgotPassword(email: email);
+      if (!mounted) return;
+      setState(() {
+        _step = 1;
+        _infoText = message;
+      });
+    } catch (e) {
+      setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _verifyOtp() async {
+    final otp = _otpController.text.trim();
+    if (!RegExp(r'^\d{6}$').hasMatch(otp)) {
+      setState(() => _errorText = 'Enter the 6-digit code from your email.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _errorText = null;
+      _infoText = null;
+    });
+    try {
+      final token = await ApiService.verifyPasswordResetOtp(
+        email: _emailController.text.trim(),
+        otp: otp,
+      );
+      if (!mounted) return;
+      setState(() {
+        _resetToken = token;
+        _step = 2;
+      });
+    } catch (e) {
+      setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _setNewPassword() async {
+    final password = _newPasswordController.text;
+    if (password.length < 8) {
+      setState(() => _errorText = 'Password must be at least 8 characters long.');
+      return;
+    }
+    if (password != _confirmPasswordController.text) {
+      setState(() => _errorText = 'Passwords do not match.');
+      return;
+    }
+    if (_resetToken == null) {
+      setState(() => _errorText = 'Your reset session expired. Please request a new code.');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _errorText = null;
+    });
+    try {
+      final message = await ApiService.resetPassword(
+        email: _emailController.text.trim(),
+        resetToken: _resetToken!,
+        newPassword: password,
+      );
+      if (!mounted) return;
+      setState(() {
+        _step = 3;
+        _infoText = message;
+      });
+    } catch (e) {
+      setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final titles = ['Reset Password', 'Verify Reset Code', 'Choose New Password', 'Password Updated'];
+    final subtitles = [
+      'Enter your email and we will send a reset code.',
+      'Enter the 6-digit code sent to your email.',
+      'Use at least 8 characters for your new password.',
+      'Your password has been changed successfully.',
+    ];
+    return Scaffold(
+      backgroundColor: kBackground,
+      appBar: AppBar(
+        backgroundColor: kBackground,
+        elevation: 0,
+        iconTheme: const IconThemeData(color: kTextDark),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 24),
+              Icon(_step == 3 ? Icons.check_circle_outline : Icons.lock_reset_outlined,
+                  color: kPrimaryGreen, size: 54),
+              const SizedBox(height: 18),
+              Text(titles[_step],
+                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kTextDark)),
+              const SizedBox(height: 8),
+              Text(subtitles[_step], style: const TextStyle(fontSize: 15, color: kTextGrey)),
+              const SizedBox(height: 30),
+              if (_step == 0) _emailField(),
+              if (_step == 1) _otpField(),
+              if (_step == 2) ...[_passwordField(_newPasswordController, 'New Password'), const SizedBox(height: 14), _passwordField(_confirmPasswordController, 'Confirm Password')],
+              if (_infoText != null) ...[
+                const SizedBox(height: 14),
+                Text(_infoText!, style: const TextStyle(color: kPrimaryGreen, fontSize: 13)),
+              ],
+              if (_errorText != null) ...[
+                const SizedBox(height: 14),
+                Text(_errorText!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+              ],
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 52,
+                child: ElevatedButton(
+                  onPressed: _loading || _step == 3
+                      ? (_step == 3 ? () => Navigator.of(context).popUntil((route) => route.isFirst) : null)
+                      : (_step == 0 ? _sendOtp : _step == 1 ? _verifyOtp : _setNewPassword),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kPrimaryGreen,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: kPrimaryGreen.withOpacity(0.6),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    elevation: 0,
+                  ),
+                  child: _loading
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
+                      : Text(_step == 0 ? 'Send Reset Code' : _step == 1 ? 'Verify Code' : _step == 2 ? 'Update Password' : 'Back to Login',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              if (_step == 1)
+                Center(
+                  child: TextButton(
+                    onPressed: _loading ? null : _sendOtp,
+                    child: const Text('Resend code', style: TextStyle(color: kPrimaryGreen, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emailField() => TextField(
+        controller: _emailController,
+        keyboardType: TextInputType.emailAddress,
+        decoration: _decoration('Email', Icons.email_outlined),
+      );
+
+  Widget _otpField() => TextField(
+        controller: _otpController,
+        keyboardType: TextInputType.number,
+        maxLength: 6,
+        decoration: _decoration('6-digit reset code', Icons.pin_outlined),
+      );
+
+  Widget _passwordField(TextEditingController controller, String label) => TextField(
+        controller: controller,
+        obscureText: true,
+        decoration: _decoration(label, Icons.lock_outline),
+      );
+
+  InputDecoration _decoration(String label, IconData icon) => InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, color: kTextGrey),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+      );
 }
 
 // ================= OTP VERIFICATION SCREEN =================

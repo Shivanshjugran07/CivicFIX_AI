@@ -55,3 +55,15 @@ duplicate is detected. Neither internal field is added to existing responses.
 
 Municipality client calls must now include `Authorization: Bearer <staff JWT>`
 for protected endpoints.
+
+## Password reset
+
+The password reset flow uses the existing SMTP configuration:
+
+1. `POST /auth/forgot-password` with `{ "email": "..." }` always returns a
+   generic response to avoid account enumeration.
+2. `POST /auth/verify-password-reset-otp` with email and the six-digit code
+   returns a one-time `reset_token`.
+3. `POST /auth/reset-password` with email, reset token, and `new_password`
+   changes the bcrypt password hash. Both the OTP and reset token expire after
+   10 minutes and are cleared once used.

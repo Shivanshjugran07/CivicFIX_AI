@@ -1,6 +1,7 @@
 import os
 import uuid
 import random
+import secrets
 import smtplib
 import math
 import logging
@@ -155,6 +156,10 @@ class UserDB(Base):
     otp_expires_at = Column(DateTime, nullable=True)
     fcm_token = Column(String, nullable=True)
     role = Column(String, nullable=False, default="citizen")
+    password_reset_otp_hash = Column(String, nullable=True)
+    password_reset_otp_expires_at = Column(DateTime, nullable=True)
+    password_reset_token_hash = Column(String, nullable=True)
+    password_reset_token_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -182,6 +187,11 @@ def generate_otp() -> str:
     return f"{random.randint(0, 999999):06d}"
 
 
+def generate_secure_otp() -> str:
+    """Cryptographically secure six-digit OTP for password resets."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
 def send_otp_email(to_email: str, otp_code: str):
     if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
         raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD are not configured")
@@ -198,6 +208,25 @@ def send_otp_email(to_email: str, otp_code: str):
     msg["From"] = SMTP_EMAIL
     msg["To"] = to_email
 
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
+        server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
+
+
+def send_password_reset_otp_email(to_email: str, otp_code: str):
+    """Send a reset-specific OTP through the same configured SMTP account."""
+    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
+        raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD are not configured")
+    msg = MIMEText(
+        "Hi,\n\n"
+        f"Your CivicFix AI password reset code is: {otp_code}\n\n"
+        "This code expires in 10 minutes. If you did not request a password "
+        "reset, you can safely ignore this email.\n\n- CivicFix AI Team"
+    )
+    msg["Subject"] = "Your CivicFix AI Password Reset Code"
+    msg["From"] = SMTP_EMAIL
+    msg["To"] = to_email
     with smtplib.SMTP("smtp.gmail.com", 587) as server:
         server.starttls()
         server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
@@ -454,6 +483,21 @@ class ResendOtp(BaseModel):
     email: str
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class PasswordResetOtpVerify(BaseModel):
+    email: str
+    otp: str
+
+
+class PasswordResetConfirm(BaseModel):
+    email: str
+    reset_token: str
+    new_password: str
+
+
 class FcmTokenUpdate(BaseModel):
     fcm_token: str
 
@@ -705,6 +749,87 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
         message="OTP sent to your email. Please verify to complete login.",
         email=user.email,
     )
+
+
+PASSWORD_RESET_REQUEST_MESSAGE = (
+    "If an account exists for this email, a password reset code has been sent."
+)
+
+
+@app.post("/auth/forgot-password", response_model=RegisterResponse)
+def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    """Issue a reset OTP without revealing whether the email is registered."""
+    email = payload.email.strip().lower()
+    user = db.query(UserDB).filter(UserDB.email == email).first()
+    if user and user.is_verified:
+        otp_code = generate_secure_otp()
+        user.password_reset_otp_hash = hash_password(otp_code)
+        user.password_reset_otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
+        # Invalidate any reset session issued before this request.
+        user.password_reset_token_hash = None
+        user.password_reset_token_expires_at = None
+        db.commit()
+        try:
+            send_password_reset_otp_email(user.email, otp_code)
+        except Exception as exc:
+            # Keep the external response generic so an SMTP failure does not
+            # expose account existence. Operators still receive useful logs.
+            logger.error("Password reset email could not be sent: %s", exc)
+
+    return RegisterResponse(message=PASSWORD_RESET_REQUEST_MESSAGE, email=email)
+
+
+@app.post("/auth/verify-password-reset-otp")
+def verify_password_reset_otp(
+    payload: PasswordResetOtpVerify, db: Session = Depends(get_db)
+):
+    """Consume a reset OTP and issue a short-lived, one-time reset token."""
+    email = payload.email.strip().lower()
+    user = db.query(UserDB).filter(UserDB.email == email).first()
+    invalid_code = HTTPException(status_code=400, detail="Invalid or expired password reset code")
+    if (
+        not user
+        or not user.password_reset_otp_hash
+        or not user.password_reset_otp_expires_at
+        or datetime.utcnow() > user.password_reset_otp_expires_at
+        or not payload.otp.isdigit()
+        or len(payload.otp) != 6
+        or not verify_password(payload.otp, user.password_reset_otp_hash)
+    ):
+        raise invalid_code
+
+    reset_token = secrets.token_urlsafe(32)
+    user.password_reset_otp_hash = None
+    user.password_reset_otp_expires_at = None
+    user.password_reset_token_hash = hash_password(reset_token)
+    user.password_reset_token_expires_at = datetime.utcnow() + timedelta(minutes=10)
+    db.commit()
+    return {"message": "Code verified. You can now set a new password.", "reset_token": reset_token}
+
+
+@app.post("/auth/reset-password")
+def reset_password(payload: PasswordResetConfirm, db: Session = Depends(get_db)):
+    """Set a new password using a verified, one-time password reset token."""
+    if len(payload.new_password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters long")
+    email = payload.email.strip().lower()
+    user = db.query(UserDB).filter(UserDB.email == email).first()
+    if (
+        not user
+        or not user.password_reset_token_hash
+        or not user.password_reset_token_expires_at
+        or datetime.utcnow() > user.password_reset_token_expires_at
+        or not verify_password(payload.reset_token, user.password_reset_token_hash)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset session")
+
+    user.hashed_password = hash_password(payload.new_password)
+    user.password_reset_token_hash = None
+    user.password_reset_token_expires_at = None
+    user.password_reset_otp_hash = None
+    user.password_reset_otp_expires_at = None
+    db.commit()
+    return {"message": "Password reset successfully. Please log in with your new password."}
 
 
 @app.get("/auth/me", response_model=UserOut)
