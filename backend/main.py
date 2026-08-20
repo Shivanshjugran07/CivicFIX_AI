@@ -1,0 +1,1168 @@
+import os
+import uuid
+import random
+import smtplib
+import math
+import logging
+from email.mime.text import MIMEText
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+from typing import Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import OAuth2PasswordBearer
+from pydantic import BaseModel
+from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, create_engine, text
+from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from ultralytics import YOLO
+from PIL import Image
+import imagehash
+import io
+import requests
+
+from passlib.context import CryptContext
+from jose import JWTError, jwt
+
+import firebase_admin
+from firebase_admin import credentials, messaging
+
+# ---------------- Load environment variables ----------------
+load_dotenv()
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
+logger = logging.getLogger("civicfix")
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
+SMTP_EMAIL = os.getenv("SMTP_EMAIL")
+SMTP_APP_PASSWORD = os.getenv("SMTP_APP_PASSWORD")
+APP_ENV = os.getenv("APP_ENV", "development").lower()
+INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "complaint-images")
+SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "false").lower() == "true"
+
+if not DATABASE_URL:
+    raise RuntimeError(
+        "DATABASE_URL not found. Make sure you created a .env file in the "
+        "backend folder with a Supabase connection string, e.g. "
+        "DATABASE_URL=postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres"
+    )
+
+if not JWT_SECRET_KEY:
+    raise RuntimeError(
+        "JWT_SECRET_KEY not found. Add a line to your .env file like: "
+        "JWT_SECRET_KEY=some-long-random-string-here"
+    )
+
+JWT_ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # token stays valid for 7 days
+
+# Supabase provides standard PostgreSQL URLs. Keep compatibility with legacy
+# postgres:// URLs while explicitly selecting psycopg2 for SQLAlchemy.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg2://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+
+cors_origins_raw = os.getenv("CORS_ORIGINS", "").strip()
+if cors_origins_raw:
+    CORS_ORIGINS = [origin.strip() for origin in cors_origins_raw.split(",") if origin.strip()]
+elif APP_ENV == "development":
+    CORS_ORIGINS = ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:5173"]
+else:
+    raise RuntimeError("CORS_ORIGINS must be set in production")
+
+# ---------------- Database setup ----------------
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "5")),
+)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# ---------------- Database tables (models) ----------------
+class ComplaintDB(Base):
+    __tablename__ = "complaints"
+
+    id = Column(String, primary_key=True, index=True)
+    category = Column(String, nullable=False)
+    severity = Column(String, default="Medium")
+    status = Column(String, default="Submitted")
+    location = Column(String, nullable=False)
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    road_damage_score = Column(Integer, default=0)
+    image_hash = Column(String, nullable=True)
+    image_storage_path = Column(String, nullable=True)
+    duplicate_of_complaint_id = Column(String, nullable=True, index=True)
+    corroboration_count = Column(Integer, default=0, nullable=False)
+    assigned_department_id = Column(String, nullable=True)
+    assigned_officer_id = Column(String, nullable=True)
+    reporter_user_id = Column(String, nullable=True)
+    reported_at = Column(DateTime, default=datetime.utcnow)
+
+
+class NotificationDB(Base):
+    __tablename__ = "notifications"
+
+    id = Column(String, primary_key=True, index=True)
+    user_id = Column(String, nullable=False, index=True)
+    complaint_id = Column(String, nullable=False)
+    message = Column(String, nullable=False)
+    is_read = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class DepartmentDB(Base):
+    __tablename__ = "departments"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, unique=True, nullable=False)
+
+
+class OfficerDB(Base):
+    __tablename__ = "officers"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+    department_id = Column(String, nullable=False)
+
+
+class UserDB(Base):
+    __tablename__ = "users"
+
+    id = Column(String, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    hashed_password = Column(String, nullable=False)
+    is_verified = Column(Boolean, default=False)
+    otp_code = Column(String, nullable=True)
+    otp_expires_at = Column(DateTime, nullable=True)
+    fcm_token = Column(String, nullable=True)
+    role = Column(String, nullable=False, default="citizen")
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ---------------- Password hashing & JWT helpers ----------------
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login", auto_error=False)
+
+
+def hash_password(password: str) -> str:
+    return pwd_context.hash(password)
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return pwd_context.verify(plain_password, hashed_password)
+
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+
+
+def generate_otp() -> str:
+    return f"{random.randint(0, 999999):06d}"
+
+
+def send_otp_email(to_email: str, otp_code: str):
+    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
+        raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD are not configured")
+    subject = "Your CivicFix AI Verification Code"
+    body = (
+        f"Hi,\n\n"
+        f"Your CivicFix AI verification code is: {otp_code}\n\n"
+        f"This code will expire in 10 minutes. If you did not request this, "
+        f"you can safely ignore this email.\n\n"
+        f"- CivicFix AI Team"
+    )
+    msg = MIMEText(body)
+    msg["Subject"] = subject
+    msg["From"] = SMTP_EMAIL
+    msg["To"] = to_email
+
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
+        server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
+
+
+def get_current_user(
+    token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)
+) -> UserDB:
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if token is None:
+        raise credentials_exception
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+
+    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    if user is None:
+        raise credentials_exception
+    return user
+
+
+def get_current_user_optional(
+    token: Optional[str] = Depends(oauth2_scheme), db: Session = Depends(get_db)
+) -> Optional[UserDB]:
+    """Same as get_current_user, but returns None instead of raising when
+    there's no (or an invalid) token — for endpoints usable by guests too."""
+    if token is None:
+        return None
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            return None
+    except JWTError:
+        return None
+    return db.query(UserDB).filter(UserDB.id == user_id).first()
+
+
+def require_municipality_user(current_user: UserDB = Depends(get_current_user)) -> UserDB:
+    """Require a municipality staff member or administrator for mutations."""
+    if current_user.role not in {"admin", "municipality"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Municipality access required")
+    return current_user
+
+
+def create_notification(db: Session, user_id: str, complaint_id: str, message: str):
+    """Creates an in-app notification for a user, if they're a real
+    (logged-in) reporter. Guests never have a user_id, so nothing happens.
+    Also sends a real push notification if the user has a registered
+    device (fcm_token)."""
+    if not user_id:
+        return
+    notif = NotificationDB(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        complaint_id=complaint_id,
+        message=message,
+        is_read=False,
+        created_at=datetime.utcnow(),
+    )
+    db.add(notif)
+    db.commit()
+
+    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    if user and user.fcm_token:
+        send_push_notification(
+            fcm_token=user.fcm_token,
+            title="CivicFix AI Update",
+            body=message,
+        )
+
+
+# ---------------- Duplicate detection helpers ----------------
+def haversine_distance_meters(lat1, lon1, lat2, lon2) -> float:
+    """Straight-line distance between two GPS points, in meters."""
+    R = 6371000  # Earth's radius in meters
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_phi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    )
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return R * c
+
+
+DUPLICATE_DISTANCE_METERS = 100  # how close two reports must be
+DUPLICATE_HASH_MAX_DIFFERENCE = 10  # how similar the images must be (lower = stricter)
+
+
+# ---------------- Firebase Admin SDK (for real push notifications) ----------------
+FIREBASE_CRED_PATH = os.getenv(
+    "FIREBASE_CREDENTIALS_PATH",
+    os.path.join(os.path.dirname(__file__), "firebase-service-account.json"),
+)
+firebase_app = None
+if os.path.exists(FIREBASE_CRED_PATH):
+    try:
+        cred = credentials.Certificate(FIREBASE_CRED_PATH)
+        firebase_app = firebase_admin.initialize_app(cred)
+    except Exception as exc:
+        logger.warning("Firebase Admin could not be initialized: %s", exc)
+else:
+    print(
+        "WARNING: firebase-service-account.json not found — push notifications "
+        "will be skipped. In-app notifications still work fine."
+    )
+
+
+def send_push_notification(fcm_token: Optional[str], title: str, body: str):
+    """Sends a real push notification to a device via Firebase Cloud
+    Messaging. Silently does nothing if Firebase isn't configured or the
+    user has no token (e.g. hasn't logged in on this device yet)."""
+    if not firebase_app or not fcm_token:
+        return
+    try:
+        message = messaging.Message(
+            notification=messaging.Notification(title=title, body=body),
+            token=fcm_token,
+        )
+        messaging.send(message)
+    except Exception as e:
+        # Don't let a push failure break the API request — just log it.
+        logger.warning("Push notification failed: %s", e)
+
+
+def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optional[str]) -> Optional[str]:
+    """Persist an image to a pre-created private Supabase Storage bucket.
+
+    Storage is deliberately optional so reporting remains available when a
+    demo environment has PostgreSQL but no Storage service-role credential.
+    The returned object path is stored internally; existing API responses are
+    intentionally unchanged.
+    """
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        return None
+    safe_name = os.path.basename(filename or "image.jpg").replace(" ", "_")
+    object_path = f"complaints/{datetime.utcnow():%Y/%m/%d}/{uuid.uuid4()}-{safe_name}"
+    try:
+        response = requests.post(
+            f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{object_path}",
+            data=image_bytes,
+            headers={
+                "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+                "apikey": SUPABASE_SERVICE_ROLE_KEY,
+                "Content-Type": content_type or "application/octet-stream",
+                "x-upsert": "false",
+            },
+            timeout=15,
+        )
+        response.raise_for_status()
+        return object_path
+    except requests.RequestException as exc:
+        logger.warning("Supabase Storage upload failed; continuing without image storage: %s", exc)
+        return None
+
+
+# ---------------- Load the trained YOLO pothole detection model ----------------
+MODEL_PATH = os.path.join(os.path.dirname(__file__), "best.pt")
+yolo_model = YOLO(MODEL_PATH)
+
+
+# ---------------- FastAPI app ----------------
+# ---------------- Pydantic schemas (what the API sends/receives) ----------------
+class ComplaintCreate(BaseModel):
+    category: str
+    latitude: float
+    longitude: float
+    location: str
+
+
+class Complaint(BaseModel):
+    id: str
+    category: str
+    severity: str
+    status: str
+    location: str
+    latitude: float
+    longitude: float
+    road_damage_score: int
+    reported_at: str
+    assigned_department_id: Optional[str] = None
+    assigned_department_name: Optional[str] = None
+    assigned_officer_id: Optional[str] = None
+    assigned_officer_name: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class DepartmentCreate(BaseModel):
+    name: str
+
+
+class DepartmentOut(BaseModel):
+    id: str
+    name: str
+
+
+class OfficerCreate(BaseModel):
+    name: str
+    phone: Optional[str] = None
+    department_id: str
+
+
+class OfficerOut(BaseModel):
+    id: str
+    name: str
+    phone: Optional[str] = None
+    department_id: str
+    department_name: str
+
+
+class AssignRequest(BaseModel):
+    department_id: Optional[str] = None
+    officer_id: Optional[str] = None
+
+
+class NotificationOut(BaseModel):
+    id: str
+    complaint_id: str
+    message: str
+    is_read: bool
+    created_at: str
+
+
+class UserRegister(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
+
+class OtpVerify(BaseModel):
+    email: str
+    otp: str
+
+
+class ResendOtp(BaseModel):
+    email: str
+
+
+class FcmTokenUpdate(BaseModel):
+    fcm_token: str
+
+
+class RegisterResponse(BaseModel):
+    message: str
+    email: str
+
+
+class UserOut(BaseModel):
+    id: str
+    name: str
+    email: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+def to_response(c: ComplaintDB, db: Session = None) -> dict:
+    department_name = None
+    officer_name = None
+    if db is not None:
+        if c.assigned_department_id:
+            dept = db.query(DepartmentDB).filter(DepartmentDB.id == c.assigned_department_id).first()
+            department_name = dept.name if dept else None
+        if c.assigned_officer_id:
+            officer = db.query(OfficerDB).filter(OfficerDB.id == c.assigned_officer_id).first()
+            officer_name = officer.name if officer else None
+
+    return {
+        "id": c.id,
+        "category": c.category,
+        "severity": c.severity,
+        "status": c.status,
+        "location": c.location,
+        "latitude": c.latitude,
+        "longitude": c.longitude,
+        "road_damage_score": c.road_damage_score,
+        "reported_at": c.reported_at.isoformat(),
+        "assigned_department_id": c.assigned_department_id,
+        "assigned_department_name": department_name,
+        "assigned_officer_id": c.assigned_officer_id,
+        "assigned_officer_name": officer_name,
+    }
+
+
+def user_to_response(u: UserDB) -> UserOut:
+    return UserOut(id=u.id, name=u.name, email=u.email)
+
+
+# ---------------- Seed initial data (only runs once, if table is empty) ----------------
+def seed_data():
+    db = SessionLocal()
+    try:
+        if db.query(ComplaintDB).count() == 0:
+            db.add_all([
+                ComplaintDB(
+                    id="CFX-2024-000123",
+                    category="Pothole",
+                    severity="High",
+                    status="In Progress",
+                    location="123, MG Road, Sector 15, City",
+                    latitude=28.7041,
+                    longitude=77.1025,
+                    road_damage_score=85,
+                ),
+                ComplaintDB(
+                    id="CFX-2024-000098",
+                    category="Garbage Overflow",
+                    severity="Medium",
+                    status="Resolved",
+                    location="Park Street, City",
+                    latitude=28.7100,
+                    longitude=77.1100,
+                    road_damage_score=40,
+                ),
+            ])
+            db.commit()
+
+
+        if db.query(DepartmentDB).count() == 0:
+            db.add_all([
+                DepartmentDB(id=str(uuid.uuid4()), name="Roads & Infrastructure"),
+                DepartmentDB(id=str(uuid.uuid4()), name="Sanitation"),
+                DepartmentDB(id=str(uuid.uuid4()), name="Water Supply"),
+                DepartmentDB(id=str(uuid.uuid4()), name="Electricity"),
+            ])
+            db.commit()
+    finally:
+        db.close()
+
+
+def promote_initial_admin():
+    """Promote a pre-registered account configured through deployment env."""
+    if not INITIAL_ADMIN_EMAIL:
+        return
+    db = SessionLocal()
+    try:
+        user = db.query(UserDB).filter(UserDB.email == INITIAL_ADMIN_EMAIL).first()
+        if user and user.role != "admin":
+            user.role = "admin"
+            db.commit()
+            logger.info("Configured initial administrator has been promoted")
+    finally:
+        db.close()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # Schema changes are intentionally applied before startup with
+    # `alembic upgrade head`, never with create_all() in an app worker.
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+    if SEED_DEMO_DATA:
+        seed_data()
+    promote_initial_admin()
+    yield
+    engine.dispose()
+
+
+app = FastAPI(title="CivicFix AI Backend", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+# ---------------- Routes ----------------
+@app.get("/")
+def root():
+    return {"message": "CivicFix AI backend is running 🚀 (connected to PostgreSQL)"}
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    """Load-balancer friendly health check that verifies database access."""
+    db.execute(text("SELECT 1"))
+    return {"status": "ok", "database": "connected"}
+
+
+# -------- Auth routes --------
+@app.post("/auth/register", response_model=RegisterResponse)
+def register(payload: UserRegister, db: Session = Depends(get_db)):
+    existing = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
+
+    if existing and existing.is_verified:
+        raise HTTPException(status_code=400, detail="An account with this email already exists")
+
+    if existing and not existing.is_verified:
+        # They started registering before but never verified — update their
+        # details and send a fresh OTP instead of creating a duplicate row.
+        user = existing
+        user.name = payload.name
+        user.hashed_password = hash_password(payload.password)
+    else:
+        user = UserDB(
+            id=str(uuid.uuid4()),
+            name=payload.name,
+            email=payload.email.lower(),
+            hashed_password=hash_password(payload.password),
+            is_verified=False,
+            created_at=datetime.utcnow(),
+        )
+        db.add(user)
+
+    otp_code = generate_otp()
+    user.otp_code = otp_code
+    user.otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
+    db.commit()
+
+    try:
+        send_otp_email(user.email, otp_code)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not send verification email: {e}")
+
+    return RegisterResponse(
+        message="OTP sent to your email. Please verify to complete registration.",
+        email=user.email,
+    )
+
+
+@app.post("/auth/verify-otp", response_model=TokenResponse)
+def verify_otp(payload: OtpVerify, db: Session = Depends(get_db)):
+    user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found for this email")
+    if not user.otp_code or not user.otp_expires_at or datetime.utcnow() > user.otp_expires_at:
+        raise HTTPException(status_code=400, detail="OTP expired. Please request a new one")
+    if payload.otp.strip() != user.otp_code:
+        raise HTTPException(status_code=400, detail="Incorrect OTP")
+
+    # This OTP might be confirming a brand-new registration (mark verified)
+    # or just a normal login (already verified) — either way, clear the
+    # OTP and issue a fresh token.
+    user.is_verified = True
+    user.otp_code = None
+    user.otp_expires_at = None
+    db.commit()
+    db.refresh(user)
+
+    token = create_access_token({"sub": user.id})
+    return TokenResponse(access_token=token, user=user_to_response(user))
+
+
+@app.post("/auth/resend-otp", response_model=RegisterResponse)
+def resend_otp(payload: ResendOtp, db: Session = Depends(get_db)):
+    user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No account found for this email")
+
+    otp_code = generate_otp()
+    user.otp_code = otp_code
+    user.otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
+    db.commit()
+
+    try:
+        send_otp_email(user.email, otp_code)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not send verification email: {e}")
+
+    return RegisterResponse(message="A new OTP has been sent to your email.", email=user.email)
+
+
+@app.post("/auth/login", response_model=RegisterResponse)
+def login(payload: UserLogin, db: Session = Depends(get_db)):
+    user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
+    if not user or not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
+    if not user.is_verified:
+        raise HTTPException(status_code=403, detail="Please verify your email before logging in")
+
+    # Password is correct — now send a fresh OTP for this login attempt.
+    otp_code = generate_otp()
+    user.otp_code = otp_code
+    user.otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
+    db.commit()
+
+    try:
+        send_otp_email(user.email, otp_code)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not send OTP email: {e}")
+
+    return RegisterResponse(
+        message="OTP sent to your email. Please verify to complete login.",
+        email=user.email,
+    )
+
+
+@app.get("/auth/me", response_model=UserOut)
+def get_me(current_user: UserDB = Depends(get_current_user)):
+    return user_to_response(current_user)
+
+
+@app.post("/users/fcm-token")
+def update_fcm_token(
+    payload: FcmTokenUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    current_user.fcm_token = payload.fcm_token
+    db.commit()
+    return {"message": "Push notification token saved."}
+
+
+# -------- Complaint routes --------
+@app.get("/complaints", response_model=list[Complaint])
+def get_complaints(db: Session = Depends(get_db)):
+    complaints = db.query(ComplaintDB).all()
+    return [to_response(c, db) for c in complaints]
+
+
+@app.get("/complaints/{complaint_id}", response_model=Complaint)
+def get_complaint(complaint_id: str, db: Session = Depends(get_db)):
+    c = db.query(ComplaintDB).filter(ComplaintDB.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    return to_response(c, db)
+
+
+@app.post("/complaints", response_model=Complaint)
+def create_complaint(complaint: ComplaintCreate, db: Session = Depends(get_db)):
+    new_id = f"CFX-2026-{str(uuid.uuid4())[:6].upper()}"
+    new_complaint = ComplaintDB(
+        id=new_id,
+        category=complaint.category,
+        severity="High",  # Later: this will come from the real AI model
+        status="Submitted",
+        location=complaint.location,
+        latitude=complaint.latitude,
+        longitude=complaint.longitude,
+        road_damage_score=85,  # Placeholder until AI scoring is wired in
+        reported_at=datetime.utcnow(),
+    )
+    db.add(new_complaint)
+    db.commit()
+    db.refresh(new_complaint)
+    return to_response(new_complaint, db)
+
+
+@app.post("/complaints/check-and-create")
+async def check_and_create_complaint(
+    file: UploadFile = File(...),
+    category: str = Form(...),
+    severity: str = Form(...),
+    road_damage_score: int = Form(...),
+    latitude: float = Form(...),
+    longitude: float = Form(...),
+    location: str = Form(...),
+    db: Session = Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_current_user_optional),
+):
+    """
+    Creates a complaint, but first checks whether this looks like a
+    duplicate of an existing, still-open report: same category, GPS
+    location within DUPLICATE_DISTANCE_METERS, and a visually similar
+    photo (perceptual hash difference below DUPLICATE_HASH_MAX_DIFFERENCE).
+
+    If a duplicate is found, no new row is created — the existing
+    complaint is returned instead, along with "duplicate": true.
+    """
+    image_bytes = await file.read()
+    try:
+        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Uploaded file must be a valid image") from exc
+    new_hash = imagehash.phash(image)
+
+    candidates = (
+        db.query(ComplaintDB)
+        .filter(ComplaintDB.category == category)
+        .filter(ComplaintDB.status != "Resolved")
+        .filter(ComplaintDB.image_hash.isnot(None))
+        .all()
+    )
+
+    for existing in candidates:
+        distance = haversine_distance_meters(
+            latitude, longitude, existing.latitude, existing.longitude
+        )
+        if distance > DUPLICATE_DISTANCE_METERS:
+            continue
+
+        existing_hash = imagehash.hex_to_hash(existing.image_hash)
+        hash_difference = new_hash - existing_hash  # lower = more similar
+
+        if hash_difference <= DUPLICATE_HASH_MAX_DIFFERENCE:
+            # Keep one canonical complaint while retaining the fact that
+            # additional citizens independently corroborated the issue.
+            existing.corroboration_count = (existing.corroboration_count or 0) + 1
+            db.commit()
+            db.refresh(existing)
+            return {
+                "duplicate": True,
+                "message": "This issue appears to already be reported nearby.",
+                "complaint": to_response(existing, db),
+            }
+
+    # No duplicate found — create a fresh complaint
+    new_id = f"CFX-2026-{str(uuid.uuid4())[:6].upper()}"
+    image_storage_path = store_complaint_image(image_bytes, file.filename or "image.jpg", file.content_type)
+    new_complaint = ComplaintDB(
+        id=new_id,
+        category=category,
+        severity=severity,
+        status="Submitted",
+        location=location,
+        latitude=latitude,
+        longitude=longitude,
+        road_damage_score=road_damage_score,
+        image_hash=str(new_hash),
+        image_storage_path=image_storage_path,
+        corroboration_count=0,
+        reporter_user_id=current_user.id if current_user else None,
+        reported_at=datetime.utcnow(),
+    )
+    db.add(new_complaint)
+    db.commit()
+    db.refresh(new_complaint)
+
+    return {
+        "duplicate": False,
+        "message": "Complaint created.",
+        "complaint": to_response(new_complaint, db),
+    }
+
+
+@app.patch("/complaints/{complaint_id}/status")
+def update_status(
+    complaint_id: str,
+    status: str,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_municipality_user),
+):
+    c = db.query(ComplaintDB).filter(ComplaintDB.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+    allowed_transitions = {
+        "Submitted": {"In Progress", "Resolved"},
+        "Pending": {"Submitted", "In Progress", "Resolved"},
+        "In Progress": {"Resolved"},
+        "Resolved": set(),
+    }
+    if status not in allowed_transitions:
+        raise HTTPException(status_code=422, detail="Invalid complaint status")
+    if status == c.status:
+        return to_response(c, db)
+    if status not in allowed_transitions.get(c.status, set()):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot transition complaint from '{c.status}' to '{status}'",
+        )
+    c.status = status
+    db.commit()
+    db.refresh(c)
+
+    if c.reporter_user_id:
+        create_notification(
+            db,
+            user_id=c.reporter_user_id,
+            complaint_id=c.id,
+            message=f"Your complaint {c.id} ({c.category}) is now '{status}'.",
+        )
+
+    return to_response(c, db)
+
+
+@app.get("/stats")
+def get_stats(db: Session = Depends(get_db)):
+    complaints = db.query(ComplaintDB).all()
+    total = len(complaints)
+    in_progress = len([c for c in complaints if c.status == "In Progress"])
+    resolved = len([c for c in complaints if c.status == "Resolved"])
+    pending = len([c for c in complaints if c.status in ("Submitted", "Pending")])
+    return {
+        "total": total,
+        "in_progress": in_progress,
+        "resolved": resolved,
+        "pending": pending,
+    }
+
+
+# -------- Admin routes: Departments, Officers, Assignment --------
+@app.get("/admin/departments", response_model=list[DepartmentOut])
+def list_departments(db: Session = Depends(get_db), _: UserDB = Depends(require_municipality_user)):
+    departments = db.query(DepartmentDB).all()
+    return [DepartmentOut(id=d.id, name=d.name) for d in departments]
+
+
+@app.post("/admin/departments", response_model=DepartmentOut)
+def create_department(
+    payload: DepartmentCreate,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_municipality_user),
+):
+    existing = db.query(DepartmentDB).filter(DepartmentDB.name == payload.name).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="A department with this name already exists")
+    dept = DepartmentDB(id=str(uuid.uuid4()), name=payload.name)
+    db.add(dept)
+    db.commit()
+    db.refresh(dept)
+    return DepartmentOut(id=dept.id, name=dept.name)
+
+
+@app.get("/admin/officers", response_model=list[OfficerOut])
+def list_officers(db: Session = Depends(get_db), _: UserDB = Depends(require_municipality_user)):
+    officers = db.query(OfficerDB).all()
+    result = []
+    for o in officers:
+        dept = db.query(DepartmentDB).filter(DepartmentDB.id == o.department_id).first()
+        result.append(OfficerOut(
+            id=o.id,
+            name=o.name,
+            phone=o.phone,
+            department_id=o.department_id,
+            department_name=dept.name if dept else "Unknown",
+        ))
+    return result
+
+
+@app.post("/admin/officers", response_model=OfficerOut)
+def create_officer(
+    payload: OfficerCreate,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_municipality_user),
+):
+    dept = db.query(DepartmentDB).filter(DepartmentDB.id == payload.department_id).first()
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found")
+
+    officer = OfficerDB(
+        id=str(uuid.uuid4()),
+        name=payload.name,
+        phone=payload.phone,
+        department_id=payload.department_id,
+    )
+    db.add(officer)
+    db.commit()
+    db.refresh(officer)
+    return OfficerOut(
+        id=officer.id,
+        name=officer.name,
+        phone=officer.phone,
+        department_id=officer.department_id,
+        department_name=dept.name,
+    )
+
+
+@app.patch("/complaints/{complaint_id}/assign", response_model=Complaint)
+def assign_complaint(
+    complaint_id: str,
+    payload: AssignRequest,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_municipality_user),
+):
+    c = db.query(ComplaintDB).filter(ComplaintDB.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+
+    assigned_dept_name = None
+    assigned_officer_name = None
+
+    if payload.department_id is not None:
+        dept = db.query(DepartmentDB).filter(DepartmentDB.id == payload.department_id).first()
+        if not dept:
+            raise HTTPException(status_code=404, detail="Department not found")
+        c.assigned_department_id = payload.department_id
+        assigned_dept_name = dept.name
+
+    if payload.officer_id is not None:
+        officer = db.query(OfficerDB).filter(OfficerDB.id == payload.officer_id).first()
+        if not officer:
+            raise HTTPException(status_code=404, detail="Officer not found")
+        c.assigned_officer_id = payload.officer_id
+        assigned_officer_name = officer.name
+        # An officer always belongs to one department. Reject contradictory
+        # assignment payloads, and infer the department when only an officer
+        # was supplied by an older dashboard client.
+        if payload.department_id and officer.department_id != payload.department_id:
+            raise HTTPException(status_code=422, detail="Officer does not belong to selected department")
+        if not payload.department_id:
+            c.assigned_department_id = officer.department_id
+            officer_dept = db.query(DepartmentDB).filter(DepartmentDB.id == officer.department_id).first()
+            assigned_dept_name = officer_dept.name if officer_dept else None
+
+    # Assigning someone naturally moves a fresh complaint into progress
+    status_changed_to_in_progress = c.status == "Submitted"
+    if status_changed_to_in_progress:
+        c.status = "In Progress"
+
+    db.commit()
+    db.refresh(c)
+
+    if c.reporter_user_id:
+        who = assigned_officer_name or assigned_dept_name
+        if who:
+            create_notification(
+                db,
+                user_id=c.reporter_user_id,
+                complaint_id=c.id,
+                message=f"Your complaint {c.id} ({c.category}) has been assigned to {who}.",
+            )
+        elif status_changed_to_in_progress:
+            create_notification(
+                db,
+                user_id=c.reporter_user_id,
+                complaint_id=c.id,
+                message=f"Your complaint {c.id} ({c.category}) is now 'In Progress'.",
+            )
+
+    return to_response(c, db)
+
+
+
+# -------- Notification routes --------
+@app.get("/notifications", response_model=list[NotificationOut])
+def get_notifications(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    notifs = (
+        db.query(NotificationDB)
+        .filter(NotificationDB.user_id == current_user.id)
+        .order_by(NotificationDB.created_at.desc())
+        .all()
+    )
+    return [
+        NotificationOut(
+            id=n.id,
+            complaint_id=n.complaint_id,
+            message=n.message,
+            is_read=n.is_read,
+            created_at=n.created_at.isoformat(),
+        )
+        for n in notifs
+    ]
+
+
+@app.get("/notifications/unread-count")
+def get_unread_notification_count(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    count = (
+        db.query(NotificationDB)
+        .filter(NotificationDB.user_id == current_user.id, NotificationDB.is_read == False)  # noqa: E712
+        .count()
+    )
+    return {"unread_count": count}
+
+
+@app.patch("/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: str,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    n = (
+        db.query(NotificationDB)
+        .filter(NotificationDB.id == notification_id, NotificationDB.user_id == current_user.id)
+        .first()
+    )
+    if not n:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    n.is_read = True
+    db.commit()
+    return {"message": "Marked as read"}
+
+
+@app.patch("/notifications/mark-all-read")
+def mark_all_notifications_read(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    db.query(NotificationDB).filter(
+        NotificationDB.user_id == current_user.id, NotificationDB.is_read == False  # noqa: E712
+    ).update({"is_read": True})
+    db.commit()
+    return {"message": "All notifications marked as read"}
+
+
+@app.post("/detect")
+async def detect_pothole(file: UploadFile = File(...)):
+    """
+    Real AI detection endpoint.
+    Takes an uploaded image, runs it through the trained YOLO model,
+    and returns the detected category, confidence, and a simple
+    road damage score derived from the detection.
+    """
+    image_bytes = await file.read()
+    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+
+    results = yolo_model.predict(image, conf=0.45, verbose=False)
+    result = results[0]
+
+    if len(result.boxes) == 0:
+        return {
+            "detected": False,
+            "category": "No issue detected",
+            "confidence": 0.0,
+            "severity": "None",
+            "road_damage_score": 0,
+        }
+
+    # Take the highest-confidence box for the displayed category/confidence,
+    # but calculate the damage score from ALL detected potholes — a road with
+    # many small potholes should score just as severe as one with a single
+    # big one, not get diluted down to "Medium".
+    best_box = max(result.boxes, key=lambda b: float(b.conf[0]))
+    confidence = float(best_box.conf[0])
+    class_id = int(best_box.cls[0])
+    class_name = yolo_model.names[class_id]
+
+    img_w, img_h = image.size
+    pothole_count = len(result.boxes)
+
+    total_area_ratio = 0.0
+    confidence_sum = 0.0
+    for box in result.boxes:
+        x1, y1, x2, y2 = box.xyxy[0].tolist()
+        total_area_ratio += ((x2 - x1) * (y2 - y1)) / (img_w * img_h)
+        confidence_sum += float(box.conf[0])
+    avg_confidence = confidence_sum / pothole_count
+
+    # Heuristic: average confidence + how much combined area is damaged +
+    # a bonus for how many separate potholes were found (widespread damage
+    # matters even if each individual pothole looks small).
+    road_damage_score = min(
+        100,
+        int(avg_confidence * 30 + total_area_ratio * 300 + pothole_count * 5),
+    )
+
+    if road_damage_score >= 70:
+        severity = "High"
+    elif road_damage_score >= 40:
+        severity = "Medium"
+    else:
+        severity = "Low"
+
+    return {
+        "detected": True,
+        "category": class_name,
+        "confidence": round(confidence, 3),
+        "severity": severity,
+        "road_damage_score": road_damage_score,
+        "pothole_count": pothole_count,
+    }
