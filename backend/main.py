@@ -347,6 +347,153 @@ def haversine_distance_meters(lat1, lon1, lat2, lon2) -> float:
 DUPLICATE_DISTANCE_METERS = 100  # how close two reports must be
 DUPLICATE_HASH_MAX_DIFFERENCE = 10  # how similar the images must be (lower = stricter)
 
+# ---------------- Road proximity validation ----------------
+
+ROAD_VALIDATION_RADIUS_METERS = 100
+ROAD_VALIDATION_MAX_DISTANCE_METERS = 75
+
+# Real drivable/public-road highway types.
+# Footpaths, cycleways, paths, tracks, etc. are intentionally excluded.
+ROAD_HIGHWAY_REGEX = (
+    "motorway|trunk|primary|secondary|tertiary|"
+    "unclassified|residential|living_street|service|"
+    "motorway_link|trunk_link|primary_link|"
+    "secondary_link|tertiary_link"
+)
+
+
+def point_to_segment_distance_meters(
+    point_lat: float,
+    point_lon: float,
+    a_lat: float,
+    a_lon: float,
+    b_lat: float,
+    b_lon: float,
+) -> float:
+    """
+    Approximate shortest distance from a GPS point to a road segment.
+    Accurate enough for a 50 m road-proximity check.
+    """
+
+    lat_scale = 111_320.0
+    lon_scale = 111_320.0 * math.cos(math.radians(point_lat))
+
+    px = 0.0
+    py = 0.0
+
+    ax = (a_lon - point_lon) * lon_scale
+    ay = (a_lat - point_lat) * lat_scale
+
+    bx = (b_lon - point_lon) * lon_scale
+    by = (b_lat - point_lat) * lat_scale
+
+    dx = bx - ax
+    dy = by - ay
+
+    segment_length_sq = dx * dx + dy * dy
+
+    if segment_length_sq == 0:
+        return math.sqrt(ax * ax + ay * ay)
+
+    t = -(ax * dx + ay * dy) / segment_length_sq
+    t = max(0.0, min(1.0, t))
+
+    closest_x = ax + t * dx
+    closest_y = ay + t * dy
+
+    return math.sqrt(
+        closest_x * closest_x +
+        closest_y * closest_y
+    )
+
+
+def find_nearest_road(latitude: float, longitude: float) -> dict:
+    """
+    Find the nearest mapped road using OpenStreetMap road geometry.
+
+    Returns:
+        {
+            "near_road": bool,
+            "distance_meters": float,
+            "road_name": str | None
+        }
+    """
+
+    overpass_query = f"""
+[out:json][timeout:8];
+way(
+  around:{ROAD_VALIDATION_RADIUS_METERS},
+  {latitude},
+  {longitude}
+)["highway"~"^({ROAD_HIGHWAY_REGEX})$"];
+out tags geom;
+"""
+
+    try:
+        response = requests.post(
+            "https://overpass-api.de/api/interpreter",
+            data=overpass_query,
+            timeout=6,
+            headers={
+                "User-Agent": "CivicFix/1.0 civic-reporting-app",
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+
+    except requests.RequestException as exc:
+        logger.warning(
+            "Road validation service unavailable: %s",
+            exc,
+        )
+        raise RuntimeError(
+            "Road location verification is temporarily unavailable. "
+            "Please try again."
+        ) from exc
+
+    nearest_distance = float("inf")
+    nearest_road_name = None
+
+    for element in data.get("elements", []):
+        geometry = element.get("geometry", [])
+
+        if not geometry:
+            continue
+
+        tags = element.get("tags", {})
+        road_name = tags.get("name")
+
+        for index in range(len(geometry) - 1):
+            a = geometry[index]
+            b = geometry[index + 1]
+
+            distance = point_to_segment_distance_meters(
+                latitude,
+                longitude,
+                float(a["lat"]),
+                float(a["lon"]),
+                float(b["lat"]),
+                float(b["lon"]),
+            )
+
+            if distance < nearest_distance:
+                nearest_distance = distance
+                nearest_road_name = road_name
+
+    if nearest_distance == float("inf"):
+        return {
+            "near_road": False,
+            "distance_meters": None,
+            "road_name": None,
+        }
+
+    nearest_distance = round(nearest_distance, 1)
+
+    return {
+        "near_road": nearest_distance <= ROAD_VALIDATION_MAX_DISTANCE_METERS,
+        "distance_meters": nearest_distance,
+        "road_name": nearest_road_name,
+    }
 
 # ---------------- Firebase Admin SDK (for real push notifications) ----------------
 FIREBASE_CRED_PATH = os.getenv(
@@ -902,7 +1049,83 @@ def create_complaint(complaint: ComplaintCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_complaint)
     return to_response(new_complaint, db)
+@app.get("/validate-road-location")
+def validate_road_location(
+    latitude: float,
+    longitude: float,
+):
+    """
+    Verify whether the user's GPS position is close enough
+    to a mapped public/drivable road.
+    """
 
+    if not (-90 <= latitude <= 90):
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid latitude.",
+        )
+
+    if not (-180 <= longitude <= 180):
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid longitude.",
+        )
+
+    try:
+        result = find_nearest_road(latitude, longitude)
+
+    except RuntimeError as exc:
+        logger.warning(
+            "Road validation failed for %.6f, %.6f: %s",
+            latitude,
+            longitude,
+            exc,
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="Road verification service is temporarily unavailable.",
+        ) from exc
+
+    distance = result.get("distance_meters")
+    road_name = result.get("road_name")
+
+    if distance is None:
+        return {
+            "valid": False,
+            "near_road": False,
+            "distance_meters": None,
+            "road_name": None,
+            "message": (
+                "No mapped road was found nearby. "
+                "Please move closer to the affected road."
+            ),
+        }
+
+    if distance > ROAD_VALIDATION_MAX_DISTANCE_METERS:
+        return {
+            "valid": False,
+            "near_road": False,
+            "distance_meters": distance,
+            "road_name": road_name,
+            "message": (
+                f"The nearest mapped road is {distance:.0f} m away. "
+                "Please move closer to the affected road."
+            ),
+        }
+
+    return {
+        "valid": True,
+        "near_road": True,
+        "distance_meters": distance,
+        "road_name": road_name or "nearby road",
+        "message": (
+            f"Location verified — "
+            f"{distance:.0f} m from "
+            f"{road_name or 'nearby road'}."
+        ),
+        
+    }
 
 @app.post("/complaints/check-and-create")
 async def check_and_create_complaint(
@@ -925,6 +1148,32 @@ async def check_and_create_complaint(
     If a duplicate is found, no new row is created — the existing
     complaint is returned instead, along with "duplicate": true.
     """
+    # ------------------------------------------------------------
+    # FINAL ROAD LOCATION SAFETY CHECK
+    # ------------------------------------------------------------
+    try:
+        road_check = find_nearest_road(latitude, longitude)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+        ) from exc
+
+    if not road_check["near_road"]:
+        distance_text = (
+            f"{road_check['distance_meters']:.0f} m"
+            if road_check["distance_meters"] is not None
+            else "more than 60 m"
+        )
+
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Complaint location is not close enough to a mapped road. "
+                f"Current distance: {distance_text}. "
+                "Please move closer to the affected road and try again."
+            ),
+        )
     image_bytes = await file.read()
     try:
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -1289,20 +1538,63 @@ async def detect_pothole(file: UploadFile = File(...)):
         confidence_sum += float(box.conf[0])
     avg_confidence = confidence_sum / pothole_count
 
-    # Heuristic: average confidence + how much combined area is damaged +
-    # a bonus for how many separate potholes were found (widespread damage
-    # matters even if each individual pothole looks small).
-    road_damage_score = min(
-        100,
-        int(avg_confidence * 30 + total_area_ratio * 300 + pothole_count * 5),
-    )
+    # ------------------------------------------------------------
+    # ROAD DAMAGE SCORE
+    # ------------------------------------------------------------
+    # Score is based on three factors:
+    #
+    # 1. Damage area  -> 50%
+    # 2. Pothole count -> 25%
+    # 3. AI confidence -> 25%
+    #
+    # Final score is kept in the 20-100 range.
+    #
+    # Severity:
+    # 20-50  -> Low
+    # 51-75  -> Medium
+    # 76-100 -> High
+    # ------------------------------------------------------------
 
-    if road_damage_score >= 70:
-        severity = "High"
-    elif road_damage_score >= 40:
+    # 1. DAMAGE AREA SCORE — 50%
+    #
+    # total_area_ratio represents the combined area of detected
+    # potholes relative to the complete image.
+    #
+    # Small visible damage should remain low, while large damaged
+    # regions should contribute strongly.
+    area_score = min(total_area_ratio / 0.20, 1.0) * 50
+
+    # 2. POTHOLE COUNT SCORE — 25%
+    #
+    # More separate potholes indicate more widespread road damage.
+    # We cap the useful contribution at 5 potholes.
+    count_score = min(pothole_count / 5.0, 1.0) * 25
+
+    # 3. AI CONFIDENCE SCORE — 25%
+    #
+    # Higher confidence means the model is more certain that the
+    # detected objects are actually potholes.
+    confidence_score = avg_confidence * 25
+
+    # Combined raw score.
+    raw_score = area_score + count_score + confidence_score
+
+    # Keep the useful CivicFix score between 20 and 100.
+    # A detected issue should never be shown as 0-19.
+    road_damage_score = int(round(
+        max(20, min(100, raw_score))
+    ))
+
+    # ------------------------------------------------------------
+    # SEVERITY IS DIRECTLY DERIVED FROM THE DAMAGE SCORE
+    # ------------------------------------------------------------
+
+    if road_damage_score <= 50:
+        severity = "Low"
+    elif road_damage_score <= 75:
         severity = "Medium"
     else:
-        severity = "Low"
+        severity = "High"
 
     return {
         "detected": True,
