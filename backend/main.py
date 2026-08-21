@@ -2,10 +2,8 @@ import os
 import uuid
 import random
 import secrets
-import smtplib
 import math
 import logging
-from email.mime.text import MIMEText
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Optional
@@ -36,8 +34,7 @@ logger = logging.getLogger("civicfix")
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-SMTP_EMAIL = os.getenv("SMTP_EMAIL")
-SMTP_APP_PASSWORD = os.getenv("SMTP_APP_PASSWORD")
+RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
@@ -192,9 +189,47 @@ def generate_secure_otp() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def send_resend_email(to_email: str, subject: str, body: str):
+    """Send an email through Resend's HTTPS API."""
+    if not RESEND_API_KEY:
+        raise RuntimeError("RESEND_API_KEY is not configured")
+
+    try:
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {RESEND_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": "CivicFix AI <onboarding@resend.dev>",
+                "to": [to_email],
+                "subject": subject,
+                "text": body,
+            },
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        logger.error("Resend email request failed: %s", exc)
+        raise RuntimeError("Email delivery service is unavailable") from exc
+
+    if not response.ok:
+        try:
+            error_details = response.json()
+        except ValueError:
+            error_details = response.text
+
+        logger.error(
+            "Resend email failed: status=%s response=%s",
+            response.status_code,
+            error_details,
+        )
+        raise RuntimeError(
+            f"Email delivery failed with status {response.status_code}"
+        )
+
+
 def send_otp_email(to_email: str, otp_code: str):
-    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
-        raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD are not configured")
     subject = "Your CivicFix AI Verification Code"
     body = (
         f"Hi,\n\n"
@@ -203,34 +238,20 @@ def send_otp_email(to_email: str, otp_code: str):
         f"you can safely ignore this email.\n\n"
         f"- CivicFix AI Team"
     )
-    msg = MIMEText(body)
-    msg["Subject"] = subject
-    msg["From"] = SMTP_EMAIL
-    msg["To"] = to_email
-
-    with smtplib.SMTP("smtp.gmail.com", 587) as server:
-        server.starttls()
-        server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-        server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
+    send_resend_email(to_email, subject, body)
 
 
 def send_password_reset_otp_email(to_email: str, otp_code: str):
-    """Send a reset-specific OTP through the same configured SMTP account."""
-    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
-        raise RuntimeError("SMTP_EMAIL and SMTP_APP_PASSWORD are not configured")
-    msg = MIMEText(
+    """Send a password-reset OTP through Resend's HTTPS API."""
+    subject = "Your CivicFix AI Password Reset Code"
+    body = (
         "Hi,\n\n"
         f"Your CivicFix AI password reset code is: {otp_code}\n\n"
         "This code expires in 10 minutes. If you did not request a password "
-        "reset, you can safely ignore this email.\n\n- CivicFix AI Team"
+        "reset, you can safely ignore this email.\n\n"
+        "- CivicFix AI Team"
     )
-    msg["Subject"] = "Your CivicFix AI Password Reset Code"
-    msg["From"] = SMTP_EMAIL
-    msg["To"] = to_email
-    with smtplib.SMTP("smtp.gmail.com", 587) as server:
-        server.starttls()
-        server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-        server.sendmail(SMTP_EMAIL, to_email, msg.as_string())
+    send_resend_email(to_email, subject, body)
 
 
 def get_current_user(
