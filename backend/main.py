@@ -409,35 +409,33 @@ def point_to_segment_distance_meters(
 
 def find_nearest_road(latitude: float, longitude: float) -> dict:
     """
-    Find the nearest mapped road using OpenStreetMap road geometry.
+    Find the nearest drivable/public road using OSRM.
 
     Returns:
         {
             "near_road": bool,
-            "distance_meters": float,
+            "distance_meters": float | None,
             "road_name": str | None
         }
     """
 
-    overpass_query = f"""
-[out:json][timeout:8];
-way(
-  around:{ROAD_VALIDATION_RADIUS_METERS},
-  {latitude},
-  {longitude}
-)["highway"~"^({ROAD_HIGHWAY_REGEX})$"];
-out tags geom;
-"""
+    osrm_url = (
+        "https://router.project-osrm.org/"
+        f"nearest/v1/driving/{longitude},{latitude}"
+    )
 
     try:
-        response = requests.post(
-            "https://overpass-api.de/api/interpreter",
-            data=overpass_query,
+        response = requests.get(
+            osrm_url,
+            params={
+                "number": 1,
+            },
             timeout=6,
             headers={
                 "User-Agent": "CivicFix/1.0 civic-reporting-app",
             },
         )
+
         response.raise_for_status()
         data = response.json()
 
@@ -451,48 +449,44 @@ out tags geom;
             "Please try again."
         ) from exc
 
-    nearest_distance = float("inf")
-    nearest_road_name = None
-
-    for element in data.get("elements", []):
-        geometry = element.get("geometry", [])
-
-        if not geometry:
-            continue
-
-        tags = element.get("tags", {})
-        road_name = tags.get("name")
-
-        for index in range(len(geometry) - 1):
-            a = geometry[index]
-            b = geometry[index + 1]
-
-            distance = point_to_segment_distance_meters(
-                latitude,
-                longitude,
-                float(a["lat"]),
-                float(a["lon"]),
-                float(b["lat"]),
-                float(b["lon"]),
-            )
-
-            if distance < nearest_distance:
-                nearest_distance = distance
-                nearest_road_name = road_name
-
-    if nearest_distance == float("inf"):
+    if data.get("code") != "Ok":
+        logger.warning(
+            "OSRM road lookup returned code: %s",
+            data.get("code"),
+        )
         return {
             "near_road": False,
             "distance_meters": None,
             "road_name": None,
         }
 
-    nearest_distance = round(nearest_distance, 1)
+    waypoints = data.get("waypoints") or []
+
+    if not waypoints:
+        return {
+            "near_road": False,
+            "distance_meters": None,
+            "road_name": None,
+        }
+
+    nearest = waypoints[0]
+
+    distance = nearest.get("distance")
+    road_name = nearest.get("name")
+
+    if distance is None:
+        return {
+            "near_road": False,
+            "distance_meters": None,
+            "road_name": road_name,
+        }
+
+    distance = float(distance)
 
     return {
-        "near_road": nearest_distance <= ROAD_VALIDATION_MAX_DISTANCE_METERS,
-        "distance_meters": nearest_distance,
-        "road_name": nearest_road_name,
+        "near_road": distance <= ROAD_VALIDATION_MAX_DISTANCE_METERS,
+        "distance_meters": distance,
+        "road_name": road_name or "nearby road",
     }
 
 # ---------------- Firebase Admin SDK (for real push notifications) ----------------
