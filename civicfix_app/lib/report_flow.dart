@@ -2,11 +2,93 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'api_service.dart';
+import 'main.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
 const kTextDark = Color(0xFF1B1B1B);
 const kTextGrey = Color(0xFF5A5A5A);
+
+// ---------------- Small reusable entrance animation wrapper ----------------
+// Fades and slides a child up into place after an optional delay. Used to
+// stagger sections in one after another (matches the pattern used on Home).
+class _EntranceFade extends StatefulWidget {
+  final Widget child;
+  final Duration delay;
+  const _EntranceFade({required this.child, this.delay = Duration.zero});
+
+  @override
+  State<_EntranceFade> createState() => _EntranceFadeState();
+}
+
+class _EntranceFadeState extends State<_EntranceFade>
+    with TickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _opacity;
+  late Animation<Offset> _offset;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    );
+    _opacity = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+    _offset = Tween<Offset>(begin: const Offset(0, 0.12), end: Offset.zero)
+        .animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
+    Future.delayed(widget.delay, () {
+      if (mounted) _controller.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(position: _offset, child: widget.child),
+    );
+  }
+}
+
+// ---------------- Small reusable press-to-scale wrapper ----------------
+class _Pressable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const _Pressable({required this.child, this.onTap});
+
+  @override
+  State<_Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<_Pressable> {
+  bool _pressed = false;
+  void _set(bool v) {
+    if (_pressed != v) setState(() => _pressed = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: widget.onTap,
+      onTapDown: (_) => _set(true),
+      onTapUp: (_) => _set(false),
+      onTapCancel: () => _set(false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1.0,
+        duration: const Duration(milliseconds: 110),
+        curve: Curves.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
 
 // ============================================================
 // SCREEN 4: REPORT ISSUE (Capture/Upload)
@@ -30,7 +112,10 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   double? _latitude;
   double? _longitude;
   String _locationText = 'Fetching your location…';
-
+bool _loadingNearbyRoads = false;
+String? _nearbyRoadsError;
+List<NearbyRoad> _nearbyRoads = [];
+NearbyRoad? _selectedRoad;
   @override
   void initState() {
     super.initState();
@@ -38,28 +123,75 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   }
 
   Future<void> _fetchLocation() async {
-    setState(() {
-      _locating = true;
-      _locationError = null;
-    });
-    try {
-      final result = await ApiService.getCurrentLocation();
-      if (!mounted) return;
-      setState(() {
-        _latitude = result.latitude;
-        _longitude = result.longitude;
-        _locationText = result.address;
-        _locating = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _locationError = e.toString().replaceFirst('Exception: ', '');
-        _locating = false;
-      });
-    }
-  }
+  setState(() {
+    _locating = true;
+    _locationError = null;
+    _loadingNearbyRoads = false;
+    _nearbyRoadsError = null;
+    _nearbyRoads = [];
+    _selectedRoad = null;
+  });
 
+  try {
+    final result = await ApiService.getCurrentLocation();
+
+    if (!mounted) return;
+
+    setState(() {
+      _latitude = result.latitude;
+      _longitude = result.longitude;
+      _locationText = result.address;
+      _locating = false;
+    });
+
+    // GPS milne ke baad nearby roads dhundo
+    await _fetchNearbyRoads();
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      _locationError =
+          e.toString().replaceFirst('Exception: ', '');
+      _locating = false;
+    });
+  }
+}
+Future<void> _fetchNearbyRoads() async {
+  if (_latitude == null || _longitude == null) return;
+
+  setState(() {
+    _loadingNearbyRoads = true;
+    _nearbyRoadsError = null;
+    _nearbyRoads = [];
+    _selectedRoad = null;
+  });
+
+  try {
+    final roads = await ApiService.getNearbyRoads(
+      latitude: _latitude!,
+      longitude: _longitude!,
+    );
+
+    if (!mounted) return;
+
+    setState(() {
+      _nearbyRoads = roads;
+      _loadingNearbyRoads = false;
+      if (roads.isEmpty) {
+        _nearbyRoadsError =
+            'No nearby roads were found. Please try again.';
+      }
+    });
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      _loadingNearbyRoads = false;
+      _nearbyRoadsError =
+          'Could not load nearby roads. Please try again.';
+    });
+  }
+}
   Future<void> _pickImage(ImageSource source) async {
     final picker = ImagePicker();
     final picked = await picker.pickImage(source: source, imageQuality: 85);
@@ -73,21 +205,20 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   }
 
   Future<void> _submitReport() async {
-    if (_imageFile == null) return;
+    if (_imageFile == null || _selectedRoad == null) return;
     setState(() => _submitting = true);
     try {
       if (!mounted) return;
       final imageFile = _imageFile!;
+      final selectedRoad = _selectedRoad!;
       setState(() => _submitting = false);
       Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => AIDetectionScreen(
+        slideFadeRoute(
+          AIDetectionScreen(
             imageFile: imageFile,
-            latitude: _latitude ?? 28.7041,
-            longitude: _longitude ?? 77.1025,
-            location: _latitude != null
-                ? _locationText
-                : '123, MG Road, Sector 15, City',
+            latitude: selectedRoad.latitude,
+            longitude: selectedRoad.longitude,
+            location: selectedRoad.name,
           ),
         ),
       );
@@ -103,103 +234,243 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
   @override
   Widget build(BuildContext context) {
     final photoTaken = _imageBytes != null;
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: kBackground,
         elevation: 0,
-        title: const Text('Report an Issue',
-            style: TextStyle(
-                color: kTextDark, fontWeight: FontWeight.w700, fontSize: 18)),
+        title: const Text(
+          'Report an Issue',
+          style: TextStyle(
+            color: kTextDark,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
+        ),
         iconTheme: const IconThemeData(color: kTextDark),
       ),
       backgroundColor: kBackground,
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 30),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Capture or upload image',
-                style: TextStyle(fontSize: 13, color: kTextGrey)),
-            const SizedBox(height: 14),
-
-            GestureDetector(
-              onTap: () => _pickImage(ImageSource.gallery),
-              child: Container(
-                height: 220,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: photoTaken
-                        ? Colors.transparent
-                        : const Color(0xFFD8D8D8),
-                    width: 1.4,
+      body: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _EntranceFade(
+                    child: const Text(
+                      'Capture or upload image',
+                      style: TextStyle(fontSize: 13, color: kTextGrey),
+                    ),
                   ),
-                ),
-                child: photoTaken
-                    ? ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          fit: StackFit.expand,
-                          children: [
-                            Image.memory(_imageBytes!, fit: BoxFit.cover),
-                            Positioned(
-                              bottom: 10,
-                              right: 10,
-                              child: CircleAvatar(
-                                backgroundColor: Colors.white,
-                                radius: 16,
-                                child: Icon(Icons.check,
-                                    color: kPrimaryGreen, size: 18),
-                              ),
-                            ),
-                          ],
+                  const SizedBox(height: 14),
+
+                  _EntranceFade(
+                    delay: const Duration(milliseconds: 60),
+                    child: _Pressable(
+                      onTap: () => _pickImage(ImageSource.gallery),
+                      child: Container(
+                        height: 220,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: photoTaken
+                                ? Colors.transparent
+                                : const Color(0xFFD8D8D8),
+                            width: 1.4,
+                          ),
                         ),
-                      )
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.camera_alt_outlined,
-                              size: 44, color: Colors.grey.shade400),
-                          const SizedBox(height: 10),
-                          Text('Tap to capture photo',
-                              style: TextStyle(color: Colors.grey.shade500)),
-                        ],
+                        child: photoTaken
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(18),
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Image.memory(
+                                      _imageBytes!,
+                                      fit: BoxFit.cover,
+                                    ),
+                                    Positioned(
+                                      bottom: 10,
+                                      right: 10,
+                                      child: TweenAnimationBuilder<double>(
+                                        tween: Tween(begin: 0.0, end: 1.0),
+                                        duration:
+                                            const Duration(milliseconds: 350),
+                                        curve: Curves.elasticOut,
+                                        builder: (context, value, child) =>
+                                            Transform.scale(
+                                          scale: value,
+                                          child: child,
+                                        ),
+                                        child: CircleAvatar(
+                                          backgroundColor: Colors.white,
+                                          radius: 16,
+                                          child: Icon(
+                                            Icons.check,
+                                            color: kPrimaryGreen,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.camera_alt_outlined,
+                                    size: 44,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Tap to capture photo',
+                                    style: TextStyle(
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ],
+                              ),
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  _EntranceFade(
+                    delay: const Duration(milliseconds: 120),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _sourceButton(
+                            icon: Icons.camera_alt_rounded,
+                            label: 'Camera',
+                            onTap: () => _pickImage(ImageSource.camera),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _sourceButton(
+                            icon: Icons.photo_library_rounded,
+                            label: 'Gallery',
+                            onTap: () => _pickImage(ImageSource.gallery),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+
+                  _EntranceFade(
+                    delay: const Duration(milliseconds: 180),
+                    child: const Text(
+                      'Auto Location (GPS)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: kTextDark,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  _EntranceFade(
+                    delay: const Duration(milliseconds: 220),
+                    child: _buildLocationCard(),
+                  ),
+
+                  // Extra bottom space so the scroll view never places
+                  // important content underneath a parent bottom navigation bar.
+                  const SizedBox(height: 12),
+
+_EntranceFade(
+  delay: const Duration(milliseconds: 260),
+  child: _buildNearbyRoadsCard(),
+),
+                  const SizedBox(height: 20),
+                ],
               ),
             ),
-            const SizedBox(height: 16),
+          ),
 
-            Row(
-              children: [
-                Expanded(
-                  child: _sourceButton(
-                    icon: Icons.camera_alt_rounded,
-                    label: 'Camera',
-                    onTap: () => _pickImage(ImageSource.camera),
+          // ------------------------------------------------------------
+          // FIX: Persistent action button.
+          //
+          // Previously this button was inside the SingleChildScrollView,
+          // below the GPS card. On the phone it was effectively hidden
+          // below the visible content/bottom navigation area.
+          //
+          // The button now stays visible whenever an image is selected.
+          // It moves to the AI Detection screen; the actual complaint
+          // creation happens after AI detection in AIDetectionScreen.
+          // ------------------------------------------------------------
+          if (photoTaken)
+            SafeArea(
+              top: false,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                decoration: BoxDecoration(
+                  color: kBackground,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.06),
+                      blurRadius: 10,
+                      offset: const Offset(0, -3),
+                    ),
+                  ],
+                ),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: ElevatedButton(
+                    onPressed: (_submitting || _selectedRoad == null)
+    ? null
+    : _submitReport,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: kPrimaryGreen,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: Colors.grey.shade300,
+disabledForegroundColor: Colors.grey.shade600,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: _submitting
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2.5,
+                            ),
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.auto_awesome_rounded, size: 20),
+                              SizedBox(width: 8),
+                              Text(
+                                'Analyze Issue',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _sourceButton(
-                    icon: Icons.photo_library_rounded,
-                    label: 'Gallery',
-                    onTap: () => _pickImage(ImageSource.gallery),
-                  ),
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 24),
-
-            const Text('Auto Location (GPS)',
-                style: TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w700, color: kTextDark)),
-            const SizedBox(height: 10),
-            _buildLocationCard(),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -284,20 +555,177 @@ class _ReportIssueScreenState extends State<ReportIssueScreen> {
       ),
     );
   }
+// NEW: Shows nearby-road candidates from GET /nearby-roads as a
+// tappable list — loading state, error + retry, empty state, and a
+// clear check/highlight on the selected road.
+Widget _buildNearbyRoadsCard() {
+  if (_loadingNearbyRoads) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: const [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2, color: kPrimaryGreen),
+          ),
+          SizedBox(width: 10),
+          Text('Finding nearby roads…',
+              style: TextStyle(fontSize: 13, color: kTextGrey)),
+        ],
+      ),
+    );
+  }
 
+  if (_nearbyRoadsError != null) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.red.withOpacity(0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(Icons.location_off_rounded, color: Colors.red, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(_nearbyRoadsError!,
+                    style: const TextStyle(fontSize: 12.5, color: Colors.red)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: _fetchNearbyRoads,
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: kPrimaryGreen),
+                foregroundColor: kPrimaryGreen,
+              ),
+              child: const Text('Retry'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  if (_nearbyRoads.isEmpty) {
+    // GPS not resolved yet, or hasn't been searched — nothing to show.
+    return const SizedBox.shrink();
+  }
+
+  return Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Select the exact road/location',
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: kTextDark,
+          ),
+        ),
+        const SizedBox(height: 10),
+        ...List.generate(_nearbyRoads.length, (index) {
+          final road = _nearbyRoads[index];
+          final isSelected = identical(_selectedRoad, road);
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: index == _nearbyRoads.length - 1 ? 0 : 8,
+            ),
+            child: _Pressable(
+              onTap: () => setState(() => _selectedRoad = road),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? kPrimaryGreen.withOpacity(0.08)
+                      : kBackground,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isSelected ? kPrimaryGreen : Colors.transparent,
+                    width: 1.4,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      isSelected
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      color: isSelected ? kPrimaryGreen : Colors.grey.shade400,
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            road.name,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: kTextDark,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${road.distanceMeters.toStringAsFixed(1)} m away',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: kTextGrey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
+    ),
+  );
+}
   Widget _sourceButton(
       {required IconData icon,
       required String label,
       required VoidCallback onTap}) {
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, color: kPrimaryGreen, size: 20),
-      label: Text(label, style: const TextStyle(color: kTextDark)),
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        backgroundColor: Colors.white,
-        side: const BorderSide(color: Color(0xFFD8D8D8)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    return _Pressable(
+      onTap: onTap,
+      child: OutlinedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, color: kPrimaryGreen, size: 20),
+        label: Text(label, style: const TextStyle(color: kTextDark)),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFD8D8D8)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
       ),
     );
   }
@@ -325,10 +753,11 @@ class AIDetectionScreen extends StatefulWidget {
 }
 
 class _AIDetectionScreenState extends State<AIDetectionScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   bool _detecting = true;
   bool _error = false;
   late AnimationController _spinController;
+  late AnimationController _pulseController;
 
   String _category = '';
   String _severity = '';
@@ -344,6 +773,10 @@ class _AIDetectionScreenState extends State<AIDetectionScreen>
     _spinController =
         AnimationController(vsync: this, duration: const Duration(seconds: 1))
           ..repeat();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
     _runDetection();
   }
 
@@ -396,6 +829,7 @@ class _AIDetectionScreenState extends State<AIDetectionScreen>
   @override
   void dispose() {
     _spinController.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
@@ -432,17 +866,24 @@ class _AIDetectionScreenState extends State<AIDetectionScreen>
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        RotationTransition(
-          turns: _spinController,
-          child: Container(
-            width: 90,
-            height: 90,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: kPrimaryGreen, width: 4),
+        AnimatedBuilder(
+          animation: _pulseController,
+          builder: (context, child) {
+            final scale = 1.0 + (_pulseController.value * 0.08);
+            return Transform.scale(scale: scale, child: child);
+          },
+          child: RotationTransition(
+            turns: _spinController,
+            child: Container(
+              width: 90,
+              height: 90,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: kPrimaryGreen, width: 4),
+              ),
+              child: const Icon(Icons.autorenew_rounded,
+                  color: kPrimaryGreen, size: 36),
             ),
-            child: const Icon(Icons.autorenew_rounded,
-                color: kPrimaryGreen, size: 36),
           ),
         ),
         const SizedBox(height: 28),
@@ -527,149 +968,167 @@ class _AIDetectionScreenState extends State<AIDetectionScreen>
         children: [
           const SizedBox(height: 10),
           Center(
-            child: Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                  color: _isDuplicate ? Colors.orange : kPrimaryGreen,
-                  shape: BoxShape.circle),
-              child: Icon(
-                  _isDuplicate ? Icons.report_gmailerrorred_rounded : Icons.check_rounded,
-                  color: Colors.white, size: 34),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.0, end: 1.0),
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.elasticOut,
+              builder: (context, value, child) =>
+                  Transform.scale(scale: value, child: child),
+              child: Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                    color: _isDuplicate ? Colors.orange : kPrimaryGreen,
+                    shape: BoxShape.circle),
+                child: Icon(
+                    _isDuplicate ? Icons.report_gmailerrorred_rounded : Icons.check_rounded,
+                    color: Colors.white, size: 34),
+              ),
             ),
           ),
           if (_isDuplicate) ...[
             const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.orange.withOpacity(0.12),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.orange.withOpacity(0.4)),
+            _EntranceFade(
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.orange.withOpacity(0.4)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.info_outline_rounded, color: Colors.orange, size: 20),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'This issue was already reported nearby! Your report has been linked to the existing complaint instead of creating a duplicate.',
+                        style: TextStyle(fontSize: 12.5, color: kTextDark),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              child: const Row(
+            ),
+          ],
+          const SizedBox(height: 20),
+          _EntranceFade(
+            delay: const Duration(milliseconds: 80),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Row(
                 children: [
-                  Icon(Icons.info_outline_rounded, color: Colors.orange, size: 20),
-                  SizedBox(width: 10),
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: kBackground,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.warning_amber_rounded,
+                        color: kPrimaryGreen, size: 26),
+                  ),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: Text(
-                      'This issue was already reported nearby! Your report has been linked to the existing complaint instead of creating a duplicate.',
-                      style: TextStyle(fontSize: 12.5, color: kTextDark),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_category,
+                            style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: kTextDark)),
+                        const SizedBox(height: 2),
+                        Text(
+                            '$_severity Severity  •  ${(_confidence * 100).toStringAsFixed(1)}% confidence',
+                            style: const TextStyle(fontSize: 12, color: kTextGrey)),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-          ],
-          const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: kBackground,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.warning_amber_rounded,
-                      color: kPrimaryGreen, size: 26),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_category,
-                          style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: kTextDark)),
-                      const SizedBox(height: 2),
-                      Text(
-                          '$_severity Severity  •  ${(_confidence * 100).toStringAsFixed(1)}% confidence',
-                          style: const TextStyle(fontSize: 12, color: kTextGrey)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
           ),
           const SizedBox(height: 14),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _infoRow('Complaint ID', _complaintId),
-                const Divider(height: 20),
-                _infoRow('Location', widget.location),
-                const Divider(height: 20),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text('Road Damage Score',
-                        style: TextStyle(fontSize: 13, color: kTextGrey)),
-                    Row(
-                      children: [
-                        Text('$_roadDamageScore / 100',
-                            style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: kTextDark)),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: severityColor.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(6),
+          _EntranceFade(
+            delay: const Duration(milliseconds: 140),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _infoRow('Complaint ID', _complaintId),
+                  const Divider(height: 20),
+                  _infoRow('Location', widget.location),
+                  const Divider(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Road Damage Score',
+                          style: TextStyle(fontSize: 13, color: kTextGrey)),
+                      Row(
+                        children: [
+                          Text('$_roadDamageScore / 100',
+                              style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                  color: kTextDark)),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: severityColor.withOpacity(0.1),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(_severity,
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: severityColor,
+                                    fontWeight: FontWeight.w600)),
                           ),
-                          child: Text(_severity,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: severityColor,
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 26),
-          SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: ElevatedButton(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => TimelineScreen(complaintId: _complaintId),
-                  ),
-                );
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: kPrimaryGreen,
-                foregroundColor: Colors.white,
-                shape:
-                    RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                elevation: 0,
+          _EntranceFade(
+            delay: const Duration(milliseconds: 200),
+            child: SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    slideFadeRoute(
+                      TimelineScreen(complaintId: _complaintId),
+                    ),
+                  );
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kPrimaryGreen,
+                  foregroundColor: Colors.white,
+                  shape:
+                      RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  elevation: 0,
+                ),
+                child: const Text('View Details',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               ),
-              child: const Text('View Details',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             ),
           ),
           const SizedBox(height: 30),
@@ -816,60 +1275,72 @@ class _TimelineScreenState extends State<TimelineScreen> {
               itemBuilder: (context, index) {
                 final step = steps[index];
                 final isLast = index == steps.length - 1;
-                return IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Column(
-                        children: [
-                          Container(
-                            width: 26,
-                            height: 26,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: step.done
-                                  ? kPrimaryGreen
-                                  : Colors.grey.shade300,
-                            ),
-                            child: Icon(
-                              step.done ? Icons.check : Icons.circle,
-                              color: Colors.white,
-                              size: step.done ? 16 : 8,
-                            ),
-                          ),
-                          if (!isLast)
-                            Expanded(
+                return _EntranceFade(
+                  delay: Duration(milliseconds: 70 * index),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Column(
+                          children: [
+                            TweenAnimationBuilder<double>(
+                              tween: Tween(begin: 0.0, end: 1.0),
+                              duration: const Duration(milliseconds: 350),
+                              curve: Curves.elasticOut,
+                              builder: (context, value, child) => Transform.scale(
+                                scale: step.done ? value : 1.0,
+                                child: child,
+                              ),
                               child: Container(
-                                width: 2,
-                                color: step.done
-                                    ? kPrimaryGreen
-                                    : Colors.grey.shade300,
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: step.done
+                                      ? kPrimaryGreen
+                                      : Colors.grey.shade300,
+                                ),
+                                child: Icon(
+                                  step.done ? Icons.check : Icons.circle,
+                                  color: Colors.white,
+                                  size: step.done ? 16 : 8,
+                                ),
                               ),
                             ),
-                        ],
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 26),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(step.title,
-                                  style: TextStyle(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                      color:
-                                          step.done ? kTextDark : Colors.grey)),
-                              const SizedBox(height: 2),
-                              Text(step.time,
-                                  style: const TextStyle(
-                                      fontSize: 12, color: kTextGrey)),
-                            ],
+                            if (!isLast)
+                              Expanded(
+                                child: Container(
+                                  width: 2,
+                                  color: step.done
+                                      ? kPrimaryGreen
+                                      : Colors.grey.shade300,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 26),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(step.title,
+                                    style: TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color:
+                                            step.done ? kTextDark : Colors.grey)),
+                                const SizedBox(height: 2),
+                                Text(step.time,
+                                    style: const TextStyle(
+                                        fontSize: 12, color: kTextGrey)),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               },

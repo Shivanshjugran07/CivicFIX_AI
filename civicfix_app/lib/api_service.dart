@@ -104,6 +104,35 @@ class Complaint {
   }
 }
 
+// NEW: A single nearby-road candidate returned by GET /nearby-roads —
+// name and road_type are shown exactly as the backend sends them
+// (never fabricated), distance is in meters from the user's GPS point.
+class NearbyRoad {
+  final String name;
+  final String roadType;
+  final double distanceMeters;
+  final double latitude;
+  final double longitude;
+
+  NearbyRoad({
+    required this.name,
+    required this.roadType,
+    required this.distanceMeters,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  factory NearbyRoad.fromJson(Map<String, dynamic> json) {
+    return NearbyRoad(
+      name: json['name'] as String? ?? 'Unnamed road',
+      roadType: json['road_type'] as String? ?? 'road',
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
+    );
+  }
+}
+
 class ApiService {
   // Holds the logged-in user's info for as long as the app stays open.
   // (Simple in-memory session — resets if the app is fully restarted.
@@ -159,13 +188,83 @@ class ApiService {
       // that's fine, we already have a coordinate-based fallback above.
     }
 
-    return LocationResult(
-      latitude: position.latitude,
-      longitude: position.longitude,
-      address: address,
-    );
+ return LocationResult(
+  latitude: position.latitude,
+  longitude: position.longitude,
+  address: address,
+);
+}  
+
+static Future<Map<String, dynamic>> validateRoadLocation({
+  required double latitude,
+  required double longitude,
+}) async {
+  final uri = Uri.parse('$baseUrl/validate-road-location').replace(
+    queryParameters: {
+      'latitude': latitude.toString(),
+      'longitude': longitude.toString(),
+    },
+  );
+
+  final response = await http.get(uri);
+
+  final data = jsonDecode(response.body);
+
+  if (response.statusCode == 200) {
+    return data as Map<String, dynamic>;
   }
 
+  if (response.statusCode == 422) {
+    return {
+      'valid': false,
+      'near_road': false,
+      'distance_meters': data['detail'] is String
+          ? null
+          : data['detail']?['distance_meters'],
+      'road_name': null,
+      'message': data['detail'] is String
+          ? data['detail']
+          : 'This location is not close enough to a mapped road.',
+    };
+  }
+
+  throw Exception(
+    data is Map<String, dynamic> && data['detail'] != null
+        ? data['detail']
+        : 'Could not verify road location.',
+  );
+}
+
+// NEW: Fetches multiple nearby road candidates around a GPS point so
+// the user can pick which one the complaint actually belongs to,
+// instead of trusting a single auto-verified location.
+static Future<List<NearbyRoad>> getNearbyRoads({
+  required double latitude,
+  required double longitude,
+}) async {
+  final uri = Uri.parse('$baseUrl/nearby-roads').replace(
+    queryParameters: {
+      'latitude': latitude.toString(),
+      'longitude': longitude.toString(),
+    },
+  );
+
+  final response = await http.get(uri);
+  final data = jsonDecode(response.body);
+
+  if (response.statusCode == 200) {
+    final List roadsJson = (data is Map<String, dynamic> ? data['roads'] as List? : null) ?? [];
+    return roadsJson
+        .map((r) => NearbyRoad.fromJson(r as Map<String, dynamic>))
+        .toList();
+  }
+
+  throw Exception(
+    data is Map<String, dynamic> && data['detail'] != null
+        ? data['detail'].toString()
+        : 'Could not load nearby roads.',
+  );
+}
   static Future<String> register({
     required String name,
     required String email,
