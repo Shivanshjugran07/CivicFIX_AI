@@ -352,6 +352,72 @@ DUPLICATE_HASH_MAX_DIFFERENCE = 10  # how similar the images must be (lower = st
 ROAD_VALIDATION_RADIUS_METERS = 100
 ROAD_VALIDATION_MAX_DISTANCE_METERS = 75
 
+# ---------------- Nearby roads (OSRM only) ----------------
+# Road candidates (name, coordinates) come from OSRM — the same
+# Render-compatible service already used by /validate-road-location —
+# sampled at the center point plus 4 cardinal directions (N/E/S/W) at
+# NEARBY_ROADS_RADIUS_METERS, instead of relying on a single /nearest
+# call (which mostly returns clustered points along one road).
+# Overpass, Mapbox, public Nominatim, and LocationIQ were all evaluated
+# and rejected: Overpass is blocked from Render, Mapbox requires a
+# billing card, public Nominatim's usage policy forbids the directional
+# "grid" query pattern this feature needs, and LocationIQ's road
+# classification/name data is too sparse for the residential/gali roads
+# this app actually needs to cover (small-town OSM tagging gaps) to be
+# worth the extra external calls. road_type is therefore kept as an
+# honest generic "road" rather than a fabricated classification.
+NEARBY_ROADS_RADIUS_METERS = 300
+NEARBY_ROADS_MAX_RESULTS = 8
+NEARBY_ROADS_CENTER_SAMPLE_COUNT = 5
+NEARBY_ROADS_DIRECTIONAL_SAMPLE_COUNT = 3
+NEARBY_ROADS_BEARINGS = (0, 90, 180, 270)  # N, E, S, W
+
+
+def destination_point(lat: float, lon: float, bearing_degrees: float, distance_meters: float):
+    """Given a start point, bearing, and distance, compute the resulting
+    lat/lon — used to sample a handful of points around the user's GPS
+    location for OSRM road lookups."""
+    R = 6371000.0
+    lat1 = math.radians(lat)
+    lon1 = math.radians(lon)
+    brng = math.radians(bearing_degrees)
+    d_by_r = distance_meters / R
+
+    lat2 = math.asin(
+        math.sin(lat1) * math.cos(d_by_r)
+        + math.cos(lat1) * math.sin(d_by_r) * math.cos(brng)
+    )
+    lon2 = lon1 + math.atan2(
+        math.sin(brng) * math.sin(d_by_r) * math.cos(lat1),
+        math.cos(d_by_r) - math.sin(lat1) * math.sin(lat2),
+    )
+    return math.degrees(lat2), math.degrees(lon2)
+
+
+def osrm_nearest_waypoints(lat: float, lon: float, number: int):
+    """Call OSRM /nearest for a single sample point. Returns a list of
+    waypoints on success, or None if the call itself failed (network/
+    timeout) — as opposed to an empty list, which means OSRM answered
+    but found nothing."""
+    osrm_url = f"https://router.project-osrm.org/nearest/v1/driving/{lon},{lat}"
+    try:
+        response = requests.get(
+            osrm_url,
+            params={"number": number},
+            timeout=6,
+            headers={"User-Agent": "CivicFix/1.0 civic-reporting-app"},
+        )
+        response.raise_for_status()
+        data = response.json()
+    except requests.RequestException as exc:
+        logger.warning("Nearby-roads OSRM sample call failed: %s", exc)
+        return None
+
+    if data.get("code") != "Ok":
+        return []
+
+    return data.get("waypoints") or []
+
 # Real drivable/public-road highway types.
 # Footpaths, cycleways, paths, tracks, etc. are intentionally excluded.
 ROAD_HIGHWAY_REGEX = (
@@ -1043,6 +1109,126 @@ def create_complaint(complaint: ComplaintCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_complaint)
     return to_response(new_complaint, db)
+
+
+@app.get("/nearby-roads")
+def get_nearby_roads(latitude: float, longitude: float):
+    """
+    Find multiple distinct nearby roads around the user's GPS location.
+
+    Road candidates (name, coordinates) come from OSRM — the same
+    Render-compatible service already used by /validate-road-location —
+    sampled at the center point plus 4 cardinal directions (N/E/S/W) at
+    NEARBY_ROADS_RADIUS_METERS, instead of relying on a single /nearest
+    call (which mostly returns clustered points along one road) or on
+    Overpass/Mapbox/Nominatim/LocationIQ (all evaluated and rejected —
+    see comments near the related constants above). road_type is kept
+    as an honest generic "road" since no reliable classification source
+    was found that materially improves the actual requirement: multiple
+    real candidates with accurate distance for the user to choose from.
+    """
+
+    if not (-90 <= latitude <= 90):
+        raise HTTPException(status_code=422, detail="Invalid latitude.")
+
+    if not (-180 <= longitude <= 180):
+        raise HTTPException(status_code=422, detail="Invalid longitude.")
+
+    # ---- Step 1: gather raw road candidates from a small number of
+    # OSRM samples (1 center + 4 cardinal directions = 5 calls total). ----
+    sample_points = [(latitude, longitude, NEARBY_ROADS_CENTER_SAMPLE_COUNT)]
+    for bearing in NEARBY_ROADS_BEARINGS:
+        d_lat, d_lon = destination_point(
+            latitude, longitude, bearing, NEARBY_ROADS_RADIUS_METERS
+        )
+        sample_points.append((d_lat, d_lon, NEARBY_ROADS_DIRECTIONAL_SAMPLE_COUNT))
+
+    successful_samples = 0
+    raw_candidates = []
+
+    for sample_lat, sample_lon, number in sample_points:
+        waypoints = osrm_nearest_waypoints(sample_lat, sample_lon, number)
+        if waypoints is None:
+            continue  # this particular sample call failed — skip, don't abort
+        successful_samples += 1
+        for wp in waypoints:
+            location = wp.get("location")
+            if not location or len(location) != 2:
+                continue
+            raw_candidates.append({
+                "name": (wp.get("name") or "").strip(),
+                "latitude": float(location[1]),
+                "longitude": float(location[0]),
+            })
+
+    if successful_samples == 0:
+        raise HTTPException(
+            status_code=503,
+            detail="Nearby road service is temporarily unavailable.",
+        )
+
+    # ---- Step 2: filter to the actual 300m radius (measured from the
+    # user's ORIGINAL point, not the sample point) and deduplicate. ----
+    deduped = []
+    seen_keys = set()
+
+    for candidate in raw_candidates:
+        distance = haversine_distance_meters(
+            latitude, longitude, candidate["latitude"], candidate["longitude"]
+        )
+        if distance > NEARBY_ROADS_RADIUS_METERS:
+            continue
+
+        if candidate["name"]:
+            dedup_key = candidate["name"].lower()
+        else:
+            dedup_key = (
+                f"unnamed:{round(candidate['latitude'], 4)}:"
+                f"{round(candidate['longitude'], 4)}"
+            )
+
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        deduped.append({
+            "name": candidate["name"],
+            "latitude": candidate["latitude"],
+            "longitude": candidate["longitude"],
+            "distance_meters": round(distance, 1),
+        })
+
+    deduped.sort(key=lambda road: road["distance_meters"])
+    deduped = deduped[:NEARBY_ROADS_MAX_RESULTS]
+
+    if not deduped:
+        return {
+            "current_location": {"latitude": latitude, "longitude": longitude},
+            "roads": [],
+            "message": "No nearby mapped roads were found.",
+        }
+
+    # ---- Step 3: build the final response. road_type is kept as an
+    # honest generic "road" (no classification data source is used) —
+    # OSRM's name is used when available, otherwise "Unnamed road". ----
+    roads = []
+    for candidate in deduped:
+        display_name = candidate["name"] if candidate["name"] else "Unnamed road"
+
+        roads.append({
+            "name": display_name,
+            "road_type": "road",
+            "distance_meters": candidate["distance_meters"],
+            "latitude": round(candidate["latitude"], 6),
+            "longitude": round(candidate["longitude"], 6),
+        })
+
+    return {
+        "current_location": {"latitude": latitude, "longitude": longitude},
+        "roads": roads,
+    }
+
+
 @app.get("/validate-road-location")
 def validate_road_location(
     latitude: float,
