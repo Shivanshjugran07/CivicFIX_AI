@@ -367,10 +367,46 @@ ROAD_VALIDATION_MAX_DISTANCE_METERS = 75
 # worth the extra external calls. road_type is therefore kept as an
 # honest generic "road" rather than a fabricated classification.
 NEARBY_ROADS_RADIUS_METERS = 300
-NEARBY_ROADS_MAX_RESULTS = 8
+NEARBY_ROADS_MAX_RESULTS = 5  # STEP 4: was 8 — too many near-duplicate
+                               # candidates ("Unnamed road" x 4-5) confused
+                               # users. Capped to the 5 nearest genuinely
+                               # distinct candidates after STEP 5 dedup.
+
+# NAMING INVESTIGATION — RESOLVED, REVERTED TO 5-CALL DESIGN.
+# Two attempts were made to fix "Unnamed road" results:
+#   1. Raised per-point `number` (5->10, 3->6) on the original 4-bearing
+#      grid — did not help.
+#   2. Widened the grid to 8 bearings (9 OSRM calls total) — NOT proven
+#      necessary before being tested against ground truth.
+# Direct verification against OSRM itself for a real tested location
+# (30.289913, 78.1067287) settled this: querying OSRM's /nearest
+# directly with number=10 returned 10 waypoints, and EVERY one had
+# name:"" — at distances of ~1.5m up to ~49m, i.e. well within the
+# original 300m radius and found by the CENTER sample alone, with no
+# extra bearings needed. The underlying OSM data genuinely has no name
+# tagged on the nearest ways at this location — this is a real-world OSM
+# coverage gap, not a bug in our extraction, dedup, or sampling grid.
+# Since the actual bottleneck is missing OSM data (which no amount of
+# additional OSRM sampling can fix — the data isn't there to find),
+# the 8-direction/9-call experiment bought no naming benefit and only
+# cost extra requests/latency. Reverted to the lightweight, original
+# 5-call design: 1 center + 4 cardinal directions (N/E/S/W).
 NEARBY_ROADS_CENTER_SAMPLE_COUNT = 5
 NEARBY_ROADS_DIRECTIONAL_SAMPLE_COUNT = 3
 NEARBY_ROADS_BEARINGS = (0, 90, 180, 270)  # N, E, S, W
+
+# STEP 5: how close two UNNAMED candidates must be to EACH OTHER (not to
+# the user) before they're treated as the same physical road/segment.
+# OSRM /nearest often returns several waypoints that all snap to the same
+# short residential segment, just a few meters apart — that's noise, not
+# distinct roads. 15m is deliberately small relative to:
+#   - the 300m sampling radius these candidates come from
+#   - typical real-world separation between two distinct residential
+#     roads/galis or two sides of an intersection
+# so it merges repeated samples of one segment without merging genuinely
+# separate parallel or intersecting roads. Named roads are unaffected —
+# they still dedupe by name only, regardless of distance (unchanged).
+UNNAMED_ROAD_MERGE_RADIUS_METERS = 15.0
 
 
 def destination_point(lat: float, lon: float, bearing_degrees: float, distance_meters: float):
@@ -1122,9 +1158,48 @@ def get_nearby_roads(latitude: float, longitude: float):
     NEARBY_ROADS_RADIUS_METERS, instead of relying on a single /nearest
     call (which mostly returns clustered points along one road) or on
     Overpass/Mapbox/Nominatim/LocationIQ (all evaluated and rejected —
-    see comments near the related constants above). road_type is kept
-    as an honest generic "road" since no reliable classification source
-    was found that materially improves the actual requirement: multiple
+    see comments near the related constants above).
+
+    NAMING INVESTIGATION — RESOLVED (ground-truth verified). Two earlier
+    attempts tried to fix "Unnamed road" results: (1) raising the
+    per-point `number` param (5->10, 3->6), and (2) widening the sample
+    grid to 8 bearings (9 OSRM calls). Both were reverted after
+    verifying directly against OSRM itself: querying OSRM's /nearest
+    for a real tested location (30.289913, 78.1067287) with number=10
+    returned 10 waypoints, and EVERY one had name:"" — at distances of
+    ~1.5m to ~49m, i.e. found easily by the CENTER sample alone, well
+    inside the 300m radius, with no extra bearings or larger `number`
+    required to reach them. The underlying OSM data genuinely has no
+    name tagged on the nearest ways here — a real-world OSM coverage
+    gap, not a bug in extraction, dedup, or sampling geometry. Since no
+    amount of additional OSRM sampling can recover a name that isn't in
+    the source data, the extra-call experiments bought no naming benefit
+    and only added latency/response size. Reverted to the original,
+    lightweight 5-call design (1 center + 4 cardinal directions). Naming
+    remains: OSRM name -> "Unnamed road" (no fabrication, no landmark
+    labels, no Overpass/Mapbox/LocationIQ, no per-road geocoding).
+
+    STEP 4: capped at the 5 nearest genuinely distinct candidates
+    (was 8) — too many near-identical "Unnamed road" entries confused
+    users.
+
+    STEP 5: dedup is two-tier. Named candidates dedupe by name
+    (unchanged). Unnamed candidates use greedy nearest-first proximity
+    clustering (UNNAMED_ROAD_MERGE_RADIUS_METERS) so multiple OSRM
+    samples that snap to the same physical segment collapse into one
+    entry, while genuinely distinct nearby unnamed roads are kept.
+
+    STEP 6 DECISION: No landmark/area-based label tier was added.
+    No per-candidate data source exists to support one without either
+    (a) reusing the single whole-GPS-point reverse-geocode result across
+        multiple distinct unnamed roads (produces misleading duplicate
+        labels), or
+    (b) an extra per-road API call / Overpass / LocationIQ (forbidden).
+    Fabricating a destination relationship (e.g. "X side road") without
+    genuine road-adjacency data is explicitly disallowed. Label stays:
+    OSRM name -> "Unnamed road". road_type is kept as an honest generic
+    "road" for the same reason — no reliable classification source was
+    found that materially improves the actual requirement: multiple
     real candidates with accurate distance for the user to choose from.
     """
 
@@ -1135,7 +1210,9 @@ def get_nearby_roads(latitude: float, longitude: float):
         raise HTTPException(status_code=422, detail="Invalid longitude.")
 
     # ---- Step 1: gather raw road candidates from a small number of
-    # OSRM samples (1 center + 4 cardinal directions = 5 calls total). ----
+    # OSRM samples (1 center + 4 cardinal directions = 5 calls total —
+    # reverted from the 8-direction/9-call experiment; see NAMING
+    # INVESTIGATION above for why the extra calls weren't justified). ----
     sample_points = [(latitude, longitude, NEARBY_ROADS_CENTER_SAMPLE_COUNT)]
     for bearing in NEARBY_ROADS_BEARINGS:
         d_lat, d_lon = destination_point(
@@ -1167,39 +1244,64 @@ def get_nearby_roads(latitude: float, longitude: float):
             detail="Nearby road service is temporarily unavailable.",
         )
 
-    # ---- Step 2: filter to the actual 300m radius (measured from the
-    # user's ORIGINAL point, not the sample point) and deduplicate. ----
-    deduped = []
-    seen_keys = set()
-
+    # ---- Step 2 (STEP 5 REWRITE): filter to the actual 300m radius
+    # (measured from the user's ORIGINAL point, unchanged), then dedupe.
+    #
+    # Candidates are sorted nearest-to-farthest first so that, within any
+    # cluster of near-duplicate samples, the CLOSEST one is the
+    # representative that gets kept.
+    #
+    # - Named candidates dedupe by name (case-insensitive) — unchanged
+    #   behavior, no distance involved.
+    # - Unnamed candidates use greedy proximity clustering: an unnamed
+    #   candidate is merged into an already-accepted unnamed candidate if
+    #   it's within UNNAMED_ROAD_MERGE_RADIUS_METERS of it. This collapses
+    #   repeat OSRM samples of the same physical segment, while unnamed
+    #   candidates farther apart than the threshold (plausibly a
+    #   different road) are kept as separate entries. ----
+    candidates_with_distance = []
     for candidate in raw_candidates:
         distance = haversine_distance_meters(
             latitude, longitude, candidate["latitude"], candidate["longitude"]
         )
         if distance > NEARBY_ROADS_RADIUS_METERS:
             continue
-
-        if candidate["name"]:
-            dedup_key = candidate["name"].lower()
-        else:
-            dedup_key = (
-                f"unnamed:{round(candidate['latitude'], 4)}:"
-                f"{round(candidate['longitude'], 4)}"
-            )
-
-        if dedup_key in seen_keys:
-            continue
-        seen_keys.add(dedup_key)
-
-        deduped.append({
+        candidates_with_distance.append({
             "name": candidate["name"],
             "latitude": candidate["latitude"],
             "longitude": candidate["longitude"],
             "distance_meters": round(distance, 1),
         })
 
+    candidates_with_distance.sort(key=lambda c: c["distance_meters"])
+
+    deduped = []
+    seen_names = set()
+    accepted_unnamed_points = []  # (lat, lon) of unnamed candidates already kept
+
+    for candidate in candidates_with_distance:
+        if candidate["name"]:
+            name_key = candidate["name"].lower()
+            if name_key in seen_names:
+                continue
+            seen_names.add(name_key)
+            deduped.append(candidate)
+        else:
+            is_duplicate_segment = False
+            for (acc_lat, acc_lon) in accepted_unnamed_points:
+                segment_gap = haversine_distance_meters(
+                    candidate["latitude"], candidate["longitude"], acc_lat, acc_lon
+                )
+                if segment_gap <= UNNAMED_ROAD_MERGE_RADIUS_METERS:
+                    is_duplicate_segment = True
+                    break
+            if is_duplicate_segment:
+                continue
+            accepted_unnamed_points.append((candidate["latitude"], candidate["longitude"]))
+            deduped.append(candidate)
+
     deduped.sort(key=lambda road: road["distance_meters"])
-    deduped = deduped[:NEARBY_ROADS_MAX_RESULTS]
+    deduped = deduped[:NEARBY_ROADS_MAX_RESULTS]  # STEP 4: now 5, was 8
 
     if not deduped:
         return {
@@ -1210,7 +1312,8 @@ def get_nearby_roads(latitude: float, longitude: float):
 
     # ---- Step 3: build the final response. road_type is kept as an
     # honest generic "road" (no classification data source is used) —
-    # OSRM's name is used when available, otherwise "Unnamed road". ----
+    # OSRM's name is used when available, otherwise "Unnamed road"
+    # (STEP 6: no area/landmark fallback — see decision note above). ----
     roads = []
     for candidate in deduped:
         display_name = candidate["name"] if candidate["name"] else "Unnamed road"
