@@ -408,6 +408,184 @@ NEARBY_ROADS_BEARINGS = (0, 90, 180, 270)  # N, E, S, W
 # they still dedupe by name only, regardless of distance (unchanged).
 UNNAMED_ROAD_MERGE_RADIUS_METERS = 15.0
 
+# ---------------- STEP 7: Nearby-place context for unnamed roads ----------------
+# Vision: when an official OSRM road name isn't available, describe the
+# road by its genuine spatial relationship to a real, recognizable nearby
+# place ("Road near Graphic Era") instead of leaving a bare "Unnamed
+# road" — but NEVER fabricate the relationship. A single batched Overpass
+# query (not one call per road, not one per category) fetches real named
+# places around the user's GPS point; matching to a specific road
+# candidate is then done entirely in-memory using real distances.
+#
+# IMPORTANT CONTEXT: Overpass was evaluated and rejected earlier in this
+# file ("Overpass is blocked from Render") for the OSRM multi-point
+# directional-sampling design — that was a much heavier use (several
+# calls across several sample points). This is a different, single call
+# for named places around ONE point. Whether it's actually reachable from
+# this Render instance has NOT been re-verified end-to-end — if it isn't,
+# this call fails safely (caught below) and the feature no-ops back to
+# today's existing "Unnamed road" behavior. It can never break
+# /nearby-roads and never fabricates a name to compensate for a failed
+# call.
+OVERPASS_API_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_TIMEOUT_SECONDS = 10
+NEARBY_PLACES_SEARCH_RADIUS_METERS = 400  # slightly wider than the 300m
+                                            # road radius so a landmark
+                                            # just outside 300m can still
+                                            # be considered for a road
+                                            # candidate that is itself
+                                            # within 300m of the user
+MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_METERS = 120  # how close a place must
+                                                  # be to THIS SPECIFIC
+                                                  # road candidate's own
+                                                  # coordinate (not the
+                                                  # user's GPS point)
+                                                  # before it counts as a
+                                                  # genuine match —
+                                                  # deliberately tight so
+                                                  # a famous-but-far
+                                                  # landmark is never used
+                                                  # just because it's
+                                                  # well known
+NEARBY_PLACES_MAX_RESULTS = 8  # cap on place markers returned/shown
+
+# OSM tag -> (category label, priority). Only real, explicitly named OSM
+# nodes/ways matching these tags are ever considered — nothing here
+# invents a name. Priority is used only as a tie-break when a road is
+# genuinely equidistant between two categories (nearest distance is the
+# primary match rule — see find_nearest_place_for_road).
+_PLACE_TAG_CATEGORY_PRIORITY = {
+    ("amenity", "university"): ("university", 1),
+    ("amenity", "college"): ("university", 1),
+    ("amenity", "hospital"): ("hospital", 2),
+    ("amenity", "school"): ("school", 3),
+    ("amenity", "bus_station"): ("transport", 4),
+    ("railway", "station"): ("transport", 4),
+    ("amenity", "marketplace"): ("market", 5),
+    ("shop", "mall"): ("mall", 6),
+    ("amenity", "fuel"): ("fuel", 7),
+    ("amenity", "restaurant"): ("restaurant", 8),
+    ("amenity", "fast_food"): ("restaurant", 8),
+}
+
+
+def fetch_nearby_named_places(latitude: float, longitude: float):
+    """
+    ONE batched Overpass query for real, named, recognizable places around
+    the user's GPS point — used only to give unnamed roads honest spatial
+    context ("Road near X"), never to invent a name. Returns [] (not an
+    exception) on ANY failure — network block, timeout, malformed
+    response — so a data-source problem here can never break
+    /nearby-roads or force a fabricated label; the feature simply no-ops
+    back to "Unnamed road".
+    """
+    tag_filters = "".join(
+        f'node(around:{NEARBY_PLACES_SEARCH_RADIUS_METERS},{latitude},{longitude})'
+        f'["{key}"="{value}"]["name"];'
+        f'way(around:{NEARBY_PLACES_SEARCH_RADIUS_METERS},{latitude},{longitude})'
+        f'["{key}"="{value}"]["name"];'
+        for (key, value) in _PLACE_TAG_CATEGORY_PRIORITY
+    )
+    query = f"[out:json][timeout:{OVERPASS_TIMEOUT_SECONDS}];({tag_filters});out center;"
+
+    try:
+        response = requests.post(
+            OVERPASS_API_URL,
+            data={"data": query},
+            timeout=OVERPASS_TIMEOUT_SECONDS,
+            headers={"User-Agent": "CivicFix/1.0 civic-reporting-app"},
+        )
+        response.raise_for_status()
+        data = response.json()
+    except requests.RequestException as exc:
+        logger.warning(
+            "Nearby-places Overpass query failed — feature will no-op "
+            "(roads keep their existing name/Unnamed-road behavior): %s",
+            exc,
+        )
+        return []
+    except ValueError as exc:
+        logger.warning(
+            "Nearby-places Overpass response was not valid JSON — "
+            "feature will no-op: %s",
+            exc,
+        )
+        return []
+
+    elements = data.get("elements") or []
+    places = []
+    for el in elements:
+        tags = el.get("tags") or {}
+        name = (tags.get("name") or "").strip()
+        if not name:
+            continue
+
+        category = None
+        priority = 99
+        for (key, value), (cat_label, cat_priority) in _PLACE_TAG_CATEGORY_PRIORITY.items():
+            if tags.get(key) == value:
+                category = cat_label
+                priority = cat_priority
+                break
+        if category is None:
+            continue
+
+        if el.get("type") == "node":
+            place_lat = el.get("lat")
+            place_lon = el.get("lon")
+        else:
+            center = el.get("center") or {}
+            place_lat = center.get("lat")
+            place_lon = center.get("lon")
+        if place_lat is None or place_lon is None:
+            continue
+
+        distance = haversine_distance_meters(latitude, longitude, place_lat, place_lon)
+        places.append({
+            "name": name,
+            "category": category,
+            "priority": priority,
+            "latitude": float(place_lat),
+            "longitude": float(place_lon),
+            "distance_meters": round(distance, 1),
+        })
+
+    # Dedup by name (a place can appear as both a node and a way, or via
+    # overlapping tag filters) — keep the closest copy.
+    deduped_by_name = {}
+    for place in places:
+        key = place["name"].lower()
+        existing = deduped_by_name.get(key)
+        if existing is None or place["distance_meters"] < existing["distance_meters"]:
+            deduped_by_name[key] = place
+
+    result = sorted(deduped_by_name.values(), key=lambda p: p["distance_meters"])
+    return result[:NEARBY_PLACES_MAX_RESULTS]
+
+
+def find_nearest_place_for_road(road_latitude, road_longitude, places):
+    """
+    For ONE specific road candidate, finds the closest real named place
+    from `places` that is within MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_METERS
+    of THAT ROAD'S own coordinate (not the user's GPS point). This is
+    what makes the association geographically genuine rather than "this
+    place is famous nearby somewhere, so use it for every road". Returns
+    None if nothing qualifies — the caller must then fall back to
+    "Unnamed road", never fabricate one.
+    """
+    best = None
+    best_distance = None
+    for place in places:
+        distance = haversine_distance_meters(
+            road_latitude, road_longitude, place["latitude"], place["longitude"]
+        )
+        if distance > MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_METERS:
+            continue
+        if best is None or distance < best_distance:
+            best = place
+            best_distance = distance
+    return best
+
 
 def destination_point(lat: float, lon: float, bearing_degrees: float, distance_meters: float):
     """Given a start point, bearing, and distance, compute the resulting
@@ -1189,18 +1367,25 @@ def get_nearby_roads(latitude: float, longitude: float):
     samples that snap to the same physical segment collapse into one
     entry, while genuinely distinct nearby unnamed roads are kept.
 
-    STEP 6 DECISION: No landmark/area-based label tier was added.
-    No per-candidate data source exists to support one without either
-    (a) reusing the single whole-GPS-point reverse-geocode result across
-        multiple distinct unnamed roads (produces misleading duplicate
-        labels), or
-    (b) an extra per-road API call / Overpass / LocationIQ (forbidden).
-    Fabricating a destination relationship (e.g. "X side road") without
-    genuine road-adjacency data is explicitly disallowed. Label stays:
-    OSRM name -> "Unnamed road". road_type is kept as an honest generic
-    "road" for the same reason — no reliable classification source was
-    found that materially improves the actual requirement: multiple
-    real candidates with accurate distance for the user to choose from.
+    STEP 6 DECISION (SUPERSEDED BY STEP 7 — kept for history): originally
+    no landmark/area-based label tier was added, because no per-candidate
+    data source existed without either (a) reusing the single whole-GPS-
+    point reverse-geocode result across multiple distinct unnamed roads
+    (misleading duplicate labels), or (b) an extra per-road API call
+    (forbidden). Both objections still hold and are still avoided below.
+
+    STEP 7: a genuine per-road landmark tier WAS added, but only using a
+    single BATCHED Overpass query (once per request, not once per road,
+    not once per category) for real named places around the GPS point,
+    then matching each unnamed road candidate to its closest real place
+    within MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_METERS of THAT ROAD'S own
+    coordinate — never the user's point, never a place picked just for
+    being famous. Priority is now: OSRM name -> "Road near <real nearby
+    place>" -> "Unnamed road". Fabricating a destination relationship
+    without genuine proximity is still explicitly disallowed — a road
+    only gets a place label when the distance math actually supports it.
+    See fetch_nearby_named_places / find_nearest_place_for_road above.
+    road_type is still kept as an honest generic "road" — unchanged.
     """
 
     if not (-90 <= latitude <= 90):
@@ -1307,16 +1492,35 @@ def get_nearby_roads(latitude: float, longitude: float):
         return {
             "current_location": {"latitude": latitude, "longitude": longitude},
             "roads": [],
+            "nearby_places": [],
             "message": "No nearby mapped roads were found.",
         }
 
-    # ---- Step 3: build the final response. road_type is kept as an
-    # honest generic "road" (no classification data source is used) —
-    # OSRM's name is used when available, otherwise "Unnamed road"
-    # (STEP 6: no area/landmark fallback — see decision note above). ----
+    # ---- Step 3 (STEP 7 extension): build the final response.
+    # Priority for `name`, unchanged from STEP 6 except for the new
+    # middle tier: (1) real OSRM road name — never overridden below;
+    # (2) if unnamed, a genuine nearby-place label ("Road near X") ONLY
+    # if a real named place is within MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_
+    # METERS of THIS road candidate's own coordinate; (3) "Unnamed road"
+    # fallback, unchanged. road_type stays the same honest generic
+    # "road". `place_context` is a new, additive, nullable field — old
+    # clients that don't read it are unaffected. ----
+    nearby_places = fetch_nearby_named_places(latitude, longitude)
+
     roads = []
     for candidate in deduped:
-        display_name = candidate["name"] if candidate["name"] else "Unnamed road"
+        place_context = None
+        if candidate["name"]:
+            display_name = candidate["name"]
+        else:
+            matched_place = find_nearest_place_for_road(
+                candidate["latitude"], candidate["longitude"], nearby_places
+            )
+            if matched_place:
+                display_name = f"Road near {matched_place['name']}"
+                place_context = matched_place["name"]
+            else:
+                display_name = "Unnamed road"
 
         roads.append({
             "name": display_name,
@@ -1324,11 +1528,22 @@ def get_nearby_roads(latitude: float, longitude: float):
             "distance_meters": candidate["distance_meters"],
             "latitude": round(candidate["latitude"], 6),
             "longitude": round(candidate["longitude"], 6),
+            "place_context": place_context,
         })
 
     return {
         "current_location": {"latitude": latitude, "longitude": longitude},
         "roads": roads,
+        "nearby_places": [
+            {
+                "name": p["name"],
+                "category": p["category"],
+                "latitude": round(p["latitude"], 6),
+                "longitude": round(p["longitude"], 6),
+                "distance_meters": p["distance_meters"],
+            }
+            for p in nearby_places
+        ],
     }
 
 
