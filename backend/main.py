@@ -566,6 +566,13 @@ def fetch_nearby_named_places(latitude: float, longitude: float):
             "distance_meters": round(distance, 1),
         })
 
+    logger.warning(
+        "Nearby-places Geoapify diagnostic: status=%s raw_features_count=%s parsed_places_count=%s",
+        response.status_code,
+        len(features),
+        len(places),
+    )
+
     # Dedup by name (a place can appear with slightly different categories/features)
     # — keep the closest copy.
     deduped_by_name = {}
