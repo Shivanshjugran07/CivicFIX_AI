@@ -3,6 +3,7 @@ import uuid
 import random
 import secrets
 import math
+import re
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -478,15 +479,38 @@ def fetch_nearby_named_places(latitude: float, longitude: float):
     response — so a data-source problem here can never break
     /nearby-roads or force a fabricated label; the feature simply no-ops
     back to "Unnamed road".
+
+    QUERY REDESIGN (lightweight): the original implementation issued a
+    SEPARATE `around:400` spatial filter for every (key, value) pair in
+    _PLACE_TAG_CATEGORY_PRIORITY, once for node and once for way — 22
+    total `around` evaluations in one request. `around` is one of the
+    most expensive Overpass filter types (a full distance scan per
+    evaluation), and stacking 22 of them in a single query is a very
+    plausible cause of the empty `nearby_places` seen on the deployed
+    endpoint (Overpass-side timeout/rejection or our own 10s client
+    timeout, both silently swallowed into []).
+
+    This version applies the spatial `around:400` filter only TWICE
+    total — once for node, once for way — using Overpass QL's generic
+    "any tag" filter (`[~"key_regex"~"value_regex"]`) to match all of
+    the same categories in a single pass per element type, instead of
+    one `around` per category. Same categories, same radius, same
+    single HTTP request — just far fewer expensive spatial evaluations.
     """
-    tag_filters = "".join(
+    keys = sorted({key for (key, _value) in _PLACE_TAG_CATEGORY_PRIORITY})
+    values = sorted({value for (_key, value) in _PLACE_TAG_CATEGORY_PRIORITY})
+    key_pattern = "^(" + "|".join(re.escape(k) for k in keys) + ")$"
+    value_pattern = "^(" + "|".join(re.escape(v) for v in values) + ")$"
+
+    query = (
+        f"[out:json][timeout:{OVERPASS_TIMEOUT_SECONDS}];"
+        f"("
         f'node(around:{NEARBY_PLACES_SEARCH_RADIUS_METERS},{latitude},{longitude})'
-        f'["{key}"="{value}"]["name"];'
+        f'[~"{key_pattern}"~"{value_pattern}"]["name"];'
         f'way(around:{NEARBY_PLACES_SEARCH_RADIUS_METERS},{latitude},{longitude})'
-        f'["{key}"="{value}"]["name"];'
-        for (key, value) in _PLACE_TAG_CATEGORY_PRIORITY
+        f'[~"{key_pattern}"~"{value_pattern}"]["name"];'
+        f");out center;"
     )
-    query = f"[out:json][timeout:{OVERPASS_TIMEOUT_SECONDS}];({tag_filters});out center;"
 
     try:
         response = requests.post(
@@ -495,20 +519,44 @@ def fetch_nearby_named_places(latitude: float, longitude: float):
             timeout=OVERPASS_TIMEOUT_SECONDS,
             headers={"User-Agent": "CivicFix/1.0 civic-reporting-app"},
         )
-        response.raise_for_status()
+        # DIAGNOSTIC: log the failure stage, exact exception type/message,
+        # and HTTP status/body whenever something goes wrong — while
+        # still returning [] to the API caller either way, so
+        # /nearby-roads itself never fails because this lightweight
+        # landmark lookup had a problem.
+        if response.status_code != 200:
+            logger.warning(
+                "Nearby-places Overpass query failed at stage=http_status "
+                "status=%s body=%s — feature will no-op (roads keep "
+                "existing name/Unnamed-road behavior)",
+                response.status_code,
+                response.text[:500],
+            )
+            return []
         data = response.json()
+    except requests.Timeout as exc:
+        logger.warning(
+            "Nearby-places Overpass query failed at stage=timeout "
+            "%s: %s — feature will no-op",
+            type(exc).__name__,
+            exc,
+        )
+        return []
     except requests.RequestException as exc:
         logger.warning(
-            "Nearby-places Overpass query failed — feature will no-op "
-            "(roads keep their existing name/Unnamed-road behavior): %s",
+            "Nearby-places Overpass query failed at stage=request "
+            "%s: %s — feature will no-op",
+            type(exc).__name__,
             exc,
         )
         return []
     except ValueError as exc:
         logger.warning(
-            "Nearby-places Overpass response was not valid JSON — "
-            "feature will no-op: %s",
+            "Nearby-places Overpass query failed at stage=json_parse "
+            "%s: %s (body=%s) — feature will no-op",
+            type(exc).__name__,
             exc,
+            response.text[:500] if 'response' in locals() else 'n/a',
         )
         return []
 
@@ -528,6 +576,11 @@ def fetch_nearby_named_places(latitude: float, longitude: float):
                 priority = cat_priority
                 break
         if category is None:
+            # The generic Overpass filter above can occasionally match a
+            # tag combination not in our known-category dict (e.g. an
+            # unrelated key that happens to share a value string) —
+            # skip it rather than mislabel it, same safety principle as
+            # everywhere else in this feature.
             continue
 
         if el.get("type") == "node":
@@ -551,7 +604,7 @@ def fetch_nearby_named_places(latitude: float, longitude: float):
         })
 
     # Dedup by name (a place can appear as both a node and a way, or via
-    # overlapping tag filters) — keep the closest copy.
+    # overlapping tag matches) — keep the closest copy.
     deduped_by_name = {}
     for place in places:
         key = place["name"].lower()
