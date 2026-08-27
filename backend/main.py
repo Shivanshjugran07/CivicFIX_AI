@@ -534,6 +534,19 @@ def fetch_nearby_named_places(latitude: float, longitude: float):
             )
             return []
         data = response.json()
+        # TEMPORARY DIAGNOSTIC (remove once root cause is confirmed): logs
+        # element count + Overpass's own "remark" field — Overpass often
+        # returns HTTP 200 with valid JSON even when something went wrong
+        # internally (e.g. a partial/soft timeout), signaled only via
+        # "remark", which nothing else in this function currently checks
+        # or logs. This distinguishes a genuine "0 places nearby" result
+        # from a silent soft-failure that still returned 200 + valid JSON.
+        logger.warning(
+            "Nearby-places Overpass query succeeded — stage=success "
+            "elements_count=%s remark=%s",
+            len(data.get("elements") or []),
+            data.get("remark"),
+        )
     except requests.Timeout as exc:
         logger.warning(
             "Nearby-places Overpass query failed at stage=timeout "
