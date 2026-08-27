@@ -3,7 +3,6 @@ import uuid
 import random
 import secrets
 import math
-import re
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -413,23 +412,12 @@ UNNAMED_ROAD_MERGE_RADIUS_METERS = 15.0
 # Vision: when an official OSRM road name isn't available, describe the
 # road by its genuine spatial relationship to a real, recognizable nearby
 # place ("Road near Graphic Era") instead of leaving a bare "Unnamed
-# road" — but NEVER fabricate the relationship. A single batched Overpass
+# road" — but NEVER fabricate the relationship. A single Geoapify Places
 # query (not one call per road, not one per category) fetches real named
 # places around the user's GPS point; matching to a specific road
 # candidate is then done entirely in-memory using real distances.
-#
-# IMPORTANT CONTEXT: Overpass was evaluated and rejected earlier in this
-# file ("Overpass is blocked from Render") for the OSRM multi-point
-# directional-sampling design — that was a much heavier use (several
-# calls across several sample points). This is a different, single call
-# for named places around ONE point. Whether it's actually reachable from
-# this Render instance has NOT been re-verified end-to-end — if it isn't,
-# this call fails safely (caught below) and the feature no-ops back to
-# today's existing "Unnamed road" behavior. It can never break
-# /nearby-roads and never fabricates a name to compensate for a failed
-# call.
-OVERPASS_API_URL = "https://overpass-api.de/api/interpreter"
-OVERPASS_TIMEOUT_SECONDS = 10
+GEOAPIFY_PLACES_URL = "https://api.geoapify.com/v2/places"
+GEOAPIFY_TIMEOUT_SECONDS = 6
 NEARBY_PLACES_SEARCH_RADIUS_METERS = 400  # slightly wider than the 300m
                                             # road radius so a landmark
                                             # just outside 300m can still
@@ -450,174 +438,136 @@ MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_METERS = 120  # how close a place must
                                                   # well known
 NEARBY_PLACES_MAX_RESULTS = 8  # cap on place markers returned/shown
 
-# OSM tag -> (category label, priority). Only real, explicitly named OSM
-# nodes/ways matching these tags are ever considered — nothing here
-# invents a name. Priority is used only as a tie-break when a road is
-# genuinely equidistant between two categories (nearest distance is the
-# primary match rule — see find_nearest_place_for_road).
-_PLACE_TAG_CATEGORY_PRIORITY = {
-    ("amenity", "university"): ("university", 1),
-    ("amenity", "college"): ("university", 1),
-    ("amenity", "hospital"): ("hospital", 2),
-    ("amenity", "school"): ("school", 3),
-    ("amenity", "bus_station"): ("transport", 4),
-    ("railway", "station"): ("transport", 4),
-    ("amenity", "marketplace"): ("market", 5),
-    ("shop", "mall"): ("mall", 6),
-    ("amenity", "fuel"): ("fuel", 7),
-    ("amenity", "restaurant"): ("restaurant", 8),
-    ("amenity", "fast_food"): ("restaurant", 8),
+# Verified Geoapify categories -> (category label, priority).
+# Only real, explicitly named places matching these categories are considered.
+# Priority is used only as a tie-break when a road is equidistant between categories.
+_GEOAPIFY_CATEGORY_PRIORITY = {
+    "education.university": ("university", 1),
+    "education.college": ("university", 1),
+    "healthcare.hospital": ("hospital", 2),
+    "education.school": ("school", 3),
+    "public_transport.bus": ("transport", 4),
+    "public_transport.train": ("transport", 4),
+    "commercial.marketplace": ("market", 5),
+    "commercial.shopping_mall": ("mall", 6),
+    "service.vehicle.fuel": ("fuel", 7),
+    "catering.restaurant": ("restaurant", 8),
+    "catering.fast_food": ("restaurant", 8),
 }
+
+GEOAPIFY_CATEGORIES_PARAM = ",".join(_GEOAPIFY_CATEGORY_PRIORITY.keys())
 
 
 def fetch_nearby_named_places(latitude: float, longitude: float):
     """
-    ONE batched Overpass query for real, named, recognizable places around
+    ONE batched Geoapify Places API query for real, named, recognizable places around
     the user's GPS point — used only to give unnamed roads honest spatial
     context ("Road near X"), never to invent a name. Returns [] (not an
-    exception) on ANY failure — network block, timeout, malformed
+    exception) on ANY failure — missing API key, network error, timeout, malformed
     response — so a data-source problem here can never break
     /nearby-roads or force a fabricated label; the feature simply no-ops
     back to "Unnamed road".
-
-    QUERY REDESIGN (lightweight): the original implementation issued a
-    SEPARATE `around:400` spatial filter for every (key, value) pair in
-    _PLACE_TAG_CATEGORY_PRIORITY, once for node and once for way — 22
-    total `around` evaluations in one request. `around` is one of the
-    most expensive Overpass filter types (a full distance scan per
-    evaluation), and stacking 22 of them in a single query is a very
-    plausible cause of the empty `nearby_places` seen on the deployed
-    endpoint (Overpass-side timeout/rejection or our own 10s client
-    timeout, both silently swallowed into []).
-
-    This version applies the spatial `around:400` filter only TWICE
-    total — once for node, once for way — using Overpass QL's generic
-    "any tag" filter (`[~"key_regex"~"value_regex"]`) to match all of
-    the same categories in a single pass per element type, instead of
-    one `around` per category. Same categories, same radius, same
-    single HTTP request — just far fewer expensive spatial evaluations.
     """
-    keys = sorted({key for (key, _value) in _PLACE_TAG_CATEGORY_PRIORITY})
-    values = sorted({value for (_key, value) in _PLACE_TAG_CATEGORY_PRIORITY})
-    key_pattern = "^(" + "|".join(re.escape(k) for k in keys) + ")$"
-    value_pattern = "^(" + "|".join(re.escape(v) for v in values) + ")$"
+    api_key = os.getenv("GEOAPIFY_API_KEY")
+    if not api_key:
+        logger.warning(
+            "Nearby-places Geoapify lookup skipped: GEOAPIFY_API_KEY environment "
+            "variable is not set — feature will no-op"
+        )
+        return []
 
-    query = (
-        f"[out:json][timeout:{OVERPASS_TIMEOUT_SECONDS}];"
-        f"("
-        f'node(around:{NEARBY_PLACES_SEARCH_RADIUS_METERS},{latitude},{longitude})'
-        f'[~"{key_pattern}"~"{value_pattern}"]["name"];'
-        f'way(around:{NEARBY_PLACES_SEARCH_RADIUS_METERS},{latitude},{longitude})'
-        f'[~"{key_pattern}"~"{value_pattern}"]["name"];'
-        f");out center;"
-    )
+    params = {
+        "categories": GEOAPIFY_CATEGORIES_PARAM,
+        "filter": f"circle:{longitude},{latitude},{NEARBY_PLACES_SEARCH_RADIUS_METERS}",
+        "limit": 20,
+        "apiKey": api_key,
+    }
 
     try:
-        response = requests.post(
-            OVERPASS_API_URL,
-            data={"data": query},
-            timeout=OVERPASS_TIMEOUT_SECONDS,
+        response = requests.get(
+            GEOAPIFY_PLACES_URL,
+            params=params,
+            timeout=GEOAPIFY_TIMEOUT_SECONDS,
             headers={"User-Agent": "CivicFix/1.0 civic-reporting-app"},
         )
-        # DIAGNOSTIC: log the failure stage, exact exception type/message,
-        # and HTTP status/body whenever something goes wrong — while
-        # still returning [] to the API caller either way, so
-        # /nearby-roads itself never fails because this lightweight
-        # landmark lookup had a problem.
         if response.status_code != 200:
             logger.warning(
-                "Nearby-places Overpass query failed at stage=http_status "
-                "status=%s body=%s — feature will no-op (roads keep "
+                "Nearby-places Geoapify query failed: HTTP %s — feature will no-op (roads keep "
                 "existing name/Unnamed-road behavior)",
                 response.status_code,
-                response.text[:500],
             )
             return []
         data = response.json()
-        # TEMPORARY DIAGNOSTIC (remove once root cause is confirmed): logs
-        # element count + Overpass's own "remark" field — Overpass often
-        # returns HTTP 200 with valid JSON even when something went wrong
-        # internally (e.g. a partial/soft timeout), signaled only via
-        # "remark", which nothing else in this function currently checks
-        # or logs. This distinguishes a genuine "0 places nearby" result
-        # from a silent soft-failure that still returned 200 + valid JSON.
+    except requests.Timeout:
         logger.warning(
-            "Nearby-places Overpass query succeeded — stage=success "
-            "elements_count=%s remark=%s",
-            len(data.get("elements") or []),
-            data.get("remark"),
-        )
-    except requests.Timeout as exc:
-        logger.warning(
-            "Nearby-places Overpass query failed at stage=timeout "
-            "%s: %s — feature will no-op",
-            type(exc).__name__,
-            exc,
+            "Nearby-places Geoapify query failed at stage=timeout — feature will no-op"
         )
         return []
     except requests.RequestException as exc:
         logger.warning(
-            "Nearby-places Overpass query failed at stage=request "
-            "%s: %s — feature will no-op",
+            "Nearby-places Geoapify query failed at stage=request (%s) — feature will no-op",
             type(exc).__name__,
-            exc,
         )
         return []
-    except ValueError as exc:
+    except ValueError:
         logger.warning(
-            "Nearby-places Overpass query failed at stage=json_parse "
-            "%s: %s (body=%s) — feature will no-op",
-            type(exc).__name__,
-            exc,
-            response.text[:500] if 'response' in locals() else 'n/a',
+            "Nearby-places Geoapify query failed at stage=json_parse — feature will no-op"
         )
         return []
 
-    elements = data.get("elements") or []
+    features = data.get("features") or []
     places = []
-    for el in elements:
-        tags = el.get("tags") or {}
-        name = (tags.get("name") or "").strip()
+    for feat in features:
+        props = feat.get("properties") or {}
+        name = (props.get("name") or "").strip()
         if not name:
             continue
 
+        place_categories = props.get("categories") or []
+        if isinstance(place_categories, str):
+            place_categories = [place_categories]
+
         category = None
         priority = 99
-        for (key, value), (cat_label, cat_priority) in _PLACE_TAG_CATEGORY_PRIORITY.items():
-            if tags.get(key) == value:
-                category = cat_label
-                priority = cat_priority
-                break
+        for cat in place_categories:
+            if cat in _GEOAPIFY_CATEGORY_PRIORITY:
+                cat_label, cat_prio = _GEOAPIFY_CATEGORY_PRIORITY[cat]
+                if cat_prio < priority:
+                    category = cat_label
+                    priority = cat_prio
+
         if category is None:
-            # The generic Overpass filter above can occasionally match a
-            # tag combination not in our known-category dict (e.g. an
-            # unrelated key that happens to share a value string) —
-            # skip it rather than mislabel it, same safety principle as
-            # everywhere else in this feature.
             continue
 
-        if el.get("type") == "node":
-            place_lat = el.get("lat")
-            place_lon = el.get("lon")
-        else:
-            center = el.get("center") or {}
-            place_lat = center.get("lat")
-            place_lon = center.get("lon")
+        place_lat = props.get("lat")
+        place_lon = props.get("lon")
+        if place_lat is None or place_lon is None:
+            geom = feat.get("geometry") or {}
+            coords = geom.get("coordinates")
+            if coords and len(coords) >= 2:
+                place_lon, place_lat = coords[0], coords[1]
+
         if place_lat is None or place_lon is None:
             continue
 
-        distance = haversine_distance_meters(latitude, longitude, place_lat, place_lon)
+        try:
+            place_lat_f = float(place_lat)
+            place_lon_f = float(place_lon)
+        except (ValueError, TypeError):
+            continue
+
+        distance = haversine_distance_meters(latitude, longitude, place_lat_f, place_lon_f)
         places.append({
             "name": name,
             "category": category,
             "priority": priority,
-            "latitude": float(place_lat),
-            "longitude": float(place_lon),
+            "latitude": place_lat_f,
+            "longitude": place_lon_f,
             "distance_meters": round(distance, 1),
         })
 
-    # Dedup by name (a place can appear as both a node and a way, or via
-    # overlapping tag matches) — keep the closest copy.
+    # Dedup by name (a place can appear with slightly different categories/features)
+    # — keep the closest copy.
     deduped_by_name = {}
     for place in places:
         key = place["name"].lower()
@@ -1440,8 +1390,8 @@ def get_nearby_roads(latitude: float, longitude: float):
     (misleading duplicate labels), or (b) an extra per-road API call
     (forbidden). Both objections still hold and are still avoided below.
 
-    STEP 7: a genuine per-road landmark tier WAS added, but only using a
-    single BATCHED Overpass query (once per request, not once per road,
+    STEP 7: a genuine per-road landmark tier WAS added using a single
+    Geoapify Places API query (once per request, not once per road,
     not once per category) for real named places around the GPS point,
     then matching each unnamed road candidate to its closest real place
     within MAX_PLACE_DISTANCE_FOR_ROAD_LABEL_METERS of THAT ROAD'S own
