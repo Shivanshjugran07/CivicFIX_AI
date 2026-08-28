@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from ultralytics import YOLO
-from PIL import Image
+from PIL import Image, ImageOps
 import imagehash
 import io
 import requests
@@ -2207,12 +2207,25 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
     # Normalize category title if an ID was sent
     normalized_selected = CATEGORY_ID_TO_TITLE.get(selected_category.lower(), selected_category)
 
-    base64_data = base64.b64encode(image_bytes).decode("utf-8")
-    actual_mime = mime_type if mime_type in ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] else "image/jpeg"
+    # Process and downscale image in memory with PIL to minimize upload size & latency
+    try:
+        pil_img = Image.open(io.BytesIO(image_bytes))
+        pil_img = ImageOps.exif_transpose(pil_img) or pil_img
+        pil_img = pil_img.convert("RGB")
+        pil_img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        pil_img.save(buf, format="JPEG", quality=85)
+        processed_jpeg_bytes = buf.getvalue()
+        base64_data = base64.b64encode(processed_jpeg_bytes).decode("utf-8")
+        actual_mime = "image/jpeg"
+    except Exception as exc:
+        logger.warning("Could not optimize image for Gemini in memory, falling back to raw bytes: %s", exc)
+        base64_data = base64.b64encode(image_bytes).decode("utf-8")
+        actual_mime = mime_type if mime_type in ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] else "image/jpeg"
 
     # Clean model name
     model = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL).replace("models/", "").strip() or "gemini-2.5-flash"
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     payload = {
         "system_instruction": {
@@ -2257,11 +2270,14 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
         response = requests.post(
             gemini_url,
             json=payload,
-            headers={"Content-Type": "application/json"},
-            timeout=25,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            timeout=38,
         )
     except requests.Timeout as exc:
-        logger.warning("Gemini category validation timed out after 25s")
+        logger.warning("Gemini category validation timed out after 38s")
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="Category validation service timed out. Please try again.",
