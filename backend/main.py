@@ -4,6 +4,8 @@ import random
 import secrets
 import math
 import logging
+import base64
+import json
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Optional
@@ -28,6 +30,8 @@ import firebase_admin
 from firebase_admin import credentials, messaging
 
 # ---------------- Load environment variables ----------------
+_backend_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+load_dotenv(dotenv_path=_backend_env_path, override=True)
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger("civicfix")
@@ -35,6 +39,8 @@ logger = logging.getLogger("civicfix")
 DATABASE_URL = os.getenv("DATABASE_URL")
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
@@ -2125,3 +2131,236 @@ async def detect_pothole(file: UploadFile = File(...)):
         "road_damage_score": road_damage_score,
         "pothole_count": pothole_count,
     }
+
+
+# ---------------- Gemini Multimodal Category Validation ----------------
+
+ALLOWED_CIVIC_CATEGORIES = [
+    "Pothole / Road Damage",
+    "Garbage / Waste",
+    "Street Light",
+    "Water Leakage",
+    "Waterlogging / Drainage",
+    "Traffic Light / Signal",
+    "Other Civic Issue",
+    "Unclear / Unsupported",
+]
+
+CATEGORY_ID_TO_TITLE = {
+    "pothole": "Pothole / Road Damage",
+    "garbage": "Garbage / Waste",
+    "street_light": "Street Light",
+    "water_leakage": "Water Leakage",
+    "waterlogging": "Waterlogging / Drainage",
+    "traffic_signal": "Traffic Light / Signal",
+    "other": "Other Civic Issue",
+}
+
+GEMINI_VALIDATION_SYSTEM_PROMPT = (
+    "You are a professional civic infrastructure inspection AI. "
+    "Your goal is to inspect the submitted image and accurately classify the primary civic issue "
+    "present in the photo into EXACTLY ONE of the allowed category strings.\n\n"
+    "Allowed Categories:\n"
+    "1. \"Pothole / Road Damage\": Accept genuine potholes, road cracks, damaged asphalt or pavement, broken road edges. "
+    "Reject garbage heaps, street lights, traffic signals, pure water leaks without road fracture.\n"
+    "2. \"Garbage / Waste\": Accept visible garbage dumps, overflowing trash bins, scattered plastic or roadside waste heaps. "
+    "Reject road damage, street lights, traffic signals, water leaks.\n"
+    "3. \"Street Light\": Accept street lights, lamp posts, street light illumination fixtures, or damaged street light poles. "
+    "Reject traffic signals, potholes, garbage.\n"
+    "4. \"Water Leakage\": Accept visible municipal pipe leaks, burst water pipelines, clean/potable water gushing from street pipes or infrastructure. "
+    "Reject rain puddles, drainage overflow, potholes, garbage.\n"
+    "5. \"Waterlogging / Drainage\": Accept flooded roads/streets from rain, blocked or overflowing storm drains/gutters, standing street floodwater. "
+    "Reject clean burst pipes without drainage failure, dry road potholes, garbage.\n"
+    "6. \"Traffic Light / Signal\": Accept vehicular traffic signals and intersection lights, broken or malfunctioning signal heads. "
+    "Reject street illumination lamps, street signs, potholes, garbage.\n"
+    "7. \"Other Civic Issue\": Accept other genuine public civic or municipal infrastructure problems (e.g. fallen tree blocking road, damaged public bench, open manhole, broken sidewalk). "
+    "Reject non-civic content (selfies, animals, private interiors, documents, food, random objects).\n"
+    "8. \"Unclear / Unsupported\": Return this if the image is too blurry, too dark, non-civic, or cannot be reliably identified as any civic issue.\n\n"
+    "Rules:\n"
+    "- Judge ONLY the visual evidence in the image.\n"
+    "- Set 'matched' to true if the image depicts the user's selected category (or if user selected 'Other Civic Issue' and a genuine civic issue is visible).\n"
+    "- Set 'matched' to false if the image shows a different category or is 'Unclear / Unsupported'.\n"
+    "- 'detected_category' MUST be strictly one of the 8 allowed category names verbatim.\n"
+    "- 'confidence' must be between 0.0 and 1.0 indicating visual classification certainty.\n"
+    "- 'reason' must be a concise, objective 1-2 sentence description of what is seen in the image."
+)
+
+
+def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected_category: str) -> dict:
+    """
+    Calls the Gemini Multimodal Vision API using the Free Tier Flash model.
+    Sends the raw image bytes and user's selected category, enforcing structured JSON output.
+    Does NOT leak API keys in logs or responses.
+    """
+    _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if os.path.exists(_env_path):
+        load_dotenv(dotenv_path=_env_path, override=True)
+
+    api_key = (os.getenv("GEMINI_API_KEY", "") or GEMINI_API_KEY).strip()
+    if not api_key:
+        logger.error("GEMINI_API_KEY is not set in backend environment")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Category validation service is not configured on the backend.",
+        )
+
+    # Normalize category title if an ID was sent
+    normalized_selected = CATEGORY_ID_TO_TITLE.get(selected_category.lower(), selected_category)
+
+    base64_data = base64.b64encode(image_bytes).decode("utf-8")
+    actual_mime = mime_type if mime_type in ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] else "image/jpeg"
+
+    # Clean model name
+    model = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL).replace("models/", "").strip() or "gemini-2.5-flash"
+    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+
+    payload = {
+        "system_instruction": {
+            "parts": [{"text": GEMINI_VALIDATION_SYSTEM_PROMPT}]
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": f"User selected category: \"{normalized_selected}\".\nInspect the image and output the structured JSON category validation."
+                    },
+                    {
+                        "inline_data": {
+                            "mime_type": actual_mime,
+                            "data": base64_data,
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {
+            "response_mime_type": "application/json",
+            "temperature": 0.1,
+            "response_schema": {
+                "type": "OBJECT",
+                "properties": {
+                    "matched": {"type": "BOOLEAN"},
+                    "detected_category": {
+                        "type": "STRING",
+                        "enum": ALLOWED_CIVIC_CATEGORIES,
+                    },
+                    "confidence": {"type": "NUMBER"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["matched", "detected_category", "confidence", "reason"],
+            },
+        },
+    }
+
+    try:
+        response = requests.post(
+            gemini_url,
+            json=payload,
+            headers={"Content-Type": "application/json"},
+            timeout=25,
+        )
+    except requests.Timeout as exc:
+        logger.warning("Gemini category validation timed out after 25s")
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Category validation service timed out. Please try again.",
+        ) from exc
+    except requests.RequestException as exc:
+        logger.warning("Gemini category validation request failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Category validation service is temporarily unavailable. Please try again.",
+        ) from exc
+
+    if response.status_code != 200:
+        logger.warning("Gemini category validation HTTP %s: %s", response.status_code, response.text[:200])
+        if response.status_code == 429:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="AI validation rate limit exceeded. Please wait a moment and try again.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Category validation service returned an error. Please try again.",
+        )
+
+    try:
+        resp_json = response.json()
+        candidates = resp_json.get("candidates") or []
+        if not candidates:
+            raise ValueError("No candidates returned from Gemini")
+
+        first_cand = candidates[0]
+        content_parts = first_cand.get("content", {}).get("parts", [])
+        if not content_parts:
+            raise ValueError("No content parts in Gemini response candidate")
+
+        text_content = content_parts[0].get("text", "").strip()
+        parsed_result = json.loads(text_content)
+
+    except Exception as exc:
+        logger.warning("Failed to parse Gemini validation response: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Invalid response received from category validation model.",
+        ) from exc
+
+    # Sanitize and validate fields
+    detected_cat = parsed_result.get("detected_category", "Unclear / Unsupported")
+    if detected_cat not in ALLOWED_CIVIC_CATEGORIES:
+        detected_cat = "Unclear / Unsupported"
+
+    confidence = parsed_result.get("confidence", 0.0)
+    try:
+        confidence = float(confidence)
+        confidence = max(0.0, min(1.0, confidence))
+    except (ValueError, TypeError):
+        confidence = 0.0
+
+    reason = parsed_result.get("reason") or f"Detected as {detected_cat}"
+
+    # Compute final matched flag strictly
+    if detected_cat == "Unclear / Unsupported":
+        matched = False
+    elif normalized_selected.lower() == "other civic issue":
+        matched = detected_cat != "Unclear / Unsupported"
+    else:
+        matched = detected_cat.strip().lower() == normalized_selected.strip().lower()
+
+    return {
+        "matched": matched,
+        "detected_category": detected_cat,
+        "confidence": round(confidence, 3),
+        "reason": str(reason),
+    }
+
+
+class CategoryValidationResponse(BaseModel):
+    matched: bool
+    detected_category: str
+    confidence: float
+    reason: str
+
+
+@app.post("/validate-category", response_model=CategoryValidationResponse)
+async def validate_category(
+    file: UploadFile = File(...),
+    selected_category: str = Form(...),
+):
+    """
+    Real Gemini Multimodal Vision API Category Validation endpoint.
+    Takes an uploaded image and the user's selected category, sends the image
+    to Gemini with strict prompt and JSON schema, and validates whether the
+    image matches the selected civic category.
+    """
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+
+    mime_type = file.content_type or "image/jpeg"
+    return call_gemini_category_validation(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        selected_category=selected_category,
+    )

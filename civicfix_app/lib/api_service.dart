@@ -1,14 +1,39 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
+// NEW: Distinct exception types per stage/failure-kind, so the UI layer
+// can tell a slow-but-working server apart from a genuine failure, and
+// tell /detect problems apart from /complaints/check-and-create problems
+// — instead of every failure collapsing into one generic message.
+class DetectException implements Exception {
+  final String message;
+  DetectException(this.message);
+  @override
+  String toString() => message;
+}
+
+class ComplaintSubmissionException implements Exception {
+  final String message;
+  ComplaintSubmissionException(this.message);
+  @override
+  String toString() => message;
+}
+
+class CategoryValidationException implements Exception {
+  final String message;
+  CategoryValidationException(this.message);
+  @override
+  String toString() => message;
+}
+
 // IMPORTANT: If testing on Chrome (web), keep this as-is.
 // If testing on a REAL Android phone later, replace with your computer's
-// local IP address (e.g. http://192.168.1.5:8000) since the phone can't
-// reach "127.0.0.1" (that just means "this device itself" to the phone).
-const String baseUrl = 'https://civicfix-ai-weos.onrender.com';
+const String baseUrl = 'http://127.0.0.1:8000';
 
 class AppUser {
   final String id;
@@ -113,6 +138,11 @@ class NearbyRoad {
   final double distanceMeters;
   final double latitude;
   final double longitude;
+  // NEW (landmark-naming feature): set only when the backend genuinely
+  // matched this road to a real, nearby named place (e.g. "Graphic
+  // Era") — null for roads with an official name or no genuine match.
+  // Purely additive/nullable, shown as an optional subtitle in the UI.
+  final String? placeContext;
 
   NearbyRoad({
     required this.name,
@@ -120,6 +150,7 @@ class NearbyRoad {
     required this.distanceMeters,
     required this.latitude,
     required this.longitude,
+    this.placeContext,
   });
 
   factory NearbyRoad.fromJson(Map<String, dynamic> json) {
@@ -129,8 +160,50 @@ class NearbyRoad {
       distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
       latitude: (json['latitude'] as num).toDouble(),
       longitude: (json['longitude'] as num).toDouble(),
+      placeContext: json['place_context'] as String?,
     );
   }
+}
+
+// NEW (landmark-naming feature): a real, named nearby place (university,
+// hospital, market, etc.) returned by GET /nearby-roads alongside road
+// candidates — used to (a) label unnamed roads honestly and (b) show
+// landmark markers on the live map. Name/category are exactly what the
+// backend sends (sourced from real OSM data), never invented client-side.
+class NearbyPlace {
+  final String name;
+  final String category;
+  final double latitude;
+  final double longitude;
+  final double distanceMeters;
+
+  NearbyPlace({
+    required this.name,
+    required this.category,
+    required this.latitude,
+    required this.longitude,
+    required this.distanceMeters,
+  });
+
+  factory NearbyPlace.fromJson(Map<String, dynamic> json) {
+    return NearbyPlace(
+      name: json['name'] as String? ?? '',
+      category: json['category'] as String? ?? 'place',
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+// NEW: wraps both lists returned together by GET /nearby-roads so the
+// caller gets road candidates and nearby places from a single request —
+// no extra API call needed for the places used to label/annotate roads.
+class NearbyRoadsResult {
+  final List<NearbyRoad> roads;
+  final List<NearbyPlace> places;
+
+  NearbyRoadsResult({required this.roads, required this.places});
 }
 
 class ApiService {
@@ -237,8 +310,10 @@ static Future<Map<String, dynamic>> validateRoadLocation({
 
 // NEW: Fetches multiple nearby road candidates around a GPS point so
 // the user can pick which one the complaint actually belongs to,
-// instead of trusting a single auto-verified location.
-static Future<List<NearbyRoad>> getNearbyRoads({
+// instead of trusting a single auto-verified location. Now also returns
+// the real nearby places (landmark-naming feature) the backend used to
+// label unnamed roads — same single request, no extra API call.
+static Future<NearbyRoadsResult> getNearbyRoads({
   required double latitude,
   required double longitude,
 }) async {
@@ -254,9 +329,15 @@ static Future<List<NearbyRoad>> getNearbyRoads({
 
   if (response.statusCode == 200) {
     final List roadsJson = (data is Map<String, dynamic> ? data['roads'] as List? : null) ?? [];
-    return roadsJson
-        .map((r) => NearbyRoad.fromJson(r as Map<String, dynamic>))
-        .toList();
+    final List placesJson = (data is Map<String, dynamic> ? data['nearby_places'] as List? : null) ?? [];
+    return NearbyRoadsResult(
+      roads: roadsJson
+          .map((r) => NearbyRoad.fromJson(r as Map<String, dynamic>))
+          .toList(),
+      places: placesJson
+          .map((p) => NearbyPlace.fromJson(p as Map<String, dynamic>))
+          .toList(),
+    );
   }
 
   throw Exception(
@@ -320,11 +401,37 @@ static Future<List<NearbyRoad>> getNearbyRoads({
     required String email,
     required String password,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/login'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'password': password}),
+    // ================= TEMPORARY DIAGNOSTIC (remove after root-cause
+    // is confirmed) — logs exact timing/response for the login request
+    // only. Nothing else in this method's behavior is changed. =================
+    final stopwatch = Stopwatch()..start();
+    debugPrint(
+      '[ApiService][login_send] POST /auth/login — starting at '
+      '${DateTime.now().toIso8601String()} (email=$email)',
     );
+
+    late final http.Response response;
+    try {
+      response = await http.post(
+        Uri.parse('$baseUrl/auth/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'password': password}),
+      );
+      debugPrint(
+        '[ApiService][login_response] status=${response.statusCode} '
+        'elapsed=${stopwatch.elapsedMilliseconds}ms body=${response.body}',
+      );
+    } catch (e, stackTrace) {
+      debugPrint(
+        '[ApiService][login_error] ${e.runtimeType}: $e '
+        'elapsed=${stopwatch.elapsedMilliseconds}ms\n$stackTrace',
+      );
+      rethrow;
+    } finally {
+      stopwatch.stop();
+    }
+    // ================= END TEMPORARY DIAGNOSTIC =================
+
     final data = jsonDecode(response.body);
     if (response.statusCode == 200) {
       return data['message'] as String;
@@ -450,6 +557,14 @@ static Future<List<NearbyRoad>> getNearbyRoads({
     }
   }
 
+  // NOTE: /detect runs YOLO inference on Render's free-tier CPU, which can
+  // take up to ~90+ seconds (confirmed via direct curl test: 200 OK in
+  // ~93s). The default http client has no fixed timeout, but we set an
+  // explicit one here so a slow-but-successful response isn't mistaken
+  // for a dead server, and so a genuinely stuck request still fails
+  // eventually instead of hanging forever.
+  static const Duration detectTimeout = Duration(seconds: 150);
+
   static Future<Map<String, dynamic>> detectPothole(XFile imageFile) async {
     final uri = Uri.parse('$baseUrl/detect');
     final request = http.MultipartRequest('POST', uri);
@@ -458,21 +573,213 @@ static Future<List<NearbyRoad>> getNearbyRoads({
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
 
-    final streamedResponse = await request.send();
-    final response = await http.Response.fromStream(streamedResponse);
+    // DIAGNOSTIC (stage: detect_send): logged immediately before the
+    // request goes out, so logs clearly show whether the request was
+    // even attempted and with what payload size.
+    debugPrint(
+      '[ApiService][detect_send] POST /detect — starting '
+      '(${bytes.length} bytes, timeout=${detectTimeout.inSeconds}s)',
+    );
 
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body);
-    } else {
-      throw Exception('Failed to detect pothole');
+    late final http.StreamedResponse streamedResponse;
+    try {
+      streamedResponse = await request.send().timeout(
+        detectTimeout,
+        onTimeout: () => throw TimeoutException(
+          'detect_timeout',
+          detectTimeout,
+        ),
+      );
+      debugPrint(
+        '[ApiService][detect_send] headers received — '
+        'status=${streamedResponse.statusCode}',
+      );
+    } on TimeoutException {
+      debugPrint(
+        '[ApiService][detect_send] TIMEOUT after $detectTimeout '
+        '(no response headers received in time)',
+      );
+      rethrow;
+    } on http.ClientException catch (e) {
+      // DIAGNOSTIC: exact exception type + message + which stage.
+      debugPrint(
+        '[ApiService][detect_send] http.ClientException: ${e.message} '
+        '(uri=${e.uri})',
+      );
+      rethrow;
+    } catch (e, stackTrace) {
+      // DIAGNOSTIC: catches anything NOT already named above (e.g.
+      // SocketException, HandshakeException) at the exact stage it
+      // happened, instead of letting it escape unlabeled to the UI layer.
+      debugPrint(
+        '[ApiService][detect_send] Unexpected ${e.runtimeType}: $e\n$stackTrace',
+      );
+      rethrow;
+    }
+
+    // FIX: this body-read step was previously OUTSIDE any try/catch.
+    // request.send() only waits for response HEADERS — for a ~93s-slow
+    // endpoint, the connection can still be reset by the OS/mobile
+    // network WHILE the body streams in, after headers already arrived.
+    // That failure was escaping to the UI layer's generic catch-all
+    // with no stage information. Now it's caught and labeled here.
+    late final http.Response response;
+    try {
+      response = await http.Response.fromStream(streamedResponse);
+    } on http.ClientException catch (e) {
+      debugPrint(
+        '[ApiService][detect_read_body] http.ClientException while '
+        'reading response body: ${e.message} (uri=${e.uri})',
+      );
+      throw DetectException(
+        'Connection was interrupted while receiving the AI result. '
+        'Please try again.',
+      );
+    } catch (e, stackTrace) {
+      debugPrint(
+        '[ApiService][detect_read_body] Unexpected ${e.runtimeType} '
+        'while reading response body: $e\n$stackTrace',
+      );
+      throw DetectException(
+        'Connection was interrupted while receiving the AI result. '
+        'Please try again.',
+      );
+    }
+
+    // DIAGNOSTIC (stage: detect_response): status code + body, always
+    // logged after the call completes, success or failure.
+    debugPrint(
+      '[ApiService][detect_response] status=${response.statusCode} '
+      'body=${response.body}',
+    );
+
+    if (response.statusCode != 200) {
+      throw DetectException(
+        'AI detection failed (status ${response.statusCode}).',
+      );
+    }
+
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } on FormatException catch (e) {
+      debugPrint('[ApiService][detect_response] JSON parse error: $e');
+      throw DetectException('The AI server sent an unreadable response.');
     }
   }
+
+  static const Duration validateCategoryTimeout = Duration(seconds: 45);
+
+  static Future<Map<String, dynamic>> validateCategory({
+    required XFile imageFile,
+    required String selectedCategory,
+  }) async {
+    final uri = Uri.parse('$baseUrl/validate-category');
+    final request = http.MultipartRequest('POST', uri);
+    final bytes = await imageFile.readAsBytes();
+    request.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
+    );
+    request.fields['selected_category'] = selectedCategory;
+
+    debugPrint(
+      '[ApiService][validate_category_send] POST /validate-category — starting '
+      '(${bytes.length} bytes, category=$selectedCategory, timeout=${validateCategoryTimeout.inSeconds}s)',
+    );
+
+    late final http.StreamedResponse streamedResponse;
+    try {
+      streamedResponse = await request.send().timeout(
+        validateCategoryTimeout,
+        onTimeout: () => throw TimeoutException(
+          'validate_category_timeout',
+          validateCategoryTimeout,
+        ),
+      );
+      debugPrint(
+        '[ApiService][validate_category_send] headers received — '
+        'status=${streamedResponse.statusCode}',
+      );
+    } on TimeoutException {
+      debugPrint(
+        '[ApiService][validate_category_send] TIMEOUT after $validateCategoryTimeout',
+      );
+      throw CategoryValidationException(
+        'Category validation timed out. Please try again.',
+      );
+    } on http.ClientException catch (e) {
+      debugPrint(
+        '[ApiService][validate_category_send] http.ClientException: ${e.message} '
+        '(uri=${e.uri})',
+      );
+      throw CategoryValidationException(
+        'Could not connect to category validation service. Please check your internet connection.',
+      );
+    } catch (e, stackTrace) {
+      debugPrint(
+        '[ApiService][validate_category_send] Unexpected ${e.runtimeType}: $e\n$stackTrace',
+      );
+      throw CategoryValidationException(
+        'Category validation encountered an unexpected error. Please try again.',
+      );
+    }
+
+    late final http.Response response;
+    try {
+      response = await http.Response.fromStream(streamedResponse);
+    } on http.ClientException catch (e) {
+      debugPrint(
+        '[ApiService][validate_category_read_body] http.ClientException: ${e.message}',
+      );
+      throw CategoryValidationException(
+        'Connection interrupted while receiving category validation result. Please try again.',
+      );
+    } catch (e, stackTrace) {
+      debugPrint(
+        '[ApiService][validate_category_read_body] Unexpected ${e.runtimeType}: $e\n$stackTrace',
+      );
+      throw CategoryValidationException(
+        'Connection interrupted while receiving category validation result. Please try again.',
+      );
+    }
+
+    debugPrint(
+      '[ApiService][validate_category_response] status=${response.statusCode} '
+      'body=${response.body}',
+    );
+
+    if (response.statusCode != 200) {
+      String detail = 'status ${response.statusCode}';
+      try {
+        final data = jsonDecode(response.body);
+        if (data is Map<String, dynamic> && data['detail'] != null) {
+          detail = data['detail'].toString();
+        }
+      } catch (_) {}
+      throw CategoryValidationException(
+        'Category validation failed: $detail',
+      );
+    }
+
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } on FormatException catch (e) {
+      debugPrint('[ApiService][validate_category_response] JSON parse error: $e');
+      throw CategoryValidationException(
+        'The category validation server sent an unreadable response.',
+      );
+    }
+  }
+
+  // NOTE: no explicit timeout existed here before — this call does its own
+  // network work (OSRM road check, Supabase image upload, DB commit), so a
+  // generous but bounded timeout is added rather than leaving it unbounded.
+  static const Duration complaintSubmitTimeout = Duration(seconds: 60);
 
   static Future<Map<String, dynamic>> checkAndCreateComplaint({
     required XFile imageFile,
     required String category,
-    required String severity,
-    required int roadDamageScore,
+    String? severity,
+    int? roadDamageScore,
     required double latitude,
     required double longitude,
     required String location,
@@ -487,19 +794,114 @@ static Future<List<NearbyRoad>> getNearbyRoads({
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
     request.fields['category'] = category;
-    request.fields['severity'] = severity;
-    request.fields['road_damage_score'] = roadDamageScore.toString();
+    request.fields['severity'] = severity ?? 'Not analyzed';
+    request.fields['road_damage_score'] = (roadDamageScore ?? 0).toString();
     request.fields['latitude'] = latitude.toString();
     request.fields['longitude'] = longitude.toString();
     request.fields['location'] = location;
 
-    final streamedResponse = await request.send();
-    final response = await http.Response.fromStream(streamedResponse);
+    debugPrint(
+      '[ApiService][complaint_send] POST /complaints/check-and-create — '
+      'starting (category=$category, lat=$latitude, lon=$longitude, '
+      'timeout=${complaintSubmitTimeout.inSeconds}s, '
+      'auth=${authToken != null ? "present" : "none"})',
+    );
 
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body);
-    } else {
-      throw Exception('Failed to submit complaint');
+    late final http.StreamedResponse streamedResponse;
+    try {
+      streamedResponse = await request.send().timeout(
+        complaintSubmitTimeout,
+        onTimeout: () => throw TimeoutException(
+          'complaint_timeout',
+          complaintSubmitTimeout,
+        ),
+      );
+      debugPrint(
+        '[ApiService][complaint_send] headers received — '
+        'status=${streamedResponse.statusCode}',
+      );
+    } on TimeoutException {
+      debugPrint(
+        '[ApiService][complaint_send] TIMEOUT after $complaintSubmitTimeout '
+        '(no response headers received in time)',
+      );
+      rethrow;
+    } on http.ClientException catch (e) {
+      debugPrint(
+        '[ApiService][complaint_send] http.ClientException: ${e.message} '
+        '(uri=${e.uri})',
+      );
+      rethrow;
+    } catch (e, stackTrace) {
+      debugPrint(
+        '[ApiService][complaint_send] Unexpected ${e.runtimeType}: $e\n$stackTrace',
+      );
+      rethrow;
+    }
+
+    // FIX: same gap as detectPothole() — body read was previously
+    // outside any try/catch, so a connection drop while streaming the
+    // response body (after headers already arrived) escaped unlabeled.
+    late final http.Response response;
+    try {
+      response = await http.Response.fromStream(streamedResponse);
+    } on http.ClientException catch (e) {
+      debugPrint(
+        '[ApiService][complaint_read_body] http.ClientException while '
+        'reading response body: ${e.message} (uri=${e.uri})',
+      );
+      throw ComplaintSubmissionException(
+        'Connection was interrupted while submitting the complaint. '
+        'Please try again.',
+      );
+    } catch (e, stackTrace) {
+      debugPrint(
+        '[ApiService][complaint_read_body] Unexpected ${e.runtimeType} '
+        'while reading response body: $e\n$stackTrace',
+      );
+      throw ComplaintSubmissionException(
+        'Connection was interrupted while submitting the complaint. '
+        'Please try again.',
+      );
+    }
+
+    debugPrint(
+      '[ApiService][complaint_response] status=${response.statusCode} '
+      'body=${response.body}',
+    );
+
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      // DIAGNOSTIC: authentication failures are now their own labeled
+      // branch instead of falling into the generic non-200 message.
+      debugPrint(
+        '[ApiService][complaint_response] AUTH ERROR '
+        '(status=${response.statusCode})',
+      );
+      throw ComplaintSubmissionException(
+        'You need to be signed in to submit this complaint.',
+      );
+    }
+
+    if (response.statusCode != 200) {
+      String detail = 'status ${response.statusCode}';
+      try {
+        final data = jsonDecode(response.body);
+        if (data is Map<String, dynamic> && data['detail'] != null) {
+          detail = data['detail'].toString();
+        }
+      } catch (_) {
+        // response body wasn't JSON — keep the plain status-code detail
+      }
+      throw ComplaintSubmissionException('Could not submit complaint: $detail');
+    }
+
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } on FormatException catch (e) {
+      debugPrint('[ApiService][complaint_response] JSON parse error: $e');
+      throw ComplaintSubmissionException(
+        'The server sent an unreadable response after submitting.',
+      );
     }
   }
 

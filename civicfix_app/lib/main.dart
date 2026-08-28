@@ -1,3 +1,5 @@
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -22,8 +24,9 @@ const kBackground = Color(0xFFEFF7EE);
 const kTextDark = Color(0xFF1B1B1B);
 const kTextGrey = Color(0xFF5A5A5A);
 
-Route<T> slideFadeRoute<T>(Widget page) {
+Route<T> slideFadeRoute<T>(Widget page, {RouteSettings? settings}) {
   return PageRouteBuilder<T>(
+    settings: settings,
     pageBuilder: (context, animation, secondaryAnimation) => page,
     transitionDuration: const Duration(milliseconds: 320),
     reverseTransitionDuration: const Duration(milliseconds: 260),
@@ -816,13 +819,13 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _navIndex = 0;
 
-  final List<Widget> _pages = const [
-    HomeDashboardTab(),
-    PlaceholderTab(title: 'Map'),
-    ReportIssueScreen(),
-    MyComplaintsScreen(),
-    ProfileScreen(),
-  ];
+final List<Widget> _pages = const [
+  HomeDashboardTab(),
+  MapScreen(),
+  ReportIssueScreen(),
+  MyComplaintsScreen(),
+  ProfileScreen(),
+];
 
   @override
   Widget build(BuildContext context) {
@@ -1093,8 +1096,12 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                     _QuickAction(
                       icon: Icons.add_a_photo_outlined,
                       label: 'Report Issue',
-                      onTap: () => Navigator.of(context)
-                          .push(slideFadeRoute(const ReportIssueScreen())),
+                      onTap: () => Navigator.of(context).push(
+                        slideFadeRoute(
+                          const ReportIssueScreen(),
+                          settings: const RouteSettings(name: 'ReportIssue'),
+                        ),
+                      ),
                     ),
                     _QuickAction(
                       icon: Icons.near_me_outlined,
@@ -1522,7 +1529,311 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 }
+// ================= MAP SCREEN =================
 
+class MapScreen extends StatefulWidget {
+  const MapScreen({super.key});
+
+  @override
+  State<MapScreen> createState() => _MapScreenState();
+}
+
+class _MapScreenState extends State<MapScreen> {
+  final MapController _mapController = MapController();
+
+  double? _latitude;
+  double? _longitude;
+
+  bool _loadingLocation = true;
+  String? _locationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCurrentLocation();
+  }
+
+  Future<void> _loadCurrentLocation() async {
+    setState(() {
+      _loadingLocation = true;
+      _locationError = null;
+    });
+
+    try {
+      final result = await ApiService.getCurrentLocation();
+
+      if (!mounted) return;
+
+      setState(() {
+        _latitude = result.latitude;
+        _longitude = result.longitude;
+        _loadingLocation = false;
+      });
+
+      _mapController.move(
+        LatLng(result.latitude, result.longitude),
+        15,
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _loadingLocation = false;
+        _locationError =
+            e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  void _goToCurrentLocation() {
+    if (_latitude == null || _longitude == null) {
+      _loadCurrentLocation();
+      return;
+    }
+
+    _mapController.move(
+      LatLng(_latitude!, _longitude!),
+      16,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasLocation =
+        _latitude != null && _longitude != null;
+
+    return Scaffold(
+      backgroundColor: kBackground,
+
+      appBar: AppBar(
+        backgroundColor: kBackground,
+        elevation: 0,
+        title: const Text(
+          'Map',
+          style: TextStyle(
+            color: kTextDark,
+            fontWeight: FontWeight.w700,
+            fontSize: 20,
+          ),
+        ),
+        actions: [
+          IconButton(
+            onPressed: _loadCurrentLocation,
+            icon: const Icon(
+              Icons.refresh_rounded,
+              color: kTextDark,
+            ),
+          ),
+        ],
+      ),
+
+      body: Stack(
+        children: [
+
+          // ================= REAL MAP =================
+
+          FlutterMap(
+            mapController: _mapController,
+
+            options: MapOptions(
+              initialCenter: hasLocation
+                  ? LatLng(_latitude!, _longitude!)
+                  : const LatLng(30.3165, 78.0322),
+              initialZoom: hasLocation ? 15 : 12,
+              minZoom: 5,
+              maxZoom: 19,
+            ),
+
+            children: [
+
+              TileLayer(
+                urlTemplate:
+                    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName:
+                    'com.civicfix.civicfix_app',
+              ),
+
+              // Current GPS location
+              if (hasLocation)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: LatLng(
+                        _latitude!,
+                        _longitude!,
+                      ),
+                      width: 54,
+                      height: 54,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: kPrimaryGreen,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white,
+                            width: 4,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.20),
+                              blurRadius: 8,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.my_location_rounded,
+                          color: Colors.white,
+                          size: 25,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+
+          // ================= LOADING =================
+
+          if (_loadingLocation)
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 10,
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: kPrimaryGreen,
+                      ),
+                    ),
+                    SizedBox(width: 12),
+                    Text(
+                      'Finding your location...',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: kTextDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          // ================= ERROR =================
+
+          if (_locationError != null)
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.location_off_outlined,
+                      color: Colors.red,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _locationError!,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: kTextGrey,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          // ================= CURRENT LOCATION BUTTON =================
+
+          Positioned(
+            right: 16,
+            bottom: 24,
+            child: FloatingActionButton(
+              heroTag: 'map_location_button',
+              backgroundColor: Colors.white,
+              elevation: 4,
+              onPressed: _goToCurrentLocation,
+              child: const Icon(
+                Icons.my_location_rounded,
+                color: kPrimaryGreen,
+              ),
+            ),
+          ),
+
+          // ================= LEGEND =================
+
+          Positioned(
+            left: 16,
+            bottom: 24,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.08),
+                    blurRadius: 8,
+                  ),
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.location_on_rounded,
+                    color: kPrimaryGreen,
+                    size: 20,
+                  ),
+                  SizedBox(width: 6),
+                  Text(
+                    'Your Location',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: kTextDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 class PlaceholderTab extends StatelessWidget {
   final String title;
   const PlaceholderTab({super.key, required this.title});
