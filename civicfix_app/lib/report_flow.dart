@@ -6,6 +6,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'api_service.dart';
 import 'main.dart';
+import 'core/theme/app_colors.dart';
+import 'core/theme/app_shadows.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -241,38 +243,46 @@ class ReportIssueScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final borderColor = isDark ? AppDarkColors.border : const Color(0xFFD8D8D8);
+    final iconColor = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
-        title: const Text(
+        title: Text(
           'Report Issue',
           style: TextStyle(
-            color: kTextDark,
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'What do you want to report?',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
-                color: kTextDark,
+                color: titleColor,
               ),
             ),
             const SizedBox(height: 4),
-            const Text(
+            Text(
               'Select the type of civic issue',
-              style: TextStyle(fontSize: 13, color: kTextGrey),
+              style: TextStyle(fontSize: 13, color: subColor),
             ),
             const SizedBox(height: 18),
             GridView.builder(
@@ -294,30 +304,27 @@ class ReportIssueScreen extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: cardColor,
                         borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: category.id == 'pothole'
-                              ? const Color(0xFFD8D8D8)
-                              : const Color(0xFFD8D8D8),
-                        ),
+                        border: Border.all(color: borderColor),
+                        boxShadow: isDark ? AppShadows.darkCard : null,
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
                             category.icon,
-                            color: kPrimaryGreen,
+                            color: iconColor,
                             size: 31,
                           ),
                           const SizedBox(height: 10),
                           Text(
                             category.title,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: kTextDark,
+                              color: titleColor,
                             ),
                           ),
                         ],
@@ -382,21 +389,29 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
   @override
   Widget build(BuildContext context) {
     final hasPhoto = _imageBytes != null;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final borderColor = isDark
+        ? (hasPhoto ? AppDarkColors.primary : AppDarkColors.border)
+        : (hasPhoto ? Colors.transparent : const Color(0xFFD8D8D8));
 
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         title: Text(
           widget.category.title,
-          style: const TextStyle(
-            color: kTextDark,
+          style: TextStyle(
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: Column(
         children: [
@@ -406,32 +421,31 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Add Photo',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: kTextDark,
+                      color: titleColor,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     'Upload a clear photo of the ${widget.category.title.toLowerCase()} issue',
-                    style: const TextStyle(fontSize: 13, color: kTextGrey),
+                    style: TextStyle(fontSize: 13, color: subColor),
                   ),
                   const SizedBox(height: 16),
                   Container(
                     height: 240,
                     width: double.infinity,
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: cardColor,
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
-                        color: hasPhoto
-                            ? Colors.transparent
-                            : const Color(0xFFD8D8D8),
+                        color: borderColor,
                         width: 1.4,
                       ),
+                      boxShadow: isDark ? AppShadows.darkCard : null,
                     ),
                     child: hasPhoto
                         ? ClipRRect(
@@ -444,11 +458,11 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
                                   right: 10,
                                   bottom: 10,
                                   child: CircleAvatar(
-                                    backgroundColor: Colors.white,
+                                    backgroundColor: isDark ? AppDarkColors.surfaceElevated : Colors.white,
                                     radius: 17,
                                     child: Icon(
                                       Icons.check,
-                                      color: kPrimaryGreen,
+                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
                                       size: 19,
                                     ),
                                   ),
@@ -456,18 +470,18 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
                               ],
                             ),
                           )
-                        : const Column(
+                        : Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Icon(
                                 Icons.add_a_photo_outlined,
                                 size: 46,
-                                color: Colors.grey,
+                                color: isDark ? AppDarkColors.primary : Colors.grey,
                               ),
-                              SizedBox(height: 10),
+                              const SizedBox(height: 10),
                               Text(
                                 'Capture or upload a photo',
-                                style: TextStyle(color: kTextGrey),
+                                style: TextStyle(color: isDark ? AppDarkColors.textSecondary : kTextGrey),
                               ),
                             ],
                           ),
@@ -556,7 +570,17 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
     });
 
     try {
-      final result = await ApiService.getCurrentLocation();
+      final result = await ApiService.getCurrentLocation(
+        onCoordinatesAvailable: (lat, lon) {
+          if (!mounted) return;
+          setState(() {
+            _latitude = lat;
+            _longitude = lon;
+            _address = 'Getting address…';
+            _loading = false;
+          });
+        },
+      );
       if (!mounted) return;
 
       setState(() {
@@ -596,21 +620,27 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
   @override
   Widget build(BuildContext context) {
     final ready = !_loading && _error == null && _latitude != null;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         title: Text(
           widget.category.title,
-          style: const TextStyle(
-            color: kTextDark,
+          style: TextStyle(
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: Column(
         children: [
@@ -620,42 +650,44 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Your Location',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: kTextDark,
+                      color: titleColor,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'We automatically detect your current location',
-                    style: TextStyle(fontSize: 13, color: kTextGrey),
+                    style: TextStyle(fontSize: 13, color: subColor),
                   ),
                   const SizedBox(height: 16),
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: cardColor,
                       borderRadius: BorderRadius.circular(16),
+                      border: isDark ? Border.all(color: AppDarkColors.border) : null,
+                      boxShadow: isDark ? AppShadows.darkCard : null,
                     ),
                     child: _loading
-                        ? const Row(
+                        ? Row(
                             children: [
                               SizedBox(
                                 width: 18,
                                 height: 18,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: kPrimaryGreen,
+                                  color: brandPrimary,
                                 ),
                               ),
-                              SizedBox(width: 12),
+                              const SizedBox(width: 12),
                               Text(
                                 'Fetching your location…',
-                                style: TextStyle(color: kTextGrey),
+                                style: TextStyle(color: subColor),
                               ),
                             ],
                           )
@@ -678,6 +710,12 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
                                   const SizedBox(height: 10),
                                   OutlinedButton(
                                     onPressed: _loadLocation,
+                                    style: isDark
+                                        ? OutlinedButton.styleFrom(
+                                            foregroundColor: AppDarkColors.primary,
+                                            side: const BorderSide(color: AppDarkColors.primary),
+                                          )
+                                        : null,
                                     child: const Text('Retry'),
                                   ),
                                 ],
@@ -685,9 +723,9 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
                             : Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Icon(
+                                  Icon(
                                     Icons.location_on_rounded,
-                                    color: kPrimaryGreen,
+                                    color: brandPrimary,
                                     size: 25,
                                   ),
                                   const SizedBox(width: 12),
@@ -698,10 +736,10 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
                                       children: [
                                         Text(
                                           _address,
-                                          style: const TextStyle(
+                                          style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w700,
-                                            color: kTextDark,
+                                            color: titleColor,
                                           ),
                                         ),
                                         if (_latitude != null &&
@@ -709,9 +747,9 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
                                           const SizedBox(height: 4),
                                           Text(
                                             '${_latitude!.toStringAsFixed(4)}° N, ${_longitude!.toStringAsFixed(4)}° E',
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 12,
-                                              color: kTextGrey,
+                                              color: subColor,
                                             ),
                                           ),
                                         ],
@@ -883,10 +921,11 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
     );
   }
 
-  Widget _mapCard() {
+  Widget _mapCard(bool isDark) {
     if (_loading || _roads.isEmpty) return const SizedBox.shrink();
 
     final current = LatLng(widget.latitude, widget.longitude);
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
     final markers = <Marker>[
       ..._places.map(
@@ -898,7 +937,7 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
             height: 28,
             child: Container(
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: isDark ? AppDarkColors.surfaceElevated : Colors.white,
                 shape: BoxShape.circle,
                 border: Border.all(color: style.color, width: 2),
               ),
@@ -939,11 +978,13 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: selected ? kPrimaryGreen : Colors.white,
+                  color: selected
+                      ? brandPrimary
+                      : (isDark ? AppDarkColors.surfaceElevated : Colors.white),
                   border: Border.all(
                     color: selected
-                        ? kPrimaryGreen
-                        : Colors.orange.shade700,
+                        ? brandPrimary
+                        : (isDark ? const Color(0xFFF59E0B) : Colors.orange.shade700),
                     width: selected ? 3 : 2,
                   ),
                 ),
@@ -957,7 +998,9 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                       : Text(
                           '${index + 1}',
                           style: TextStyle(
-                            color: Colors.orange.shade800,
+                            color: isDark
+                                ? const Color(0xFFFBBF24)
+                                : Colors.orange.shade800,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
@@ -971,8 +1014,12 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
-      child: SizedBox(
+      child: Container(
         height: 210,
+        decoration: BoxDecoration(
+          border: isDark ? Border.all(color: AppDarkColors.border) : null,
+          borderRadius: BorderRadius.circular(14),
+        ),
         child: Stack(
           children: [
             FlutterMap(
@@ -1001,12 +1048,15 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: .92),
+                  color: isDark
+                      ? AppDarkColors.surfaceElevated.withValues(alpha: .94)
+                      : Colors.white.withValues(alpha: .92),
                   borderRadius: BorderRadius.circular(8),
+                  border: isDark ? Border.all(color: AppDarkColors.borderSubtle) : null,
                 ),
-                child: const Text(
+                child: Text(
                   'Tap a marker to select the location',
-                  style: TextStyle(fontSize: 10.5, color: kTextGrey),
+                  style: TextStyle(fontSize: 10.5, color: isDark ? AppDarkColors.textSecondary : kTextGrey),
                 ),
               ),
             ),
@@ -1018,20 +1068,27 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         title: Text(
           widget.category.title,
-          style: const TextStyle(
-            color: kTextDark,
+          style: TextStyle(
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: Column(
         children: [
@@ -1041,18 +1098,18 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Select Exact Location',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: kTextDark,
+                      color: titleColor,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'Select the exact road / place where the issue exists',
-                    style: TextStyle(fontSize: 13, color: kTextGrey),
+                    style: TextStyle(fontSize: 13, color: subColor),
                   ),
                   const SizedBox(height: 14),
                   if (_loading)
@@ -1060,23 +1117,25 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: cardColor,
                         borderRadius: BorderRadius.circular(14),
+                        border: isDark ? Border.all(color: AppDarkColors.border) : null,
+                        boxShadow: isDark ? AppShadows.darkCard : null,
                       ),
-                      child: const Row(
+                      child: Row(
                         children: [
                           SizedBox(
                             width: 17,
                             height: 17,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: kPrimaryGreen,
+                              color: brandPrimary,
                             ),
                           ),
-                          SizedBox(width: 10),
+                          const SizedBox(width: 10),
                           Text(
                             'Finding nearby roads…',
-                            style: TextStyle(color: kTextGrey),
+                            style: TextStyle(color: subColor),
                           ),
                         ],
                       ),
@@ -1086,8 +1145,9 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                       width: double.infinity,
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: cardColor,
                         borderRadius: BorderRadius.circular(14),
+                        border: isDark ? Border.all(color: AppDarkColors.border) : null,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1099,30 +1159,38 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                           const SizedBox(height: 10),
                           OutlinedButton(
                             onPressed: _loadRoads,
+                            style: isDark
+                                ? OutlinedButton.styleFrom(
+                                    foregroundColor: AppDarkColors.primary,
+                                    side: const BorderSide(color: AppDarkColors.primary),
+                                  )
+                                : null,
                             child: const Text('Retry'),
                           ),
                         ],
                       ),
                     )
                   else ...[
-                    _mapCard(),
+                    _mapCard(isDark),
                     const SizedBox(height: 14),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: cardColor,
                         borderRadius: BorderRadius.circular(14),
+                        border: isDark ? Border.all(color: AppDarkColors.border) : null,
+                        boxShadow: isDark ? AppShadows.darkCard : null,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'Select the exact road / location',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w800,
-                              color: kTextDark,
+                              color: titleColor,
                             ),
                           ),
                           const SizedBox(height: 10),
@@ -1144,14 +1212,20 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                                     ),
                                     decoration: BoxDecoration(
                                       color: selected
-                                          ? kPrimaryGreen.withValues(alpha: .08)
-                                          : kBackground,
+                                          ? (isDark
+                                              ? AppDarkColors.primaryTint
+                                              : kPrimaryGreen.withValues(alpha: .08))
+                                          : (isDark
+                                              ? AppDarkColors.surfaceElevated
+                                              : kBackground),
                                       borderRadius:
                                           BorderRadius.circular(10),
                                       border: Border.all(
                                         color: selected
-                                            ? kPrimaryGreen
-                                            : Colors.transparent,
+                                            ? brandPrimary
+                                            : (isDark
+                                                ? AppDarkColors.borderSubtle
+                                                : Colors.transparent),
                                         width: 1.4,
                                       ),
                                     ),
@@ -1162,8 +1236,10 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                                               ? Icons.check_circle_rounded
                                               : Icons.radio_button_unchecked,
                                           color: selected
-                                              ? kPrimaryGreen
-                                              : Colors.grey,
+                                              ? brandPrimary
+                                              : (isDark
+                                                  ? AppDarkColors.textMuted
+                                                  : Colors.grey),
                                           size: 20,
                                         ),
                                         const SizedBox(width: 10),
@@ -1174,18 +1250,18 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                                             children: [
                                               Text(
                                                 road.name,
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   fontSize: 13.5,
                                                   fontWeight: FontWeight.w700,
-                                                  color: kTextDark,
+                                                  color: titleColor,
                                                 ),
                                               ),
                                               const SizedBox(height: 2),
                                               Text(
                                                 '${road.distanceMeters.toStringAsFixed(1)} m away',
-                                                style: const TextStyle(
+                                                style: TextStyle(
                                                   fontSize: 11.5,
-                                                  color: kTextGrey,
+                                                  color: subColor,
                                                 ),
                                               ),
                                               if (road.placeContext != null)
@@ -1193,8 +1269,10 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                                                   'near ${road.placeContext}',
                                                   style: TextStyle(
                                                     fontSize: 11,
-                                                    color: kPrimaryGreen
-                                                        .withValues(alpha: .85),
+                                                    color: isDark
+                                                        ? const Color(0xFF60A5FA)
+                                                        : kPrimaryGreen
+                                                            .withValues(alpha: .85),
                                                     fontWeight:
                                                         FontWeight.w600,
                                                   ),
@@ -1296,21 +1374,27 @@ class _IssueTypeStepScreenState extends State<_IssueTypeStepScreen> {
   @override
   Widget build(BuildContext context) {
     final types = _issueTypes(widget.category.id);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         title: Text(
           widget.category.title,
-          style: const TextStyle(
-            color: kTextDark,
+          style: TextStyle(
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: Column(
         children: [
@@ -1318,18 +1402,18 @@ class _IssueTypeStepScreenState extends State<_IssueTypeStepScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
               children: [
-                const Text(
+                Text(
                   'What is the issue?',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: kTextDark,
+                    color: titleColor,
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Select the most accurate issue type',
-                  style: TextStyle(fontSize: 13, color: kTextGrey),
+                  style: TextStyle(fontSize: 13, color: subColor),
                 ),
                 const SizedBox(height: 16),
                 ...types.map(
@@ -1346,15 +1430,20 @@ class _IssueTypeStepScreenState extends State<_IssueTypeStepScreen> {
                           ),
                           decoration: BoxDecoration(
                             color: selected
-                                ? kPrimaryGreen.withValues(alpha: .08)
-                                : Colors.white,
+                                ? (isDark
+                                    ? AppDarkColors.primaryTint
+                                    : kPrimaryGreen.withValues(alpha: .08))
+                                : cardColor,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
                               color: selected
-                                  ? kPrimaryGreen
-                                  : const Color(0xFFE0E0E0),
+                                  ? brandPrimary
+                                  : (isDark
+                                      ? AppDarkColors.border
+                                      : const Color(0xFFE0E0E0)),
                               width: selected ? 1.5 : 1,
                             ),
+                            boxShadow: isDark ? AppShadows.darkCard : null,
                           ),
                           child: Row(
                             children: [
@@ -1363,17 +1452,19 @@ class _IssueTypeStepScreenState extends State<_IssueTypeStepScreen> {
                                     ? Icons.radio_button_checked
                                     : Icons.radio_button_unchecked,
                                 color: selected
-                                    ? kPrimaryGreen
-                                    : Colors.grey,
+                                    ? brandPrimary
+                                    : (isDark
+                                        ? AppDarkColors.textMuted
+                                        : Colors.grey),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Text(
                                   type,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
-                                    color: kTextDark,
+                                    color: titleColor,
                                   ),
                                 ),
                               ),
@@ -1568,10 +1659,13 @@ class CategoryValidator {
   static Future<CategoryValidationResult> validate({
     required CivicCategory selectedCategory,
     required XFile imageFile,
+    void Function(String statusMessage)? onProgress,
   }) async {
     // 1. Other Civic Issue: Flexible category.
     if (selectedCategory.id == 'other') {
+      onProgress?.call('Connecting to AI...');
       try {
+        onProgress?.call('Validating issue category...');
         final geminiResult = categoryValidatorOverride != null
             ? await categoryValidatorOverride!(
                 imageFile: imageFile,
@@ -1581,6 +1675,8 @@ class CategoryValidator {
                 imageFile: imageFile,
                 selectedCategory: selectedCategory.title,
               );
+
+        onProgress?.call('Finalizing verification...');
 
         final bool matched = geminiResult['matched'] as bool? ?? false;
         final String detectedCat =
@@ -1607,25 +1703,46 @@ class CategoryValidator {
     // 2. Pothole / Road Damage:
     // Requires Gemini validation to verify that it is NOT garbage / street light / etc.
     // AND YOLO for genuine severity, confidence, and Road Damage score.
+    // Dispatched concurrently via Future.wait to remove sequential waiting.
     if (selectedCategory.id == 'pothole') {
+      onProgress?.call('Connecting to AI...');
+      final potholeDetector =
+          _detectors['pothole'] ?? PotholeCategoryDetector();
+
+      final geminiFuture = (categoryValidatorOverride != null
+          ? categoryValidatorOverride!(
+              imageFile: imageFile,
+              selectedCategory: selectedCategory.title,
+            )
+          : ApiService.validateCategory(
+              imageFile: imageFile,
+              selectedCategory: selectedCategory.title,
+            ));
+
+      final yoloFuture = potholeDetector
+          .detect(imageFile)
+          .catchError((_) => null);
+
+      onProgress?.call('Validating category & analyzing road damage...');
+
       Map<String, dynamic> geminiResult;
+      DetectionOutput? output;
+
       try {
-        geminiResult = categoryValidatorOverride != null
-            ? await categoryValidatorOverride!(
-                imageFile: imageFile,
-                selectedCategory: selectedCategory.title,
-              )
-            : await ApiService.validateCategory(
-                imageFile: imageFile,
-                selectedCategory: selectedCategory.title,
-              );
+        final results = await Future.wait([geminiFuture, yoloFuture]);
+        geminiResult = results[0] as Map<String, dynamic>;
+        output = results[1] as DetectionOutput?;
       } on CategoryValidationException {
+        rethrow;
+      } on DetectException {
         rethrow;
       } catch (e) {
         throw CategoryValidationException(
           'AI category validation failed. Please try again.',
         );
       }
+
+      onProgress?.call('Finalizing detection...');
 
       final bool geminiMatched = geminiResult['matched'] as bool? ?? false;
       final String geminiDetected =
@@ -1639,11 +1756,6 @@ class CategoryValidator {
               'This image appears to show $geminiDetected, not ${selectedCategory.title}.',
         );
       }
-
-      // Gemini confirms Pothole / Road Damage. Now run YOLO detector for genuine pothole metrics.
-      final potholeDetector =
-          _detectors['pothole'] ?? PotholeCategoryDetector();
-      final output = await potholeDetector.detect(imageFile);
 
       if (output != null && output.detected) {
         return CategoryValidationResult.valid(
@@ -1661,8 +1773,10 @@ class CategoryValidator {
     }
 
     // 3. For other categories (Garbage / Waste, Street Light, Water Leakage, Waterlogging / Drainage, Traffic Light / Signal):
+    onProgress?.call('Connecting to AI...');
     Map<String, dynamic> geminiResult;
     try {
+      onProgress?.call('Validating ${selectedCategory.title}...');
       geminiResult = categoryValidatorOverride != null
           ? await categoryValidatorOverride!(
               imageFile: imageFile,
@@ -1672,6 +1786,7 @@ class CategoryValidator {
               imageFile: imageFile,
               selectedCategory: selectedCategory.title,
             );
+      onProgress?.call('Finalizing verification...');
     } on CategoryValidationException {
       rethrow;
     } catch (e) {
@@ -1718,10 +1833,14 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
 
   bool _error = false;
   String _errorText = '';
+  late String _statusText;
 
   @override
   void initState() {
     super.initState();
+    _statusText = widget.category.id == 'pothole'
+        ? 'Connecting to AI...'
+        : 'Connecting to AI...';
 
     _spinController = AnimationController(
       vsync: this,
@@ -1741,6 +1860,9 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
       final validation = await CategoryValidator.validate(
         selectedCategory: widget.category,
         imageFile: widget.imageFile,
+        onProgress: (status) {
+          if (mounted) setState(() => _statusText = status);
+        },
       );
 
       if (!mounted) return;
@@ -1804,17 +1926,22 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
   @override
   Widget build(BuildContext context) {
     final isPothole = widget.category.id == 'pothole';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         automaticallyImplyLeading: false,
         title: Text(
           isPothole ? 'AI Detection in Progress' : 'Category Validation',
-          style: const TextStyle(
-            color: kTextDark,
+          style: TextStyle(
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
@@ -1832,22 +1959,22 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                     size: 60,
                   ),
                   const SizedBox(height: 20),
-                  const Text(
+                  Text(
                     'Could not verify the issue',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
-                      color: kTextDark,
+                      color: titleColor,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     _errorText,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: kTextGrey,
+                      color: subColor,
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -1856,11 +1983,12 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                       setState(() {
                         _error = false;
                         _errorText = '';
+                        _statusText = isPothole ? 'Connecting to AI...' : 'Connecting to AI...';
                       });
                       _run();
                     },
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: kPrimaryGreen,
+                      backgroundColor: brandPrimary,
                       foregroundColor: Colors.white,
                     ),
                     child: const Text('Try Again'),
@@ -1888,47 +2016,61 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: kPrimaryGreen,
+                            color: brandPrimary,
                             width: 4,
                           ),
+                          boxShadow: isDark
+                              ? [
+                                  BoxShadow(
+                                    color: brandPrimary.withValues(alpha: 0.35),
+                                    blurRadius: 18,
+                                    spreadRadius: 2,
+                                  ),
+                                ]
+                              : null,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.autorenew_rounded,
-                          color: kPrimaryGreen,
+                          color: brandPrimary,
                           size: 36,
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(height: 28),
-                  Text(
-                    isPothole ? 'Analyzing image...' : 'Checking your image...',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: kTextDark,
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    child: Text(
+                      _statusText,
+                      key: ValueKey<String>(_statusText),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                        color: titleColor,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     isPothole
-                        ? 'Our AI is analyzing the image to identify\nthe defect and calculate severity.'
+                        ? 'Our AI verifies category and computes genuine severity metrics.'
                         : 'Verifying that the photo matches the selected civic issue.',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
-                      color: kTextGrey,
+                      color: subColor,
                     ),
                   ),
                   const SizedBox(height: 10),
                   Text(
                     isPothole
-                        ? 'AI analysis may take up to 2 minutes.'
+                        ? 'Analyzing image...'
                         : 'Validation takes only a moment.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 12,
-                      color: kTextGrey.withValues(alpha: .85),
+                      color: subColor.withValues(alpha: .85),
                       fontStyle: FontStyle.italic,
                     ),
                   ),
@@ -1989,16 +2131,23 @@ class _CategoryMismatchScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         automaticallyImplyLeading: false,
-        title: const Text(
+        title: Text(
           'Category Validation',
           style: TextStyle(
-            color: kTextDark,
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
@@ -2015,23 +2164,26 @@ class _CategoryMismatchScreen extends StatelessWidget {
                 height: 84,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.amber.shade50,
-                  border: Border.all(color: Colors.amber.shade600, width: 2.5),
+                  color: isDark ? const Color(0x28F59E0B) : Colors.amber.shade50,
+                  border: Border.all(
+                    color: isDark ? const Color(0xFFF59E0B) : Colors.amber.shade600,
+                    width: 2.5,
+                  ),
                 ),
                 child: Icon(
                   Icons.warning_amber_rounded,
-                  color: Colors.amber.shade800,
+                  color: isDark ? const Color(0xFFFBBF24) : Colors.amber.shade800,
                   size: 48,
                 ),
               ),
               const SizedBox(height: 20),
-              const Text(
+              Text(
                 'Wrong Issue Category',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
-                  color: kTextDark,
+                  color: titleColor,
                 ),
               ),
               const SizedBox(height: 14),
@@ -2039,30 +2191,36 @@ class _CategoryMismatchScreen extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: cardColor,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE5E5E5)),
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.border : const Color(0xFFE5E5E5),
+                  ),
+                  boxShadow: isDark ? AppShadows.darkCard : null,
                 ),
                 child: Column(
                   children: [
                     Text(
                       message,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: kTextDark,
+                        color: titleColor,
                         height: 1.35,
                       ),
                     ),
                     const SizedBox(height: 14),
-                    Divider(color: Colors.grey.shade200, height: 1),
+                    Divider(
+                      color: isDark ? AppDarkColors.borderSubtle : Colors.grey.shade200,
+                      height: 1,
+                    ),
                     const SizedBox(height: 14),
                     Row(
                       children: [
                         Icon(
                           Icons.close_rounded,
-                          color: Colors.red.shade600,
+                          color: isDark ? const Color(0xFFEF4444) : Colors.red.shade600,
                           size: 20,
                         ),
                         const SizedBox(width: 8),
@@ -2071,7 +2229,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                             'Selected: ${category.title}',
                             style: TextStyle(
                               fontSize: 13,
-                              color: Colors.grey.shade800,
+                              color: isDark ? AppDarkColors.textSecondary : Colors.grey.shade800,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -2081,18 +2239,18 @@ class _CategoryMismatchScreen extends StatelessWidget {
                     const SizedBox(height: 8),
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.check_circle_outline_rounded,
-                          color: kPrimaryGreen,
+                          color: isDark ? AppDarkColors.success : kPrimaryGreen,
                           size: 20,
                         ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Detected: $detectedCategoryTitle',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              color: kPrimaryGreen,
+                              color: isDark ? const Color(0xFF60A5FA) : kPrimaryGreen,
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -2106,9 +2264,9 @@ class _CategoryMismatchScreen extends StatelessWidget {
               Text(
                 'Please change your selected category or upload a photo matching ${category.title.toLowerCase()}.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 12.5,
-                  color: kTextGrey,
+                  color: subColor,
                 ),
               ),
               const Spacer(),
@@ -2124,16 +2282,16 @@ class _CategoryMismatchScreen extends StatelessWidget {
                 child: OutlinedButton(
                   onPressed: () => _uploadAnotherPhoto(context),
                   style: OutlinedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    side: const BorderSide(color: kPrimaryGreen, width: 1.5),
+                    backgroundColor: cardColor,
+                    side: BorderSide(color: brandPrimary, width: 1.5),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  child: const Text(
+                  child: Text(
                     'Upload Another Photo',
                     style: TextStyle(
-                      color: kPrimaryGreen,
+                      color: brandPrimary,
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
                     ),
@@ -2214,20 +2372,27 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         title: Text(
           widget.category.title,
-          style: const TextStyle(
-            color: kTextDark,
+          style: TextStyle(
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: Column(
         children: [
@@ -2235,37 +2400,51 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
               children: [
-                const Text(
+                Text(
                   'Any Additional Details?',
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
-                    color: kTextDark,
+                    color: titleColor,
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   'Optional but helpful',
-                  style: TextStyle(fontSize: 13, color: kTextGrey),
+                  style: TextStyle(fontSize: 13, color: subColor),
                 ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: _controller,
                   maxLines: 7,
                   maxLength: 200,
+                  style: TextStyle(color: titleColor),
                   decoration: InputDecoration(
                     hintText:
                         'Describe the issue, duration, or anything the authority should know…',
+                    hintStyle: TextStyle(
+                      color: isDark ? AppDarkColors.textMuted : null,
+                    ),
                     filled: true,
-                    fillColor: Colors.white,
+                    fillColor: cardColor,
+                    counterStyle: TextStyle(
+                      color: isDark ? AppDarkColors.textSecondary : null,
+                    ),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
                       borderSide: BorderSide.none,
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(14),
-                      borderSide: const BorderSide(
-                        color: Color(0xFFE0E0E0),
+                      borderSide: BorderSide(
+                        color: isDark ? AppDarkColors.border : const Color(0xFFE0E0E0),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(
+                        color: brandPrimary,
+                        width: 1.5,
                       ),
                     ),
                   ),
@@ -2363,21 +2542,25 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
   @override
   Widget build(BuildContext context) {
     final imageBytesFuture = widget.draft.imageFile.readAsBytes();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
 
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
-        title: const Text(
+        title: Text(
           'Review Complaint',
           style: TextStyle(
-            color: kTextDark,
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
         ),
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
       ),
       body: Column(
         children: [
@@ -2388,28 +2571,34 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
                 return ListView(
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
                   children: [
-                    const Text(
+                    Text(
                       'Review Your Complaint',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: kTextDark,
+                        color: titleColor,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       'Please review all details before submitting',
-                      style: TextStyle(fontSize: 13, color: kTextGrey),
+                      style: TextStyle(fontSize: 13, color: subColor),
                     ),
                     const SizedBox(height: 16),
                     if (snapshot.hasData)
                       ClipRRect(
                         borderRadius: BorderRadius.circular(14),
-                        child: Image.memory(
-                          snapshot.data!,
-                          height: 190,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            border: isDark ? Border.all(color: AppDarkColors.border) : null,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Image.memory(
+                            snapshot.data!,
+                            height: 190,
+                            width: double.infinity,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     const SizedBox(height: 14),
@@ -2455,13 +2644,14 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: Colors.red.withValues(alpha: .08),
+                          color: isDark ? const Color(0x28EF4444) : Colors.red.withValues(alpha: .08),
                           borderRadius: BorderRadius.circular(12),
+                          border: isDark ? Border.all(color: const Color(0x44EF4444)) : null,
                         ),
                         child: Text(
                           _error!,
-                          style: const TextStyle(
-                            color: Colors.red,
+                          style: TextStyle(
+                            color: isDark ? const Color(0xFFFCA5A5) : Colors.red,
                             fontSize: 12.5,
                           ),
                         ),
@@ -2506,16 +2696,24 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final successColor = isDark ? AppDarkColors.success : kPrimaryGreen;
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
         automaticallyImplyLeading: false,
-        title: const Text(
+        title: Text(
           'Complaint Submitted',
           style: TextStyle(
-            color: kTextDark,
+            color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
           ),
@@ -2528,9 +2726,18 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
             Container(
               width: 82,
               height: 82,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: kPrimaryGreen,
+                color: successColor,
+                boxShadow: isDark
+                    ? [
+                        BoxShadow(
+                          color: successColor.withValues(alpha: 0.35),
+                          blurRadius: 18,
+                          spreadRadius: 2,
+                        ),
+                      ]
+                    : null,
               ),
               child: const Icon(
                 Icons.check_rounded,
@@ -2541,10 +2748,10 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
             const SizedBox(height: 22),
             Text(
               duplicate ? 'Issue Already Reported' : 'Complaint Submitted!',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 21,
                 fontWeight: FontWeight.w800,
-                color: kTextDark,
+                color: titleColor,
               ),
               textAlign: TextAlign.center,
             ),
@@ -2553,9 +2760,9 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
               duplicate
                   ? 'Your report was linked to the existing complaint nearby.'
                   : 'Your complaint has been successfully reported to the civic system.',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: kTextGrey,
+                color: subColor,
               ),
               textAlign: TextAlign.center,
             ),
@@ -2564,43 +2771,45 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
               width: double.infinity,
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: cardColor,
                 borderRadius: BorderRadius.circular(15),
+                border: isDark ? Border.all(color: AppDarkColors.border) : null,
+                boxShadow: isDark ? AppShadows.darkCard : null,
               ),
               child: Column(
                 children: [
-                  const Text(
+                  Text(
                     'Complaint ID',
                     style: TextStyle(
                       fontSize: 12,
-                      color: kTextGrey,
+                      color: subColor,
                     ),
                   ),
                   const SizedBox(height: 5),
                   Text(
                     complaintId.isEmpty ? 'Created' : complaintId,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: kTextDark,
+                      color: titleColor,
                     ),
                   ),
                   const SizedBox(height: 14),
                   Text(
                     draft.category.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      color: kPrimaryGreen,
+                      color: isDark ? const Color(0xFF60A5FA) : kPrimaryGreen,
                     ),
                   ),
                   const SizedBox(height: 3),
                   Text(
                     draft.location,
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: kTextGrey,
+                      color: subColor,
                     ),
                   ),
                 ],
@@ -2621,8 +2830,10 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
                         );
                       },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: kPrimaryGreen,
+                  backgroundColor: brandPrimary,
                   foregroundColor: Colors.white,
+                  disabledBackgroundColor: isDark ? const Color(0xFF162536) : Colors.grey.shade300,
+                  disabledForegroundColor: isDark ? const Color(0xFF5A6E82) : Colors.grey.shade600,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -2642,9 +2853,9 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
               onPressed: () => Navigator.of(context).popUntil(
                 (route) => route.isFirst,
               ),
-              child: const Text(
+              child: Text(
                 'Back to Home',
-                style: TextStyle(color: kPrimaryGreen),
+                style: TextStyle(color: brandPrimary),
               ),
             ),
           ],
@@ -2663,29 +2874,38 @@ Widget _primaryButton({
   required bool enabled,
   required VoidCallback onPressed,
 }) {
-  return SizedBox(
-    width: double.infinity,
-    height: 52,
-    child: ElevatedButton(
-      onPressed: enabled ? onPressed : null,
-      style: ElevatedButton.styleFrom(
-        backgroundColor: kPrimaryGreen,
-        foregroundColor: Colors.white,
-        disabledBackgroundColor: Colors.grey.shade300,
-        disabledForegroundColor: Colors.grey.shade600,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+  return Builder(
+    builder: (ctx) {
+      final isDark = Theme.of(ctx).brightness == Brightness.dark;
+      final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+      return SizedBox(
+        width: double.infinity,
+        height: 52,
+        child: ElevatedButton(
+          onPressed: enabled ? onPressed : null,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: brandPrimary,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor:
+                isDark ? const Color(0xFF162536) : Colors.grey.shade300,
+            disabledForegroundColor:
+                isDark ? const Color(0xFF5A6E82) : Colors.grey.shade600,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -2694,71 +2914,96 @@ Widget _sourceButton({
   required String label,
   required VoidCallback onTap,
 }) {
-  return _Pressable(
-    onTap: onTap,
-    child: OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, color: kPrimaryGreen, size: 20),
-      label: Text(
-        label,
-        style: const TextStyle(color: kTextDark),
-      ),
-      style: OutlinedButton.styleFrom(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        backgroundColor: Colors.white,
-        side: const BorderSide(color: Color(0xFFD8D8D8)),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+  return Builder(
+    builder: (ctx) {
+      final isDark = Theme.of(ctx).brightness == Brightness.dark;
+      final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+      return _Pressable(
+        onTap: onTap,
+        child: OutlinedButton.icon(
+          onPressed: onTap,
+          icon: Icon(icon, color: brandPrimary, size: 20),
+          label: Text(
+            label,
+            style: TextStyle(
+              color: isDark ? AppDarkColors.textPrimary : kTextDark,
+            ),
+          ),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            backgroundColor: isDark ? AppDarkColors.surface : Colors.white,
+            side: BorderSide(
+              color: isDark ? AppDarkColors.border : const Color(0xFFD8D8D8),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
 Widget _reviewCard(List<Widget> children) {
-  return Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(15),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(15),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: children,
-    ),
+  return Builder(
+    builder: (ctx) {
+      final isDark = Theme.of(ctx).brightness == Brightness.dark;
+
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: isDark ? AppDarkColors.surface : Colors.white,
+          borderRadius: BorderRadius.circular(15),
+          border: isDark ? Border.all(color: AppDarkColors.border) : null,
+          boxShadow: isDark ? AppShadows.darkCard : null,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: children,
+        ),
+      );
+    },
   );
 }
 
 Widget _reviewRow(String label, String value) {
-  return Padding(
-    padding: const EdgeInsets.symmetric(vertical: 9),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 95,
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 12,
-              color: kTextGrey,
+  return Builder(
+    builder: (ctx) {
+      final isDark = Theme.of(ctx).brightness == Brightness.dark;
+
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 95,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? AppDarkColors.textSecondary : kTextGrey,
+                ),
+              ),
             ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: kTextDark,
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppDarkColors.textPrimary : kTextDark,
+                ),
+              ),
             ),
-          ),
+          ],
         ),
-      ],
-    ),
+      );
+    },
   );
 }
 
@@ -2858,20 +3103,26 @@ class _TimelineScreenState extends State<TimelineScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
-        iconTheme: const IconThemeData(color: kTextDark),
+        iconTheme: IconThemeData(color: titleColor),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Track Complaint',
+            Text('Track Complaint',
                 style: TextStyle(
-                    color: kTextDark, fontWeight: FontWeight.w700, fontSize: 17)),
+                    color: titleColor, fontWeight: FontWeight.w700, fontSize: 17)),
             Text('ID: ${widget.complaintId}',
-                style: const TextStyle(color: kTextGrey, fontSize: 11.5)),
+                style: TextStyle(color: subColor, fontSize: 11.5)),
           ],
         ),
       ),
@@ -2879,8 +3130,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
         future: _complaintFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-                child: CircularProgressIndicator(color: kPrimaryGreen));
+            return Center(
+                child: CircularProgressIndicator(color: brandPrimary));
           }
           if (snapshot.hasError || !snapshot.hasData) {
             return Center(
@@ -2889,7 +3140,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 child: Text(
                   'Could not load this complaint.\n${snapshot.error ?? ''}',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: kTextGrey),
+                  style: TextStyle(color: subColor),
                 ),
               ),
             );
@@ -2943,8 +3194,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: step.done
-                                      ? kPrimaryGreen
-                                      : Colors.grey.shade300,
+                                      ? brandPrimary
+                                      : (isDark ? const Color(0xFF162536) : Colors.grey.shade300),
                                 ),
                                 child: Icon(
                                   step.done ? Icons.check : Icons.circle,
@@ -2958,8 +3209,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                 child: Container(
                                   width: 2,
                                   color: step.done
-                                      ? kPrimaryGreen
-                                      : Colors.grey.shade300,
+                                      ? brandPrimary
+                                      : (isDark ? const Color(0xFF162536) : Colors.grey.shade300),
                                 ),
                               ),
                           ],
@@ -2975,12 +3226,13 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                     style: TextStyle(
                                         fontSize: 14.5,
                                         fontWeight: FontWeight.w700,
-                                        color:
-                                            step.done ? kTextDark : Colors.grey)),
+                                        color: step.done
+                                            ? titleColor
+                                            : (isDark ? AppDarkColors.textMuted : Colors.grey))),
                                 const SizedBox(height: 2),
                                 Text(step.time,
-                                    style: const TextStyle(
-                                        fontSize: 12, color: kTextGrey)),
+                                    style: TextStyle(
+                                        fontSize: 12, color: subColor)),
                               ],
                             ),
                           ),

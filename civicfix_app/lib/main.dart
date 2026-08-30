@@ -1,11 +1,26 @@
+import 'dart:async';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
+import 'package:latlong2/latlong.dart' hide Path;
+import 'package:geolocator/geolocator.dart';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'report_flow.dart';
 import 'more_screens.dart';
 import 'api_service.dart';
+import 'core/theme/app_colors.dart';
+import 'core/theme/app_animations.dart';
+import 'core/theme/app_spacing.dart';
+import 'core/theme/app_text_styles.dart';
+import 'core/theme/app_theme.dart';
+import 'widgets/civic_button.dart';
+import 'core/theme/app_radius.dart';
+import 'core/theme/app_shadows.dart';
+import 'widgets/civic_entry_transition.dart';
+
+import 'core/theme/theme_controller.dart';
+import 'widgets/civic_rain_painter.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -19,10 +34,10 @@ Future<void> main() async {
   runApp(const CivicFixApp());
 }
 
-const kPrimaryGreen = Color(0xFF1B7A3E);
-const kBackground = Color(0xFFEFF7EE);
-const kTextDark = Color(0xFF1B1B1B);
-const kTextGrey = Color(0xFF5A5A5A);
+const kPrimaryGreen = AppColors.primary;
+const kBackground = AppColors.background;
+const kTextDark = AppColors.textDark;
+const kTextGrey = AppColors.textGrey;
 
 Route<T> slideFadeRoute<T>(Widget page, {RouteSettings? settings}) {
   return PageRouteBuilder<T>(
@@ -51,17 +66,1022 @@ class CivicFixApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'CivicFix AI',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        primaryColor: kPrimaryGreen,
-        colorScheme: ColorScheme.fromSeed(seedColor: kPrimaryGreen),
-        scaffoldBackgroundColor: kBackground,
-        useMaterial3: true,
-      ),
-      home: const SplashScreen(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: CivicThemeController.modeNotifier,
+      builder: (context, themeMode, _) {
+        return MaterialApp(
+          title: 'CivicFix AI',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
+          themeMode: themeMode,
+          home: const SplashScreen(),
+        );
+      },
     );
+  }
+}
+
+// ================= SPLASH SCREEN BACKGROUND & PAINTERS =================
+
+/// Renders a natural, modern civic-city boulevard and skyline environment.
+///
+/// Features layered architectural skyline silhouettes, distant eco-turbines,
+/// a realistic paved dark-asphalt boulevard with perspective lane markings & curbs,
+/// dense multi-layered organic trees converging toward the horizon vanishing point,
+/// and elegant gooseneck streetlamps emitting subtle warm-yellow illumination (#FFD36A / #FFE08A).
+class CivicCityBackgroundPainter extends CustomPainter {
+  CivicCityBackgroundPainter({
+    required this.skylineProgress,
+    required this.midProgress,
+    required this.roadProgress,
+    required this.treeProgress,
+    required this.detailsProgress,
+    required this.leaf1Progress,
+    required this.leaf2Progress,
+    required this.leaf3Progress,
+    required this.leaf4Progress,
+    required this.bird1Progress,
+    required this.bird2Progress,
+    required this.primaryColor,
+  });
+
+  final double skylineProgress;
+  final double midProgress;
+  final double roadProgress;
+  final double treeProgress;
+  final double detailsProgress;
+  final double leaf1Progress;
+  final double leaf2Progress;
+  final double leaf3Progress;
+  final double leaf4Progress;
+  final double bird1Progress;
+  final double bird2Progress;
+  final Color primaryColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final w = size.width;
+    final h = size.height;
+    final horizonY = h * 0.64;
+    final groundBaseY = h * 0.90;
+
+    // -------------------------------------------------------------------------
+    // 1. ATMOSPHERIC HORIZON MIST & SOFT CIVIC GLOW
+    // -------------------------------------------------------------------------
+    final mistPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.0, 0.28),
+        radius: 0.85,
+        colors: [
+          primaryColor.withValues(alpha: 0.09 * skylineProgress),
+          primaryColor.withValues(alpha: 0.0),
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawRect(Rect.fromLTWH(0, 0, w, h), mistPaint);
+
+    // -------------------------------------------------------------------------
+    // 2. LAYER 1: FAR SKYLINE ARCHITECTURAL SILHOUETTES & ECO WIND TURBINE
+    // -------------------------------------------------------------------------
+    if (skylineProgress > 0.01) {
+      final farOffset = (1.0 - skylineProgress) * 35.0;
+      final farPaint = Paint()
+        ..color = primaryColor.withValues(alpha: (0.068 * skylineProgress).clamp(0.0, 1.0))
+        ..style = PaintingStyle.fill;
+
+      final farPath = Path()..moveTo(0, horizonY + farOffset);
+
+      // (xNorm, widthNorm, heightPx, crownType: 0=flat, 1=spire, 2=slant, 3=stepped)
+      final farBuildings = [
+        (0.01, 0.08, 68.0, 0),
+        (0.10, 0.11, 118.0, 1),
+        (0.22, 0.09, 88.0, 2),
+        (0.33, 0.14, 152.0, 3),
+        (0.49, 0.11, 126.0, 0),
+        (0.62, 0.13, 164.0, 2),
+        (0.77, 0.10, 102.0, 1),
+        (0.89, 0.09, 72.0, 3),
+      ];
+
+      for (final b in farBuildings) {
+        final bx = b.$1 * w;
+        final bw = b.$2 * w;
+        final bh = b.$3;
+        final crown = b.$4;
+        final by = horizonY - bh + farOffset;
+
+        farPath.lineTo(bx, horizonY + farOffset);
+
+        if (crown == 1) {
+          // Tower with antenna / spire
+          farPath
+            ..lineTo(bx, by + 20)
+            ..lineTo(bx + bw * 0.48, by + 20)
+            ..lineTo(bx + bw * 0.50, by)
+            ..lineTo(bx + bw * 0.52, by + 20)
+            ..lineTo(bx + bw, by + 20);
+        } else if (crown == 2) {
+          // Modern angled roof
+          farPath
+            ..lineTo(bx, by + 16)
+            ..lineTo(bx + bw, by);
+        } else if (crown == 3) {
+          // Stepped architectural crown
+          farPath
+            ..lineTo(bx, by + 18)
+            ..lineTo(bx + bw * 0.2, by + 18)
+            ..lineTo(bx + bw * 0.2, by + 9)
+            ..lineTo(bx + bw * 0.8, by + 9)
+            ..lineTo(bx + bw * 0.8, by + 18)
+            ..lineTo(bx + bw, by + 18);
+        } else {
+          // Clean flat parapet
+          farPath
+            ..lineTo(bx, by)
+            ..lineTo(bx + bw, by);
+        }
+        farPath.lineTo(bx + bw, horizonY + farOffset);
+      }
+      farPath
+        ..lineTo(w, horizonY + farOffset)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(farPath, farPaint);
+
+      // Distant sleek wind turbine (civic sustainability landmark)
+      final tx = 0.20 * w;
+      final ty = horizonY - 110.0 + farOffset;
+      final mastPaint = Paint()
+        ..color = primaryColor.withValues(alpha: (0.12 * skylineProgress).clamp(0.0, 1.0))
+        ..strokeWidth = 1.6
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(Offset(tx, horizonY + farOffset), Offset(tx, ty), mastPaint);
+      canvas.drawCircle(Offset(tx, ty), 2.2, farPaint);
+
+      final bladePaint = Paint()
+        ..color = primaryColor.withValues(alpha: (0.10 * skylineProgress).clamp(0.0, 1.0))
+        ..strokeWidth = 1.3
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(Offset(tx, ty), Offset(tx - 13, ty - 8), bladePaint);
+      canvas.drawLine(Offset(tx, ty), Offset(tx + 14, ty - 6), bladePaint);
+      canvas.drawLine(Offset(tx, ty), Offset(tx, ty + 15), bladePaint);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. LAYER 2: MID SKYLINE ARCHITECTURE & CIVIC CITY HALL
+    // -------------------------------------------------------------------------
+    if (midProgress > 0.01) {
+      final midOffset = (1.0 - midProgress) * 45.0;
+      final midPaint = Paint()
+        ..color = primaryColor.withValues(alpha: (0.13 * midProgress).clamp(0.0, 1.0))
+        ..style = PaintingStyle.fill;
+
+      final midPath = Path()..moveTo(0, horizonY + midOffset);
+
+      final midBuildings = [
+        (0.00, 0.08, 58.0),
+        (0.08, 0.12, 94.0),
+        (0.22, 0.13, 134.0),
+        (0.37, 0.11, 102.0),
+        (0.50, 0.14, 116.0),
+        (0.66, 0.12, 88.0),
+        (0.79, 0.13, 140.0),
+        (0.93, 0.07, 64.0),
+      ];
+
+      for (final b in midBuildings) {
+        final bx = b.$1 * w;
+        final bw = b.$2 * w;
+        final bh = b.$3;
+        final by = horizonY - bh + midOffset;
+
+        midPath
+          ..lineTo(bx, horizonY + midOffset)
+          ..lineTo(bx, by)
+          ..lineTo(bx + bw, by)
+          ..lineTo(bx + bw, horizonY + midOffset);
+      }
+      midPath
+        ..lineTo(w, horizonY + midOffset)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(midPath, midPaint);
+
+      // Fine architectural warm window matrix
+      final winAlpha = (0.38 * midProgress).clamp(0.0, 1.0);
+      final winPaint = Paint()
+        ..color = Colors.white.withValues(alpha: winAlpha)
+        ..style = PaintingStyle.fill;
+
+      for (final bxRatio in [0.22, 0.50, 0.79]) {
+        final bx = bxRatio * w + 7.0;
+        final topY = horizonY - 105.0 + midOffset;
+        for (int r = 0; r < 4; r++) {
+          for (int c = 0; c < 3; c++) {
+            final wx = bx + c * 9.5;
+            final wy = topY + r * 15.0;
+            if (wx + 3.5 < (bxRatio + 0.13) * w && wy < horizonY + midOffset - 12.0) {
+              canvas.drawRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(wx, wy, 3.5, 5.5),
+                  const Radius.circular(1),
+                ),
+                winPaint,
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. LAYER 3: NATURAL ASPHALT BOULEVARD ROAD, SIDEWALKS & CURBS
+    // -------------------------------------------------------------------------
+    if (roadProgress > 0.01) {
+      final roadAlpha = roadProgress.clamp(0.0, 1.0);
+
+      // Distant rolling terrain embankment integrating with horizon
+      final terrainPaint = Paint()
+        ..color = primaryColor.withValues(alpha: (0.10 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.fill;
+
+      final terrainPath = Path()
+        ..moveTo(0, horizonY)
+        ..quadraticBezierTo(w * 0.28, horizonY - 4, w * 0.5, horizonY)
+        ..quadraticBezierTo(w * 0.76, horizonY + 3, w, horizonY)
+        ..lineTo(w, h)
+        ..lineTo(0, h)
+        ..close();
+      canvas.drawPath(terrainPath, terrainPaint);
+
+      // Vanishing Point at center horizon
+      final vpX = w * 0.50;
+      final vpY = horizonY;
+
+      // Realistic Boulevard Road Geometry (Perspective Trapezoids)
+      final roadTopWidth = w * 0.09;
+      final roadBottomWidth = w * 0.84;
+
+      final roadTopL = Offset(vpX - roadTopWidth * 0.5, vpY);
+      final roadTopR = Offset(vpX + roadTopWidth * 0.5, vpY);
+      final roadBotL = Offset(vpX - roadBottomWidth * 0.5, groundBaseY + 45.0);
+      final roadBotR = Offset(vpX + roadBottomWidth * 0.5, groundBaseY + 45.0);
+
+      // Sidewalk Outer Boundaries (Flanking the boulevard)
+      final swTopWidth = w * 0.22;
+      final swBottomWidth = w * 1.16;
+
+      final swTopL = Offset(vpX - swTopWidth * 0.5, vpY);
+      final swTopR = Offset(vpX + swTopWidth * 0.5, vpY);
+      final swBotL = Offset(vpX - swBottomWidth * 0.5, groundBaseY + 45.0);
+      final swBotR = Offset(vpX + swBottomWidth * 0.5, groundBaseY + 45.0);
+
+      // Landscaped Green Verges (Flanking outer sidewalks)
+      final vergePaint = Paint()
+        ..color = const Color(0xFF14532D).withValues(alpha: (0.16 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.fill;
+      canvas.drawRect(Rect.fromLTRB(0, vpY, w, h), vergePaint);
+
+      // Sidewalk Pavement Surfaces (Natural slate/granite urban sidewalk paving)
+      final sidewalkPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF334155).withValues(alpha: (0.09 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(0xFF1E293B).withValues(alpha: (0.18 * roadAlpha).clamp(0.0, 1.0)),
+          ],
+        ).createShader(Rect.fromLTRB(0, vpY, w, h));
+
+      final swLeftPath = Path()
+        ..moveTo(swTopL.dx, swTopL.dy)
+        ..lineTo(roadTopL.dx, roadTopL.dy)
+        ..lineTo(roadBotL.dx, roadBotL.dy)
+        ..lineTo(swBotL.dx, swBotL.dy)
+        ..close();
+      canvas.drawPath(swLeftPath, sidewalkPaint);
+
+      final swRightPath = Path()
+        ..moveTo(roadTopR.dx, roadTopR.dy)
+        ..lineTo(swTopR.dx, swTopR.dy)
+        ..lineTo(swBotR.dx, swBotR.dy)
+        ..lineTo(roadBotR.dx, roadBotR.dy)
+        ..close();
+      canvas.drawPath(swRightPath, sidewalkPaint);
+
+      // Subtle Sidewalk Pavement Score Lines (Perspective Joint Lines)
+      final jointPaint = Paint()
+        ..color = Colors.white.withValues(alpha: (0.09 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9;
+
+      for (final t in [0.20, 0.38, 0.58, 0.78, 0.95]) {
+        final curY = vpY + (groundBaseY + 45.0 - vpY) * (t * t);
+        final swLeftX = swTopL.dx + (swBotL.dx - swTopL.dx) * t;
+        final roadLeftX = roadTopL.dx + (roadBotL.dx - roadTopL.dx) * t;
+        final roadRightX = roadTopR.dx + (roadBotR.dx - roadTopR.dx) * t;
+        final swRightX = swTopR.dx + (swBotR.dx - swTopR.dx) * t;
+
+        canvas.drawLine(Offset(swLeftX, curY), Offset(roadLeftX, curY), jointPaint);
+        canvas.drawLine(Offset(roadRightX, curY), Offset(swRightX, curY), jointPaint);
+      }
+
+      // Natural Asphalt Pavement Surface (Dark neutral asphalt tone with depth variation)
+      final asphaltPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF262C34).withValues(alpha: (0.85 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(0xFF1B2026).withValues(alpha: (0.92 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(0xFF111418).withValues(alpha: (0.97 * roadAlpha).clamp(0.0, 1.0)),
+          ],
+        ).createShader(Rect.fromLTRB(roadBotL.dx, vpY, roadBotR.dx, h));
+
+      final asphaltPath = Path()
+        ..moveTo(roadTopL.dx, roadTopL.dy)
+        ..lineTo(roadTopR.dx, roadTopR.dy)
+        ..lineTo(roadBotR.dx, roadBotR.dy)
+        ..lineTo(roadBotL.dx, roadBotL.dy)
+        ..close();
+      canvas.drawPath(asphaltPath, asphaltPaint);
+
+      // Subtle asphalt roadway crown sheen (subtle ambient skylight reflection)
+      final crownPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            Colors.white.withValues(alpha: 0.0),
+            Colors.white.withValues(alpha: (0.045 * roadAlpha).clamp(0.0, 1.0)),
+            Colors.white.withValues(alpha: 0.0),
+          ],
+        ).createShader(Rect.fromLTRB(roadBotL.dx, vpY, roadBotR.dx, h));
+      canvas.drawPath(asphaltPath, crownPaint);
+
+      // 3D Curb Edges (Stone bevel profile with shadow and highlight lines)
+      final curbShadowPaint = Paint()
+        ..color = const Color(0xFF0F172A).withValues(alpha: (0.65 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4;
+      canvas.drawLine(roadTopL, roadBotL, curbShadowPaint);
+      canvas.drawLine(roadTopR, roadBotR, curbShadowPaint);
+
+      final curbHighlightPaint = Paint()
+        ..color = const Color(0xFF94A3B8).withValues(alpha: (0.28 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1;
+      canvas.drawLine(Offset(roadTopL.dx - 1.2, roadTopL.dy), Offset(roadBotL.dx - 2.8, roadBotL.dy), curbHighlightPaint);
+      canvas.drawLine(Offset(roadTopR.dx + 1.2, roadTopR.dy), Offset(roadBotR.dx + 2.8, roadBotR.dy), curbHighlightPaint);
+
+      // Perspective Solid Outer Fog Lines
+      final edgeLinePaint = Paint()
+        ..color = const Color(0xFFF1F5F9).withValues(alpha: (0.42 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3;
+      canvas.drawLine(Offset(roadTopL.dx + 3.0, roadTopL.dy), Offset(roadBotL.dx + 16.0, roadBotL.dy), edgeLinePaint);
+      canvas.drawLine(Offset(roadTopR.dx - 3.0, roadTopR.dy), Offset(roadBotR.dx - 16.0, roadBotR.dy), edgeLinePaint);
+
+      // Perspective Dashed Road Centerlines (Exponential scaling with depth)
+      final dashPaint = Paint()
+        ..color = Colors.white.withValues(alpha: (0.80 * roadAlpha).clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+
+      final dashT = [0.08, 0.20, 0.36, 0.54, 0.74, 0.94];
+      for (final t in dashT) {
+        final startY = vpY + (groundBaseY + 45.0 - vpY) * (t * t);
+        final dashLen = 4.0 + 38.0 * (t * 1.5);
+        final endY = startY + dashLen;
+        dashPaint.strokeWidth = 0.9 + 2.8 * t;
+        canvas.drawLine(Offset(vpX, startY), Offset(vpX, endY), dashPaint);
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. LAYER 4: DENSE NATURAL TREE-LINED BOULEVARD (HORIZON TO FOREGROUND)
+    // -------------------------------------------------------------------------
+    if (treeProgress > 0.01) {
+      final tScale = treeProgress.clamp(0.0, 1.0);
+
+      // Dense, realistic tree layout flanking the boulevard across all depth tiers:
+      // (xNorm, yOffsetPx, baseRadius, trunkHeight, seedVariation)
+      final treeList = [
+        // 1. Distant Horizon Canopy Clusters (Dense green horizon lining the road exit)
+        (w * 0.44, horizonY + 2.0, 6.0, 7.5, 10),
+        (w * 0.56, horizonY + 2.0, 5.8, 7.5, 11),
+        (w * 0.39, horizonY + 3.5, 7.5, 9.0, 12),
+        (w * 0.61, horizonY + 3.5, 7.2, 9.0, 13),
+        (w * 0.34, horizonY + 5.5, 9.0, 11.0, 14),
+        (w * 0.66, horizonY + 5.5, 9.2, 11.0, 15),
+        (w * 0.29, horizonY + 8.0, 11.0, 13.5, 16),
+        (w * 0.71, horizonY + 8.0, 10.8, 13.5, 17),
+
+        // 2. Deep Midground Boulevard Trees
+        (w * 0.24, horizonY + 11.5, 13.0, 16.0, 18),
+        (w * 0.76, horizonY + 11.5, 13.2, 16.0, 19),
+        (w * 0.19, horizonY + 16.0, 15.5, 19.5, 20),
+        (w * 0.81, horizonY + 16.0, 15.8, 19.5, 21),
+        (w * 0.28, horizonY + 15.0, 12.5, 15.5, 22),
+        (w * 0.72, horizonY + 15.0, 12.8, 15.5, 23),
+
+        // 3. Midground Boulevard Trees (Lush mature street trees flanking sidewalks)
+        (w * 0.14, horizonY + 22.5, 18.5, 23.5, 24),
+        (w * 0.86, horizonY + 22.5, 19.0, 24.0, 25),
+        (w * 0.09, horizonY + 31.0, 22.0, 28.0, 26),
+        (w * 0.91, horizonY + 31.0, 22.5, 28.5, 27),
+        (w * 0.18, horizonY + 28.0, 17.0, 21.5, 28),
+        (w * 0.82, horizonY + 28.0, 17.5, 22.0, 29),
+
+        // 4. Foreground Outer Framing Trees (Tall mature framing greenery)
+        (w * 0.05, horizonY + 42.0, 27.5, 35.0, 30),
+        (w * 0.95, horizonY + 42.0, 28.0, 35.5, 31),
+        (w * 0.01, horizonY + 56.0, 33.0, 42.0, 32),
+        (w * 0.99, horizonY + 56.0, 34.0, 43.0, 33),
+      ];
+
+      for (final tree in treeList) {
+        final tx = tree.$1;
+        final ty = tree.$2;
+        final r = tree.$3 * tScale;
+        final th = tree.$4 * tScale;
+        final seed = tree.$5;
+
+        _drawRealisticTree(
+          canvas: canvas,
+          baseX: tx,
+          baseY: ty,
+          radius: r,
+          trunkHeight: th,
+          scale: tScale,
+          primaryColor: primaryColor,
+          seed: seed,
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. LAYER 5: ELEGANT GOOSENECK STREETLIGHTS & WARM CIVIC ILLUMINATION (#FFD36A / #FFE08A)
+    // -------------------------------------------------------------------------
+    if (detailsProgress > 0.01) {
+      final dAlpha = detailsProgress.clamp(0.0, 1.0);
+
+      final lampSteelPaint = Paint()
+        ..color = const Color(0xFF1E293B).withValues(alpha: (0.60 * dAlpha).clamp(0.0, 1.0))
+        ..strokeWidth = 1.8
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round;
+
+      // Realistic perspective streetlamps flanking both sides of the boulevard:
+      // (xNorm, yPx, poleHeightPx, isLeftPole)
+      final streetlamps = [
+        (w * 0.42, horizonY + 4.0, 13.0, true),
+        (w * 0.58, horizonY + 4.0, 13.0, false),
+        (w * 0.33, horizonY + 10.0, 19.0, true),
+        (w * 0.67, horizonY + 10.0, 19.0, false),
+        (w * 0.23, horizonY + 21.0, 29.0, true),
+        (w * 0.77, horizonY + 21.0, 29.0, false),
+        (w * 0.12, horizonY + 39.0, 43.0, true),
+        (w * 0.88, horizonY + 39.0, 43.0, false),
+      ];
+
+      for (final l in streetlamps) {
+        final lx = l.$1;
+        final ly = l.$2;
+        final lh = l.$3 * dAlpha;
+        final isLeft = l.$4;
+
+        if (lh <= 1.0) continue;
+
+        final topY = ly - lh;
+        final armOffset = isLeft ? lh * 0.32 : -lh * 0.32;
+        final lampHeadX = lx + armOffset;
+        final lampHeadY = topY + lh * 0.09;
+
+        // Slender Architectural Gooseneck Pole
+        final polePath = Path()..moveTo(lx, ly);
+        polePath
+          ..lineTo(lx, topY + lh * 0.16)
+          ..quadraticBezierTo(lx, topY, lampHeadX, lampHeadY);
+        canvas.drawPath(polePath, lampSteelPaint);
+
+        // Small base flange at sidewalk ground
+        canvas.drawLine(
+          Offset(lx - 2.0, ly),
+          Offset(lx + 2.0, ly),
+          lampSteelPaint..strokeWidth = 2.2,
+        );
+        lampSteelPaint.strokeWidth = 1.8;
+
+        // Modern Luminaire Head Fixture (Dark streamlined housing)
+        final headFixturePaint = Paint()
+          ..color = const Color(0xFF0F172A).withValues(alpha: (0.80 * dAlpha).clamp(0.0, 1.0))
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(Offset(lampHeadX, lampHeadY), (lh * 0.075).clamp(1.6, 3.2), headFixturePaint);
+
+        // Warm Luminaire Optical Core (#FFFBEB warm-white core + #FFE08A outer ring)
+        final bulbOuterPaint = Paint()
+          ..color = const Color(0xFFFFE08A)
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(Offset(lampHeadX, lampHeadY + 1.0), (lh * 0.048).clamp(1.1, 2.2), bulbOuterPaint);
+
+        final bulbCorePaint = Paint()
+          ..color = const Color(0xFFFFFBEB)
+          ..style = PaintingStyle.fill;
+        canvas.drawCircle(Offset(lampHeadX, lampHeadY + 1.0), (lh * 0.026).clamp(0.6, 1.3), bulbCorePaint);
+
+        // Subtle, Natural Warm Yellow Localized Glow (#FFD36A / #FFE08A)
+        // Soft and localized around lamp head, illuminating immediate surroundings without neon bloom
+        final glowRadius = (lh * 0.44).clamp(5.0, 22.0);
+        final lampGlowPaint = Paint()
+          ..shader = RadialGradient(
+            center: Alignment.center,
+            radius: 0.85,
+            colors: [
+              const Color(0xFFFFD36A).withValues(alpha: (0.38 * dAlpha).clamp(0.0, 1.0)),
+              const Color(0xFFFFE08A).withValues(alpha: (0.12 * dAlpha).clamp(0.0, 1.0)),
+              const Color(0xFFFFE08A).withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCircle(center: Offset(lampHeadX, lampHeadY + 1.0), radius: glowRadius));
+
+        canvas.drawCircle(Offset(lampHeadX, lampHeadY + 1.0), glowRadius, lampGlowPaint);
+
+        // Gentle ground light pool on sidewalk beneath lamp head
+        final poolPaint = Paint()
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFFFFE08A).withValues(alpha: (0.07 * dAlpha).clamp(0.0, 1.0)),
+              const Color(0xFFFFE08A).withValues(alpha: 0.0),
+            ],
+          ).createShader(Rect.fromCenter(center: Offset(lampHeadX, ly), width: lh * 0.65, height: lh * 0.20));
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(lampHeadX, ly), width: lh * 0.65, height: lh * 0.20),
+          poolPaint,
+        );
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. LAYER 6: AMBIENT BIRDS (FLIGHT MOTION & SUBTLE WING FLAP)
+    // -------------------------------------------------------------------------
+    // Bird Group 1: 2 birds flying left-to-right across upper sky above logo
+    if (bird1Progress > 0.01 && bird1Progress < 0.99) {
+      final t = bird1Progress;
+      final baseAlpha = t < 0.14 ? (t / 0.14) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0);
+      final birdColor = const Color(0xFF14532D);
+
+      // Lead Bird (Group 1): Flies from left edge across upper sky
+      final b1StartX = -0.06 * w;
+      final b1EndX = 0.72 * w;
+      final b1StartY = h * 0.08;
+      final b1EndY = h * 0.15;
+      final b1X = b1StartX + (b1EndX - b1StartX) * t;
+      final b1Y = b1StartY + (b1EndY - b1StartY) * t + math.sin(t * math.pi * 1.5) * 4.0;
+      final b1Flap = math.sin(t * 22.0);
+
+      _drawRealisticBird(
+        canvas: canvas,
+        x: b1X,
+        y: b1Y,
+        span: 6.6,
+        flap: b1Flap,
+        opacity: (baseAlpha * 0.82).clamp(0.0, 1.0),
+        isFlyingRight: true,
+        color: birdColor,
+      );
+
+      // Companion Bird (Group 1): Slightly trailing and higher in sky
+      final b2StartX = -0.14 * w;
+      final b2EndX = 0.62 * w;
+      final b2StartY = h * 0.05;
+      final b2EndY = h * 0.11;
+      final b2X = b2StartX + (b2EndX - b2StartX) * t;
+      final b2Y = b2StartY + (b2EndY - b2StartY) * t - math.sin(t * math.pi * 1.5) * 3.5;
+      final b2Flap = math.sin(t * 22.0 + 1.2);
+
+      _drawRealisticBird(
+        canvas: canvas,
+        x: b2X,
+        y: b2Y,
+        span: 5.2,
+        flap: b2Flap,
+        opacity: (baseAlpha * 0.72).clamp(0.0, 1.0),
+        isFlyingRight: true,
+        color: birdColor,
+      );
+    }
+
+    // Bird Group 2: 2 birds flying right-to-left across upper-right sky
+    if (bird2Progress > 0.01 && bird2Progress < 0.99) {
+      final t = bird2Progress;
+      final baseAlpha = t < 0.14 ? (t / 0.14) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0);
+      final birdColor = const Color(0xFF1E3A2F);
+
+      // Lead Bird (Group 2): Flies from right edge toward center-left
+      final b3StartX = 1.06 * w;
+      final b3EndX = 0.34 * w;
+      final b3StartY = h * 0.14;
+      final b3EndY = h * 0.21;
+      final b3X = b3StartX + (b3EndX - b3StartX) * t;
+      final b3Y = b3StartY + (b3EndY - b3StartY) * t + math.sin(t * math.pi * 1.8) * 4.5;
+      final b3Flap = math.sin(t * 20.0);
+
+      _drawRealisticBird(
+        canvas: canvas,
+        x: b3X,
+        y: b3Y,
+        span: 6.0,
+        flap: b3Flap,
+        opacity: (baseAlpha * 0.78).clamp(0.0, 1.0),
+        isFlyingRight: false,
+        color: birdColor,
+      );
+
+      // Companion Bird (Group 2): Trailing behind lead bird
+      final b4StartX = 1.15 * w;
+      final b4EndX = 0.44 * w;
+      final b4StartY = h * 0.17;
+      final b4EndY = h * 0.24;
+      final b4X = b4StartX + (b4EndX - b4StartX) * t;
+      final b4Y = b4StartY + (b4EndY - b4StartY) * t - math.sin(t * math.pi * 1.8) * 3.0;
+      final b4Flap = math.sin(t * 20.0 + 1.4);
+
+      _drawRealisticBird(
+        canvas: canvas,
+        x: b4X,
+        y: b4Y,
+        span: 4.8,
+        flap: b4Flap,
+        opacity: (baseAlpha * 0.68).clamp(0.0, 1.0),
+        isFlyingRight: false,
+        color: birdColor,
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. LAYER 7: NOTICEABLE ORGANIC LEAF MOTION (UPPER AREA & BREEZE DRIFT)
+    // -------------------------------------------------------------------------
+    // Leaf 1: Upper-left sky drifting slowly toward center/right above logo
+    if (leaf1Progress > 0.01 && leaf1Progress < 0.99) {
+      final t = leaf1Progress;
+      final startX = w * 0.06;
+      final endX = w * 0.38;
+      final startY = h * 0.08;
+      final endY = h * 0.22;
+
+      final curX = startX + (endX - startX) * t + math.cos(t * math.pi * 1.5) * 6.0;
+      final curY = startY + (endY - startY) * t + math.sin(t * math.pi * 1.5) * 8.0;
+      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) * 0.85;
+      final rotation = -0.35 + 0.95 * t + math.sin(t * math.pi * 2.0) * 0.15;
+
+      _drawSubtleLeaf(
+        canvas: canvas,
+        x: curX,
+        y: curY,
+        rotation: rotation,
+        opacity: alpha,
+        size: 1.25,
+        color: const Color(0xFF16A34A),
+      );
+    }
+
+    // Leaf 2: Upper-right sky drifting slowly downward/left
+    if (leaf2Progress > 0.01 && leaf2Progress < 0.99) {
+      final t = leaf2Progress;
+      final startX = w * 0.94;
+      final endX = w * 0.64;
+      final startY = h * 0.06;
+      final endY = h * 0.24;
+
+      final curX = startX + (endX - startX) * t - math.sin(t * math.pi * 1.5) * 6.0;
+      final curY = startY + (endY - startY) * t + math.cos(t * math.pi * 1.5) * 7.0;
+      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) * 0.80;
+      final rotation = 0.40 - 1.10 * t + math.sin(t * math.pi * 2.0) * 0.12;
+
+      _drawSubtleLeaf(
+        canvas: canvas,
+        x: curX,
+        y: curY,
+        rotation: rotation,
+        opacity: alpha,
+        size: 1.15,
+        color: const Color(0xFF22C55E),
+      );
+    }
+
+    // Leaf 3: Near upper-center/left floating downward toward the skyline & city
+    if (leaf3Progress > 0.01 && leaf3Progress < 0.99) {
+      final t = leaf3Progress;
+      final startX = w * 0.24;
+      final endX = w * 0.44;
+      final startY = h * 0.12;
+      final endY = horizonY - 12.0;
+
+      final curX = startX + (endX - startX) * t + math.sin(t * math.pi * 2.0) * 8.0;
+      final curY = startY + (endY - startY) * t + math.cos(t * math.pi) * 5.0;
+      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.84 ? ((1.0 - t) / 0.16) : 1.0)) * 0.82;
+      final rotation = -0.20 + 1.25 * t;
+
+      _drawSubtleLeaf(
+        canvas: canvas,
+        x: curX,
+        y: curY,
+        rotation: rotation,
+        opacity: alpha,
+        size: 1.28,
+        color: const Color(0xFF15803D),
+      );
+    }
+
+    // Leaf 4: Ambient upper-right background leaf floating across breeze
+    if (leaf4Progress > 0.01 && leaf4Progress < 0.99) {
+      final t = leaf4Progress;
+      final startX = w * 0.74;
+      final endX = w * 0.90;
+      final startY = h * 0.14;
+      final endY = h * 0.30;
+
+      final curX = startX + (endX - startX) * t + math.sin(t * math.pi) * 5.0;
+      final curY = startY + (endY - startY) * t + math.cos(t * math.pi * 1.5) * 6.0;
+      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) * 0.72;
+      final rotation = 0.25 - 0.75 * t;
+
+      _drawSubtleLeaf(
+        canvas: canvas,
+        x: curX,
+        y: curY,
+        rotation: rotation,
+        opacity: alpha,
+        size: 1.05,
+        color: const Color(0xFF10B981),
+      );
+    }
+  }
+
+  /// Draws a small, natural silhouette bird gliding with realistic curved wings and flap animation.
+  void _drawRealisticBird({
+    required Canvas canvas,
+    required double x,
+    required double y,
+    required double span,
+    required double flap,
+    required double opacity,
+    required bool isFlyingRight,
+    required Color color,
+  }) {
+    if (opacity <= 0.005) return;
+
+    final birdPaint = Paint()
+      ..color = color.withValues(alpha: opacity.clamp(0.0, 1.0))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final dir = isFlyingRight ? 1.0 : -1.0;
+    final wingTipY = y - (flap * span * 0.45);
+    final wingMidY = y - (flap > 0 ? (flap * span * 0.70) : (flap * span * 0.20));
+
+    final path = Path();
+
+    // Left wing
+    final leftTipX = x - dir * span * 0.95;
+    final leftMidX = x - dir * span * 0.45;
+    path.moveTo(leftTipX, wingTipY);
+    path.quadraticBezierTo(leftMidX, wingMidY, x, y);
+
+    // Right wing
+    final rightMidX = x + dir * span * 0.45;
+    final rightTipX = x + dir * span * 0.95;
+    path.quadraticBezierTo(rightMidX, wingMidY, rightTipX, wingTipY);
+
+    canvas.drawPath(path, birdPaint);
+
+    // Distant bird body / head silhouette
+    final bodyPaint = Paint()
+      ..color = color.withValues(alpha: (opacity * 0.90).clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(Offset(x + dir * 0.8, y - 0.2), 0.9, bodyPaint);
+  }
+
+  /// Draws a single delicate, realistic organic leaf drifting in the breeze.
+  void _drawSubtleLeaf({
+    required Canvas canvas,
+    required double x,
+    required double y,
+    required double rotation,
+    required double opacity,
+    required double size,
+    required Color color,
+  }) {
+    if (opacity <= 0.005) return;
+
+    final leafPaint = Paint()
+      ..color = color.withValues(alpha: opacity.clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+
+    final veinPaint = Paint()
+      ..color = const Color(0xFF0F291E).withValues(alpha: (opacity * 0.70).clamp(0.0, 1.0))
+      ..strokeWidth = 0.8
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    canvas.save();
+    canvas.translate(x, y);
+    canvas.rotate(rotation);
+    canvas.scale(size);
+
+    final path = Path()
+      ..moveTo(0, -6.5)
+      ..cubicTo(4.2, -2.5, 3.8, 3.5, 0.9, 6.2)
+      ..quadraticBezierTo(0, 7.0, -0.9, 6.2)
+      ..cubicTo(-3.8, 3.5, -4.2, -2.5, 0, -6.5);
+
+    canvas.drawPath(path, leafPaint);
+    canvas.drawLine(const Offset(0, -4.8), const Offset(0, 5.0), veinPaint);
+    canvas.drawLine(const Offset(0, -1.0), const Offset(1.6, -2.2), veinPaint..strokeWidth = 0.6);
+    canvas.drawLine(const Offset(0, 1.5), const Offset(-1.6, 0.4), veinPaint..strokeWidth = 0.6);
+
+    canvas.restore();
+  }
+
+  /// Draws an organic, multi-layered realistic tree with volumetric foliage and natural branching.
+  void _drawRealisticTree({
+    required Canvas canvas,
+    required double baseX,
+    required double baseY,
+    required double radius,
+    required double trunkHeight,
+    required double scale,
+    required Color primaryColor,
+    required int seed,
+  }) {
+    if (radius <= 1.0 || trunkHeight <= 1.0) return;
+
+    final trunkColor = const Color(0xFF1E2922);
+    final shadowFoliage = const Color(0xFF072714);
+    final midFoliage = const Color(0xFF15803D);
+    final highlightFoliage = const Color(0xFF22C55E);
+    final topHighlight = const Color(0xFF86EFAC);
+
+    // 1. Natural Wood Trunk & Branch Forking
+    final trunkWidth = (radius * 0.19).clamp(1.4, 4.8);
+    final trunkPaint = Paint()
+      ..color = trunkColor.withValues(alpha: (0.50 * scale).clamp(0.0, 1.0))
+      ..strokeWidth = trunkWidth
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    final crownCenterY = baseY - trunkHeight;
+
+    // Main Trunk
+    canvas.drawLine(Offset(baseX, baseY), Offset(baseX, crownCenterY + radius * 0.22), trunkPaint);
+
+    // Subtle Natural Branches inside Canopy
+    if (radius > 8.0) {
+      final branchPaint = Paint()
+        ..color = trunkColor.withValues(alpha: (0.38 * scale).clamp(0.0, 1.0))
+        ..strokeWidth = (trunkWidth * 0.62).clamp(1.0, 2.8)
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+
+      final branchSide = (seed % 2 == 0) ? 1.0 : -1.0;
+      canvas.drawLine(
+        Offset(baseX, crownCenterY + radius * 0.32),
+        Offset(baseX + radius * 0.36 * branchSide, crownCenterY - radius * 0.05),
+        branchPaint,
+      );
+      canvas.drawLine(
+        Offset(baseX, crownCenterY + radius * 0.28),
+        Offset(baseX - radius * 0.32 * branchSide, crownCenterY + radius * 0.05),
+        branchPaint,
+      );
+    }
+
+    // 2. Roadside Shrub / Ground Roots at Tree Base
+    final shrubPaint = Paint()
+      ..color = midFoliage.withValues(alpha: (0.34 * scale).clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(baseX, baseY), width: radius * 0.85, height: radius * 0.26),
+      shrubPaint,
+    );
+
+    // 3. Volumetric Multi-Lobed Foliage Canopies
+    final cX = baseX;
+    final cY = crownCenterY;
+
+    // Organic aspect-ratio variation based on seed
+    final aspectW = 1.0 + ((seed % 5) - 2) * 0.06;
+    final aspectH = 1.0 - ((seed % 5) - 2) * 0.05;
+
+    // Layer A: Under-Canopy Deep Shadow Mass (Gives depth & grounding)
+    final darkPaint = Paint()
+      ..color = shadowFoliage.withValues(alpha: (0.38 * scale).clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX - radius * 0.38 * aspectW, cY + radius * 0.14),
+        width: radius * 1.12 * aspectW,
+        height: radius * 0.92 * aspectH,
+      ),
+      darkPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX + radius * 0.40 * aspectW, cY + radius * 0.16),
+        width: radius * 1.08 * aspectW,
+        height: radius * 0.88 * aspectH,
+      ),
+      darkPaint,
+    );
+
+    // Layer B: Main Rich Body Foliage (Organic overlapping lobes)
+    final midPaint = Paint()
+      ..color = midFoliage.withValues(alpha: (0.44 * scale).clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX - radius * 0.28 * aspectW, cY - radius * 0.08),
+        width: radius * 1.20 * aspectW,
+        height: radius * 1.12 * aspectH,
+      ),
+      midPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX + radius * 0.30 * aspectW, cY - radius * 0.05),
+        width: radius * 1.16 * aspectW,
+        height: radius * 1.10 * aspectH,
+      ),
+      midPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX, cY - radius * 0.24),
+        width: radius * 1.32 * aspectW,
+        height: radius * 1.18 * aspectH,
+      ),
+      midPaint,
+    );
+
+    // Layer C: Sunlit Outer Foliage Highlights (Sunlight from top-right)
+    final lightPaint = Paint()
+      ..color = highlightFoliage.withValues(alpha: (0.30 * scale).clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX + radius * 0.16 * aspectW, cY - radius * 0.36),
+        width: radius * 0.92 * aspectW,
+        height: radius * 0.78 * aspectH,
+      ),
+      lightPaint,
+    );
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX - radius * 0.14 * aspectW, cY - radius * 0.30),
+        width: radius * 0.82 * aspectW,
+        height: radius * 0.70 * aspectH,
+      ),
+      lightPaint,
+    );
+
+    // Layer D: Delicate Top Crest Highlight
+    final topPaint = Paint()
+      ..color = topHighlight.withValues(alpha: (0.24 * scale).clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cX + radius * 0.10 * aspectW, cY - radius * 0.50),
+        width: radius * 0.52 * aspectW,
+        height: radius * 0.42 * aspectH,
+      ),
+      topPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CivicCityBackgroundPainter oldDelegate) {
+    return oldDelegate.skylineProgress != skylineProgress ||
+        oldDelegate.midProgress != midProgress ||
+        oldDelegate.roadProgress != roadProgress ||
+        oldDelegate.treeProgress != treeProgress ||
+        oldDelegate.detailsProgress != detailsProgress ||
+        oldDelegate.leaf1Progress != leaf1Progress ||
+        oldDelegate.leaf2Progress != leaf2Progress ||
+        oldDelegate.leaf3Progress != leaf3Progress ||
+        oldDelegate.leaf4Progress != leaf4Progress ||
+        oldDelegate.bird1Progress != bird1Progress ||
+        oldDelegate.bird2Progress != bird2Progress ||
+        oldDelegate.primaryColor != primaryColor;
   }
 }
 
@@ -74,115 +1094,845 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _logoDropAnimation;
-  late Animation<double> _logoOpacityAnimation;
-  late Animation<double> _buttonFadeAnimation;
+    with TickerProviderStateMixin {
+  late AnimationController _entranceController;
+  late AnimationController _ambientController;
+
+  // Staggered sequential entrance animations (Total sequence: 2700ms)
+  late Animation<double> _skylineProgressAnimation;
+  late Animation<double> _midProgressAnimation;
+  late Animation<double> _roadProgressAnimation;
+  late Animation<double> _treeProgressAnimation;
+  late Animation<double> _detailsProgressAnimation;
+
+  late Animation<double> _logoAssemblyAnimation;
+  late Animation<double> _brandRevealAnimation;
+  late Animation<double> _aiBadgeRevealAnimation;
+  late Animation<double> _taglineWord1Animation;
+  late Animation<double> _taglineDot1Animation;
+  late Animation<double> _taglineWord2Animation;
+  late Animation<double> _taglineDot2Animation;
+  late Animation<double> _taglineWord3Animation;
+  late Animation<double> _ctaEntranceAnimation;
 
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
+    // 1. Entrance Controller: runs once (2700ms) to settle UI
+    _entranceController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1600),
+      duration: const Duration(milliseconds: 2700),
     );
 
-    _logoDropAnimation = Tween<double>(begin: -220, end: 0).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.65, curve: Curves.elasticOut),
-      ),
-    );
-    _logoOpacityAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.0, 0.25, curve: Curves.easeIn),
+    // 2. Ambient Controller: continuous loop (60s periodic cycle)
+    _ambientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 60),
     );
 
-    _buttonFadeAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.65, 1.0, curve: Curves.easeIn),
+    // 1. City Environment Stagger: 0ms - 1300ms
+    _skylineProgressAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.00, 0.24, curve: AppAnimations.emphasized),
+    );
+    _midProgressAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.07, 0.32, curve: AppAnimations.emphasized),
+    );
+    _roadProgressAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.14, 0.40, curve: AppAnimations.emphasized),
+    );
+    _treeProgressAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.18, 0.44, curve: AppAnimations.emphasized),
+    );
+    _detailsProgressAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.25, 0.48, curve: AppAnimations.emphasized),
     );
 
-    _controller.forward();
+    // 3. Logo Entrance: 0.4s - 1.3s (405ms - 1296ms, ~890ms slow premium settle)
+    _logoAssemblyAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.15, 0.48, curve: Curves.easeOutCubic),
+    );
+
+    // 4. CIVICFIX Brand Reveal: 1300ms - 1780ms (0.48 - 0.66)
+    _brandRevealAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.48, 0.66, curve: AppAnimations.emphasized),
+    );
+
+    // 5. AI Badge Reveal: 1485ms - 1944ms (0.55 - 0.72)
+    _aiBadgeRevealAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.55, 0.72, curve: AppAnimations.emphasized),
+    );
+
+    // 6. Tagline Stagger: 1700ms - 2400ms (0.63 - 0.89)
+    _taglineWord1Animation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.63, 0.74, curve: AppAnimations.emphasized),
+    );
+    _taglineDot1Animation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.68, 0.78, curve: AppAnimations.emphasized),
+    );
+    _taglineWord2Animation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.72, 0.82, curve: AppAnimations.emphasized),
+    );
+    _taglineDot2Animation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.76, 0.85, curve: AppAnimations.emphasized),
+    );
+    _taglineWord3Animation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.79, 0.89, curve: AppAnimations.emphasized),
+    );
+
+    // 7. CTA Entrance: 2180ms - 2650ms (0.81 - 0.98)
+    _ctaEntranceAnimation = CurvedAnimation(
+      parent: _entranceController,
+      curve: const Interval(0.81, 0.98, curve: AppAnimations.emphasized),
+    );
+
+    _entranceController.forward();
+    _ambientController.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).disableAnimations) {
+      _entranceController.value = 1.0;
+      _ambientController.stop();
+    }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _entranceController.dispose();
+    _ambientController.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32.0),
-          child: Column(
-            children: [
-              const Spacer(flex: 2),
-              AnimatedBuilder(
-                animation: _controller,
-                builder: (context, child) {
-                  return Transform.translate(
-                    offset: Offset(0, _logoDropAnimation.value),
-                    child: Opacity(
-                      opacity: _logoOpacityAnimation.value.clamp(0.0, 1.0),
-                      child: child,
-                    ),
-                  );
-                },
-                child: Image.asset(
-                  'assets/images/logo.png',
-                  width: 220,
-                ),
-              ),
-              const Spacer(flex: 3),
-              FadeTransition(
-                opacity: _buttonFadeAnimation,
-                child: Column(
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: () => _goToLogin(context),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kPrimaryGreen,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
-                          elevation: 0,
-                        ),
-                        child: const Text('Get Started',
-                            style: TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    TextButton(
-                      onPressed: () => _goToLogin(context),
-                      child: const Text('Login / Register',
-                          style: TextStyle(
-                              color: kPrimaryGreen,
-                              fontWeight: FontWeight.w600)),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 40),
-            ],
-          ),
-        ),
-      ),
-    );
+  /// Calculates a continuous, asynchronous periodic progress (0.0 -> 1.0) with pause duration between loops.
+  double _getPeriodicProgress({
+    required double controllerValue,
+    required double totalLoopSeconds,
+    required double periodSeconds,
+    required double activeSeconds,
+    required double offsetSeconds,
+  }) {
+    final tElapsed = controllerValue * totalLoopSeconds;
+    final tLocal = (tElapsed + offsetSeconds) % periodSeconds;
+    if (tLocal < activeSeconds) {
+      return (tLocal / activeSeconds).clamp(0.0, 1.0);
+    }
+    return 0.0;
   }
 
   void _goToLogin(BuildContext context) {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
     );
+  }
+
+  Widget _buildTaglineWord(
+    String word,
+    Animation<double> animation, {
+    bool isHighlighted = false,
+  }) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final opacity = animation.value.clamp(0.0, 1.0);
+        final slideY = (1.0 - animation.value) * 10.0;
+
+        return Transform.translate(
+          offset: Offset(0, slideY),
+          child: Opacity(
+            opacity: opacity,
+            child: Text(
+              word,
+              style: AppTextStyles.bodyMedium.copyWith(
+                fontSize: 14,
+                fontWeight: isHighlighted ? FontWeight.w600 : FontWeight.w500,
+                color: isHighlighted
+                    ? AppColors.primary
+                    : AppColors.textSecondary,
+                letterSpacing: 0.3,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildTaglineDot(Animation<double> animation) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final opacity = animation.value.clamp(0.0, 1.0);
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6.0),
+          child: Opacity(
+            opacity: opacity,
+            child: Container(
+              width: 3.5,
+              height: 3.5,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.45),
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Stack(
+        children: [
+          // 1. CITY COMES ALIVE: Layered Vector Skyline Atmosphere & Infinite Living Ambient Leaves/Birds
+          Positioned.fill(
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_entranceController, _ambientController]),
+              builder: (context, _) {
+                return CustomPaint(
+                  painter: CivicCityBackgroundPainter(
+                    skylineProgress: _skylineProgressAnimation.value,
+                    midProgress: _midProgressAnimation.value,
+                    roadProgress: _roadProgressAnimation.value,
+                    treeProgress: _treeProgressAnimation.value,
+                    detailsProgress: _detailsProgressAnimation.value,
+                    leaf1Progress: _getPeriodicProgress(
+                      controllerValue: _ambientController.value,
+                      totalLoopSeconds: 60.0,
+                      periodSeconds: 4.0,
+                      activeSeconds: 3.2,
+                      offsetSeconds: 0.1,
+                    ),
+                    leaf2Progress: _getPeriodicProgress(
+                      controllerValue: _ambientController.value,
+                      totalLoopSeconds: 60.0,
+                      periodSeconds: 5.0,
+                      activeSeconds: 4.0,
+                      offsetSeconds: 3.5,
+                    ),
+                    leaf3Progress: _getPeriodicProgress(
+                      controllerValue: _ambientController.value,
+                      totalLoopSeconds: 60.0,
+                      periodSeconds: 6.0,
+                      activeSeconds: 4.8,
+                      offsetSeconds: 3.2,
+                    ),
+                    leaf4Progress: _getPeriodicProgress(
+                      controllerValue: _ambientController.value,
+                      totalLoopSeconds: 60.0,
+                      periodSeconds: 4.0,
+                      activeSeconds: 3.2,
+                      offsetSeconds: 3.2,
+                    ),
+                    bird1Progress: _getPeriodicProgress(
+                      controllerValue: _ambientController.value,
+                      totalLoopSeconds: 60.0,
+                      periodSeconds: 7.5,
+                      activeSeconds: 6.0,
+                      offsetSeconds: 7.2,
+                    ),
+                    bird2Progress: _getPeriodicProgress(
+                      controllerValue: _ambientController.value,
+                      totalLoopSeconds: 60.0,
+                      periodSeconds: 10.0,
+                      activeSeconds: 7.5,
+                      offsetSeconds: 6.5,
+                    ),
+                    primaryColor: AppColors.primary,
+                  ),
+                );
+              },
+            ),
+          ),
+
+          // 2. Foreground Hero Content & Actions
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28.0),
+              child: Column(
+                children: [
+                  const Spacer(flex: 2),
+
+                  // LOGO HERO (Enlarged C-Emblem with existing natural checkmark asset)
+                  AnimatedBuilder(
+                    animation: _entranceController,
+                    builder: (context, child) {
+                      final progress = _logoAssemblyAnimation.value;
+                      final opacity = progress.clamp(0.0, 1.0);
+                      final scale = 0.88 + (0.12 * progress);
+                      final slideY = -(1.0 - progress) * 38.0;
+
+                      return Transform.translate(
+                        offset: Offset(0, slideY),
+                        child: Transform.scale(
+                          scale: scale,
+                          child: Opacity(
+                            opacity: opacity,
+                            child: child,
+                          ),
+                        ),
+                      );
+                    },
+                    child: SizedBox(
+                      width: 105.0,
+                      height: 108.0,
+                      child: ClipRect(
+                        child: OverflowBox(
+                          maxWidth: 265.5,
+                          maxHeight: 266.46,
+                          alignment: Alignment.topLeft,
+                          child: Transform.translate(
+                            offset: const Offset(-81.66, -44.22),
+                            child: Image.asset(
+                              'assets/images/logo.png',
+                              width: 265.5,
+                              height: 266.46,
+                              fit: BoxFit.fill,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // CIVICFIX BRAND REVEAL & AI BADGE
+                  AnimatedBuilder(
+                    animation: _entranceController,
+                    builder: (context, child) {
+                      final progress = _brandRevealAnimation.value;
+                      final opacity = progress.clamp(0.0, 1.0);
+                      final slideY = (1.0 - progress) * 16.0;
+
+                      return Transform.translate(
+                        offset: Offset(0, slideY),
+                        child: Opacity(
+                          opacity: opacity,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: 'CIVIC',
+                            style: AppTextStyles.hero.copyWith(
+                              fontSize: 31,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 2.0,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          TextSpan(
+                            text: 'FIX',
+                            style: AppTextStyles.hero.copyWith(
+                              fontSize: 31,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 2.0,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 5),
+
+                  // AI BADGE REVEAL
+                  AnimatedBuilder(
+                    animation: _entranceController,
+                    builder: (context, child) {
+                      final progress = _aiBadgeRevealAnimation.value;
+                      final opacity = progress.clamp(0.0, 1.0);
+                      final slideY = (1.0 - progress) * 10.0;
+
+                      return Transform.translate(
+                        offset: Offset(0, slideY),
+                        child: Opacity(
+                          opacity: opacity,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 26,
+                          height: 1.5,
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'AI',
+                          style: AppTextStyles.labelLarge.copyWith(
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 2.5,
+                            fontSize: 13,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 26,
+                          height: 1.5,
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(1),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // TAGLINE STAGGER: Report. • Detect. • Resolve.
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _buildTaglineWord('Report.', _taglineWord1Animation),
+                      _buildTaglineDot(_taglineDot1Animation),
+                      _buildTaglineWord('Detect.', _taglineWord2Animation),
+                      _buildTaglineDot(_taglineDot2Animation),
+                      _buildTaglineWord(
+                        'Resolve.',
+                        _taglineWord3Animation,
+                        isHighlighted: true,
+                      ),
+                    ],
+                  ),
+
+                  const Spacer(flex: 3),
+
+                  // CTA ENTRANCE: Get Started & Login / Register
+                  AnimatedBuilder(
+                    animation: _entranceController,
+                    builder: (context, child) {
+                      final progress = _ctaEntranceAnimation.value;
+                      final opacity = progress.clamp(0.0, 1.0);
+                      final slideY = (1.0 - progress) * 20.0;
+
+                      return Transform.translate(
+                        offset: Offset(0, slideY),
+                        child: Opacity(
+                          opacity: opacity,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CivicButton(
+                          text: 'Get Started',
+                          variant: CivicButtonVariant.primary,
+                          size: CivicButtonSize.large,
+                          fullWidth: true,
+                          onPressed: () => _goToLogin(context),
+                        ),
+                        const SizedBox(height: 14),
+                        TextButton(
+                          onPressed: () => _goToLogin(context),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                          ),
+                          child: Text(
+                            'Login / Register',
+                            style: AppTextStyles.labelLarge.copyWith(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ================= MULTI-DIRECTIONAL AMBIENT LEAVES PAINTER =================
+
+/// Renders 14 naturally staggered, multi-directional organic leaves drifting in an ambient breeze.
+/// Supports varied natural trajectories (top->bottom, top-left->bottom-right, top-right->bottom-left,
+/// left->right, right->left, and harmonic curved paths) with infinite seamless looping.
+class CivicSubtleLeavesPainter extends CustomPainter {
+  CivicSubtleLeavesPainter({
+    required this.progress,
+  });
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final w = size.width;
+    final h = size.height;
+    final sec = progress * 60.0;
+
+    // 1. Top -> Bottom: Left-mid steady descent
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.28,
+      startY: -20.0,
+      driftX: 35.0,
+      driftY: h + 50.0,
+      periodSec: 15.0,
+      ambientSec: sec,
+      offsetSec: 0.0,
+      leafSize: 1.15,
+      swayFreq: 3.2,
+      swayAmp: 20.0,
+      baseRot: 0.2,
+      color: const Color(0xFF16A34A),
+    );
+
+    // 2. Top-Left -> Bottom-Right: Wide diagonal drift
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.06,
+      startY: -22.0,
+      driftX: w * 0.55,
+      driftY: h + 50.0,
+      periodSec: 16.0,
+      ambientSec: sec,
+      offsetSec: 2.6,
+      leafSize: 1.10,
+      swayFreq: 3.0,
+      swayAmp: 18.0,
+      baseRot: 0.6,
+      color: const Color(0xFF22C55E),
+    );
+
+    // 3. Top-Right -> Bottom-Left: Opposite diagonal sweep
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.94,
+      startY: -20.0,
+      driftX: -w * 0.58,
+      driftY: h + 50.0,
+      periodSec: 16.5,
+      ambientSec: sec,
+      offsetSec: 5.0,
+      leafSize: 1.25,
+      swayFreq: 3.1,
+      swayAmp: -22.0,
+      baseRot: -0.6,
+      color: const Color(0xFF15803D),
+    );
+
+    // 4. Top -> Bottom: Right flank steady descent
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.72,
+      startY: -25.0,
+      driftX: -28.0,
+      driftY: h + 60.0,
+      periodSec: 18.0,
+      ambientSec: sec,
+      offsetSec: 7.4,
+      leafSize: 1.20,
+      swayFreq: 2.8,
+      swayAmp: 24.0,
+      baseRot: -0.3,
+      color: const Color(0xFF15803D),
+    );
+
+    // 5. Left -> Right: Upper sky cross breeze with slight downward drift
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: -25.0,
+      startY: h * 0.16,
+      driftX: w + 50.0,
+      driftY: h * 0.35,
+      periodSec: 17.0,
+      ambientSec: sec,
+      offsetSec: 9.8,
+      leafSize: 0.90,
+      swayFreq: 3.3,
+      swayAmp: 26.0,
+      baseRot: 1.1,
+      color: const Color(0xFF22C55E),
+    );
+
+    // 6. Top-Left -> Bottom-Right: Mid-screen angle
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.18,
+      startY: -25.0,
+      driftX: w * 0.65,
+      driftY: h + 55.0,
+      periodSec: 19.5,
+      ambientSec: sec,
+      offsetSec: 12.2,
+      leafSize: 0.95,
+      swayFreq: 2.6,
+      swayAmp: 22.0,
+      baseRot: 0.7,
+      color: const Color(0xFF16A34A),
+    );
+
+    // 7. Right -> Left: Mid-altitude cross breeze with downward drift
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w + 25.0,
+      startY: h * 0.28,
+      driftX: -(w + 50.0),
+      driftY: h * 0.38,
+      periodSec: 19.0,
+      ambientSec: sec,
+      offsetSec: 14.6,
+      leafSize: 1.15,
+      swayFreq: 2.7,
+      swayAmp: -28.0,
+      baseRot: -1.1,
+      color: const Color(0xFF15803D),
+    );
+
+    // 8. Top-Right -> Bottom-Left: Upper flank descent
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.82,
+      startY: -25.0,
+      driftX: -w * 0.50,
+      driftY: h + 55.0,
+      periodSec: 17.5,
+      ambientSec: sec,
+      offsetSec: 17.0,
+      leafSize: 1.05,
+      swayFreq: 2.9,
+      swayAmp: -25.0,
+      baseRot: -0.5,
+      color: const Color(0xFF10B981),
+    );
+
+    // 9. Curved harmonic path: Left flank looping sweep
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.10,
+      startY: h * 0.08,
+      driftX: w * 0.38,
+      driftY: h * 0.75,
+      periodSec: 20.0,
+      ambientSec: sec,
+      offsetSec: 19.5,
+      leafSize: 1.30,
+      swayFreq: 4.2,
+      swayAmp: 38.0,
+      baseRot: 0.3,
+      color: const Color(0xFF22C55E),
+    );
+
+    // 10. Top -> Bottom: Center delicate flutter
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.52,
+      startY: -15.0,
+      driftX: 12.0,
+      driftY: h + 40.0,
+      periodSec: 21.0,
+      ambientSec: sec,
+      offsetSec: 22.0,
+      leafSize: 0.85,
+      swayFreq: 3.5,
+      swayAmp: 28.0,
+      baseRot: 0.4,
+      color: const Color(0xFF10B981),
+    );
+
+    // 11. Left -> Right: Lower screen breeze
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: -20.0,
+      startY: h * 0.58,
+      driftX: w + 40.0,
+      driftY: h * 0.28,
+      periodSec: 18.5,
+      ambientSec: sec,
+      offsetSec: 24.5,
+      leafSize: 1.00,
+      swayFreq: 3.0,
+      swayAmp: -22.0,
+      baseRot: 1.0,
+      color: const Color(0xFF16A34A),
+    );
+
+    // 12. Right -> Left: Lower altitude breeze
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w + 20.0,
+      startY: h * 0.65,
+      driftX: -(w + 40.0),
+      driftY: h * 0.28,
+      periodSec: 15.5,
+      ambientSec: sec,
+      offsetSec: 27.0,
+      leafSize: 0.95,
+      swayFreq: 3.2,
+      swayAmp: 20.0,
+      baseRot: -1.0,
+      color: const Color(0xFF10B981),
+    );
+
+    // 13. Curved harmonic path: Right flank inward curve
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.88,
+      startY: h * 0.12,
+      driftX: -w * 0.42,
+      driftY: h * 0.70,
+      periodSec: 22.0,
+      ambientSec: sec,
+      offsetSec: 29.5,
+      leafSize: 1.05,
+      swayFreq: 3.8,
+      swayAmp: -36.0,
+      baseRot: -0.3,
+      color: const Color(0xFF16A34A),
+    );
+
+    // 14. Top -> Bottom: Slow graceful center-right descent
+    _drawDriftingLeaf(
+      canvas: canvas,
+      w: w,
+      h: h,
+      startX: w * 0.64,
+      startY: -20.0,
+      driftX: 18.0,
+      driftY: h + 45.0,
+      periodSec: 14.5,
+      ambientSec: sec,
+      offsetSec: 32.0,
+      leafSize: 1.15,
+      swayFreq: 4.0,
+      swayAmp: 32.0,
+      baseRot: 0.1,
+      color: const Color(0xFF15803D),
+    );
+  }
+
+  void _drawDriftingLeaf({
+    required Canvas canvas,
+    required double w,
+    required double h,
+    required double startX,
+    required double startY,
+    required double driftX,
+    required double driftY,
+    required double periodSec,
+    required double ambientSec,
+    required double offsetSec,
+    required double leafSize,
+    required double swayFreq,
+    required double swayAmp,
+    required double baseRot,
+    required Color color,
+  }) {
+    final t = ((ambientSec + offsetSec) % periodSec) / periodSec;
+    final progressX = startX + (t * driftX);
+    final progressY = startY + (t * driftY);
+
+    final sway = math.sin(t * math.pi * swayFreq) * swayAmp;
+    final x = (progressX + sway) % (w + 60.0) - 30.0;
+    final y = progressY % (h + 60.0) - 30.0;
+
+    final rotation = baseRot + math.sin(t * math.pi * (swayFreq * 0.8)) * 0.55;
+    final alpha = (t < 0.08 ? (t / 0.08) : (t > 0.92 ? ((1.0 - t) / 0.08) : 1.0)) * 0.75;
+
+    if (alpha <= 0.01) return;
+
+    final leafPaint = Paint()
+      ..color = color.withValues(alpha: alpha.clamp(0.0, 1.0))
+      ..style = PaintingStyle.fill;
+
+    final veinPaint = Paint()
+      ..color = const Color(0xFF0F291E).withValues(alpha: (alpha * 0.60).clamp(0.0, 1.0))
+      ..strokeWidth = 0.8
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    canvas.save();
+    canvas.translate(x, y);
+    canvas.rotate(rotation);
+    canvas.scale(leafSize);
+
+    final path = Path()
+      ..moveTo(0, -6.5)
+      ..cubicTo(4.0, -2.5, 3.8, 3.5, 0.9, 6.2)
+      ..quadraticBezierTo(0, 7.0, -0.9, 6.2)
+      ..cubicTo(-3.8, 3.5, -4.0, -2.5, 0, -6.5);
+
+    canvas.drawPath(path, leafPaint);
+    canvas.drawLine(const Offset(0, -5.0), const Offset(0, 5.0), veinPaint);
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CivicSubtleLeavesPainter oldDelegate) {
+    return oldDelegate.progress != progress;
   }
 }
 
@@ -194,9 +1944,13 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _ambientController;
+
   bool _isRegisterMode = false;
   bool _loading = false;
+  bool _obscurePassword = true;
   String? _errorText;
 
   final _nameController = TextEditingController();
@@ -204,7 +1958,25 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    _ambientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 60),
+    )..repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).disableAnimations) {
+      _ambientController.stop();
+    }
+  }
+
+  @override
   void dispose() {
+    _ambientController.dispose();
     _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
@@ -245,134 +2017,444 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  void _goToHome(BuildContext context) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const HomeScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 28.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 40),
-              Text(_isRegisterMode ? 'Create Account' : 'Welcome Back!',
-                  style: const TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                      color: kTextDark)),
-              const SizedBox(height: 6),
-              Text(
-                  _isRegisterMode
-                      ? 'Sign up to start reporting issues'
-                      : 'Login to continue',
-                  style: const TextStyle(fontSize: 15, color: kTextGrey)),
-              const SizedBox(height: 32),
+      backgroundColor: AppColors.background,
+      resizeToAvoidBottomInset: true,
+      body: Stack(
+        children: [
+          // 1. FULL-SCREEN REALISTIC NATURE + CLEAN WATER BACKGROUND IMAGE
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/login_bg.png',
+              fit: BoxFit.cover,
+              alignment: Alignment.center,
+            ),
+          ),
 
-              if (_isRegisterMode) ...[
-                _buildTextField(
-                  controller: _nameController,
-                  label: 'Full Name',
-                  icon: Icons.person_outline,
+          // 2. READABILITY OVERLAY (Subtle gradient keeping nature background visible and bright)
+          Positioned.fill(
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withValues(alpha: 0.20),
+                    Colors.white.withValues(alpha: 0.10),
+                    Colors.white.withValues(alpha: 0.25),
+                    Colors.white.withValues(alpha: 0.50),
+                  ],
+                  stops: const [0.0, 0.30, 0.65, 1.0],
                 ),
-                const SizedBox(height: 14),
-              ],
-              _buildTextField(
-                controller: _emailController,
-                label: 'Email',
-                icon: Icons.email_outlined,
-                keyboardType: TextInputType.emailAddress,
               ),
-              const SizedBox(height: 14),
-              _buildTextField(
-                controller: _passwordController,
-                label: 'Password',
-                icon: Icons.lock_outline,
-                obscureText: true,
+            ),
+          ),
+
+          // 3. OPTIONAL SUBTLE DRIFTING LEAVES AMBIENT LAYER
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _ambientController,
+                builder: (context, _) {
+                  return CustomPaint(
+                    painter: CivicSubtleLeavesPainter(
+                      progress: _ambientController.value,
+                    ),
+                  );
+                },
               ),
-              if (!_isRegisterMode)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: _loading
-                        ? null
-                        : () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const ForgotPasswordScreen(),
-                              ),
+            ),
+          ),
+
+          // 4. FOREGROUND SCROLLABLE LOGIN UI
+          SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // LOGO EMBLEM HERO
+                    SizedBox(
+                      width: 68.0,
+                      height: 70.0,
+                      child: ClipRect(
+                        child: OverflowBox(
+                          maxWidth: 172.0,
+                          maxHeight: 172.6,
+                          alignment: Alignment.topLeft,
+                          child: Transform.translate(
+                            offset: const Offset(-53.0, -28.7),
+                            child: Image.asset(
+                              'assets/images/logo.png',
+                              width: 172.0,
+                              height: 172.6,
+                              fit: BoxFit.fill,
                             ),
-                    child: const Text(
-                      'Forgot Password?',
-                      style: TextStyle(
-                        color: kPrimaryGreen,
-                        fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
 
-              if (_errorText != null) ...[
-                const SizedBox(height: 14),
-                Text(_errorText!,
-                    style: const TextStyle(color: Colors.red, fontSize: 13)),
-              ],
+                    const SizedBox(height: 6),
 
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: ElevatedButton(
-                  onPressed: _loading ? null : _submit,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kPrimaryGreen,
-                    disabledBackgroundColor: kPrimaryGreen.withOpacity(0.6),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                    elevation: 0,
-                  ),
-                  child: _loading
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                              color: Colors.white, strokeWidth: 2.5),
-                        )
-                      : Text(_isRegisterMode ? 'Register' : 'Login',
-                          style: const TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w600)),
+                    // BRAND NAME & AI BADGE
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: 'CIVIC',
+                                style: AppTextStyles.headingMedium.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.5,
+                                  color: AppColors.textPrimary,
+                                  fontSize: 22,
+                                ),
+                              ),
+                              TextSpan(
+                                text: 'FIX',
+                                style: AppTextStyles.headingMedium.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.5,
+                                  color: AppColors.primary,
+                                  fontSize: 22,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                              color: AppColors.primary.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Text(
+                            'AI',
+                            style: AppTextStyles.labelMedium.copyWith(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 10,
+                              letterSpacing: 1.0,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 8),
+
+                    // CIVICFIX AI VISION: REPORT -> DETECT -> RESOLVE
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 5.0),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: AppColors.primary.withValues(alpha: 0.20),
+                          width: 0.8,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildVisionItem(
+                            icon: Icons.camera_alt_outlined,
+                            label: 'Report',
+                            color: AppColors.textSecondary,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 11,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          _buildVisionItem(
+                            icon: Icons.auto_awesome_outlined,
+                            label: 'Detect',
+                            color: AppColors.textSecondary,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                            child: Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 11,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                          _buildVisionItem(
+                            icon: Icons.check_circle_outline_rounded,
+                            label: 'Resolve',
+                            color: AppColors.primary,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 4),
+
+                    // VISION TAGLINE & SUBTITLE
+                    Text(
+                      'Report. Detect. Resolve.',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Building cleaner, safer and smarter cities.',
+                      style: AppTextStyles.caption.copyWith(
+                        color: AppColors.textSecondary,
+                        fontSize: 10.5,
+                      ),
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    // SEMI-TRANSPARENT LOGIN CARD CONTAINER
+                    Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.80),
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.08),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                          BoxShadow(
+                            color: AppColors.primary.withValues(alpha: 0.05),
+                            blurRadius: 10,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 20.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _isRegisterMode ? 'Create Account' : 'Welcome Back!',
+                            style: AppTextStyles.headingLarge.copyWith(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            _isRegisterMode
+                                ? 'Sign up to start reporting issues'
+                                : 'Login to continue',
+                            style: AppTextStyles.bodySecondary.copyWith(
+                              fontSize: 13,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+
+                          if (_isRegisterMode) ...[
+                            _buildTextField(
+                              controller: _nameController,
+                              label: 'Full Name',
+                              icon: Icons.person_outline_rounded,
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          _buildTextField(
+                            controller: _emailController,
+                            label: 'Email',
+                            icon: Icons.email_outlined,
+                            keyboardType: TextInputType.emailAddress,
+                          ),
+                          const SizedBox(height: 12),
+                          _buildTextField(
+                            controller: _passwordController,
+                            label: 'Password',
+                            icon: Icons.lock_outline_rounded,
+                            obscureText: _obscurePassword,
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                size: 18,
+                                color: AppColors.textMuted,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _obscurePassword = !_obscurePassword),
+                            ),
+                          ),
+                          if (!_isRegisterMode)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: _loading
+                                    ? null
+                                    : () => Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => const ForgotPasswordScreen(),
+                                          ),
+                                        ),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  'Forgot Password?',
+                                  style: AppTextStyles.labelMedium.copyWith(
+                                    color: AppColors.primary,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                          if (_errorText != null) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: AppColors.errorContainer,
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.error_outline, size: 16, color: AppColors.error),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _errorText!,
+                                      style: AppTextStyles.caption.copyWith(
+                                        color: AppColors.textOnError,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+
+                          const SizedBox(height: 16),
+
+                          CivicButton(
+                            text: _isRegisterMode ? 'Register' : 'Login',
+                            isLoading: _loading,
+                            onPressed: _loading ? null : _submit,
+                            variant: CivicButtonVariant.primary,
+                            size: CivicButtonSize.large,
+                            fullWidth: true,
+                          ),
+
+                          const SizedBox(height: 10),
+
+                          Center(
+                            child: TextButton(
+                              onPressed: _loading
+                                  ? null
+                                  : () => setState(() {
+                                        _isRegisterMode = !_isRegisterMode;
+                                        _errorText = null;
+                                      }),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              ),
+                              child: Text(
+                                _isRegisterMode
+                                    ? 'Already have an account? Login'
+                                    : "Don't have an account? Register",
+                                style: AppTextStyles.labelMedium.copyWith(
+                                  color: AppColors.primary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          Center(
+                            child: TextButton(
+                              onPressed: _loading ? null : () => _goToHome(context),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                              ),
+                              child: Text(
+                                'Continue as Guest',
+                                style: AppTextStyles.bodySecondary.copyWith(
+                                  color: AppColors.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 16),
-              Center(
-                child: TextButton(
-                  onPressed: _loading
-                      ? null
-                      : () => setState(() {
-                            _isRegisterMode = !_isRegisterMode;
-                            _errorText = null;
-                          }),
-                  child: Text(
-                    _isRegisterMode
-                        ? 'Already have an account? Login'
-                        : "Don't have an account? Register",
-                    style: const TextStyle(
-                        color: kPrimaryGreen, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Center(
-                child: TextButton(
-                  onPressed: _loading ? null : () => _goToHome(context),
-                  child: const Text('Continue as Guest',
-                      style: TextStyle(color: kTextGrey)),
-                ),
-              ),
-              const SizedBox(height: 20),
-            ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVisionItem({
+    required IconData icon,
+    required String label,
+    required Color color,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: color),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: AppTextStyles.caption.copyWith(
+            color: color,
+            fontWeight: FontWeight.w600,
+            fontSize: 11,
           ),
         ),
-      ),
+      ],
     );
   }
 
@@ -382,27 +2464,34 @@ class _LoginScreenState extends State<LoginScreen> {
     required IconData icon,
     bool obscureText = false,
     TextInputType? keyboardType,
+    Widget? suffixIcon,
   }) {
     return TextField(
       controller: controller,
       obscureText: obscureText,
       keyboardType: keyboardType,
+      style: AppTextStyles.bodyLarge,
       decoration: InputDecoration(
         labelText: label,
-        prefixIcon: Icon(icon, color: kTextGrey),
+        labelStyle: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
+        prefixIcon: Icon(icon, color: AppColors.primary.withValues(alpha: 0.80), size: 20),
+        suffixIcon: suffixIcon,
         filled: true,
-        fillColor: Colors.white,
+        fillColor: AppColors.surfaceSubdued,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
+          borderSide: const BorderSide(color: AppColors.border, width: 1.0),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.border, width: 1.0),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
       ),
-    );
-  }
-
-  void _goToHome(BuildContext context) {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
     );
   }
 }
@@ -810,100 +2899,217 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
 
 // ================= HOME SCREEN (with bottom nav) =================
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({
+    super.key,
+    this.showEntryAnimation = false,
+  });
+
+  /// When true, plays the signature letter-by-letter CivicFIX AI entry transition.
+  final bool showEntryAnimation;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen>
+    with SingleTickerProviderStateMixin {
   int _navIndex = 0;
+  final Set<int> _activatedTabs = {0};
+  late final AnimationController _leafAmbientController;
 
-final List<Widget> _pages = const [
-  HomeDashboardTab(),
-  MapScreen(),
-  ReportIssueScreen(),
-  MyComplaintsScreen(),
-  ProfileScreen(),
-];
+  final List<Widget> _pages = const [
+    HomeDashboardTab(),
+    MapScreen(),
+    ReportIssueScreen(),
+    MyComplaintsScreen(),
+    ProfileScreen(),
+  ];
+
+  void _onTabTapped(int index) {
+    setState(() {
+      _navIndex = index;
+      _activatedTabs.add(index);
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _leafAmbientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 60),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _leafAmbientController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 260),
-          switchInCurve: Curves.easeOut,
-          switchOutCurve: Curves.easeIn,
-          transitionBuilder: (child, animation) =>
-              FadeTransition(opacity: animation, child: child),
-          child: KeyedSubtree(
-            key: ValueKey<int>(_navIndex),
-            child: _pages[_navIndex],
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    Widget content = Scaffold(
+      backgroundColor: isDark ? AppDarkColors.background : AppColors.background,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _leafAmbientController,
+                builder: (context, _) {
+                  if (MediaQuery.of(context).disableAnimations) {
+                    return const SizedBox.shrink();
+                  }
+                  if (isDark) {
+                    return CustomPaint(
+                      painter: CivicRainPainter(
+                        progress: _leafAmbientController.value,
+                      ),
+                    );
+                  }
+                  return CustomPaint(
+                    painter: CivicSubtleLeavesPainter(
+                      progress: _leafAmbientController.value,
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
-        ),
+          SafeArea(
+            child: IndexedStack(
+              index: _navIndex,
+              children: List.generate(_pages.length, (index) {
+                if (_activatedTabs.contains(index)) {
+                  return _pages[index];
+                }
+                return const SizedBox.shrink();
+              }),
+            ),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: kPrimaryGreen,
-        onPressed: () => setState(() => _navIndex = 2),
-        child: const Icon(Icons.add, color: Colors.white, size: 30),
+        elevation: 4,
+        highlightElevation: 8,
+        backgroundColor: isDark ? AppDarkColors.primary : AppColors.primary,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        onPressed: () => _onTabTapped(2),
+        tooltip: 'Report Issue',
+        child: Container(
+          width: 56,
+          height: 56,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            gradient: LinearGradient(
+              colors: isDark
+                  ? const [AppDarkColors.primary, AppDarkColors.primaryDark]
+                  : const [AppColors.primary, AppColors.primaryDark],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: isDark
+                ? AppShadows.darkFabGlow
+                : [
+                    BoxShadow(
+                      color: AppColors.primary.withValues(alpha: 0.35),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+          ),
+          child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
+        ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
-      bottomNavigationBar: BottomAppBar(
-        shape: const CircularNotchedRectangle(),
-        notchMargin: 8,
-        color: Colors.white,
-        height: 72,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _navItem(Icons.home_rounded, 'Home', 0),
-            _navItem(Icons.map_rounded, 'Map', 1),
-            const SizedBox(width: 40), // space for FAB
-            // Renamed from "Activity" to "Complaints" — this tab actually
-            // opens MyComplaintsScreen, so the label now matches.
-            _navItem(Icons.timeline_rounded, 'Complaints', 3),
-            _navItem(Icons.person_rounded, 'Profile', 4),
-          ],
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          boxShadow: isDark ? AppShadows.darkBottomSheet : AppShadows.bottomSheet,
+          border: isDark
+              ? const Border(top: BorderSide(color: AppDarkColors.borderSubtle, width: 1.0))
+              : null,
+        ),
+        child: BottomAppBar(
+          shape: const CircularNotchedRectangle(),
+          notchMargin: 8,
+          color: isDark ? AppDarkColors.surface : AppColors.surface,
+          elevation: 0,
+          height: 72,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _navItem(Icons.home_rounded, 'Home', 0, isDark),
+              _navItem(Icons.map_rounded, 'Map', 1, isDark),
+              const SizedBox(width: 48), // Space for centered Report FAB
+              _navItem(Icons.assignment_outlined, 'Complaints', 3, isDark),
+              _navItem(Icons.person_rounded, 'Profile', 4, isDark),
+            ],
+          ),
         ),
       ),
     );
+
+    if (widget.showEntryAnimation) {
+      return CivicFixEntryTransition(
+        child: content,
+      );
+    }
+
+    return content;
   }
 
-  Widget _navItem(IconData icon, String label, int index) {
+  Widget _navItem(IconData icon, String label, int index, bool isDark) {
     final bool selected = _navIndex == index;
+    final selectedColor = isDark ? AppDarkColors.primary : AppColors.primary;
+    final unselectedColor = isDark ? AppDarkColors.textMuted : AppColors.textMuted;
+    final selectedTint = isDark ? AppDarkColors.primaryTint : AppColors.primaryTint;
+
     return InkWell(
-      onTap: () => setState(() => _navIndex = index),
-      child: SizedBox(
-        height: 60,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon,
-                    color: selected ? kPrimaryGreen : Colors.grey, size: 22),
-                const SizedBox(height: 2),
-                Text(label,
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: selected ? kPrimaryGreen : Colors.grey,
-                      fontWeight:
-                          selected ? FontWeight.w600 : FontWeight.normal,
-                    )),
-              ],
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => _onTabTapped(index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? selectedTint : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedScale(
+              scale: selected ? 1.10 : 1.0,
+              duration: const Duration(milliseconds: 180),
+              child: Icon(
+                icon,
+                color: selected ? selectedColor : unselectedColor,
+                size: 23,
+              ),
             ),
-          ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: selected ? selectedColor : unselectedColor,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-// ---------------- Home Dashboard Tab (the real Screen 3) ----------------
+// ---------------- Home Dashboard Tab (Screen 3 Modernized) ----------------
 class HomeDashboardTab extends StatefulWidget {
   const HomeDashboardTab({super.key});
 
@@ -914,17 +3120,21 @@ class HomeDashboardTab extends StatefulWidget {
 class _HomeDashboardTabState extends State<HomeDashboardTab>
     with SingleTickerProviderStateMixin {
   int _unreadCount = 0;
+  Map<String, dynamic>? _stats;
+  bool _statsLoading = true;
+  List<Complaint>? _recentComplaints;
+  bool _complaintsLoading = true;
 
   late final AnimationController _entranceController;
 
   @override
   void initState() {
     super.initState();
-    _loadUnreadCount();
     _entranceController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
     )..forward();
+    _loadAllData();
   }
 
   @override
@@ -933,10 +3143,54 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     super.dispose();
   }
 
+  Future<void> _loadAllData() async {
+    _loadUnreadCount();
+    _loadStats();
+    _loadRecentComplaints();
+  }
+
   Future<void> _loadUnreadCount() async {
     if (!ApiService.isLoggedIn) return;
-    final count = await ApiService.getUnreadNotificationCount();
-    if (mounted) setState(() => _unreadCount = count);
+    try {
+      final count = await ApiService.getUnreadNotificationCount();
+      if (mounted) setState(() => _unreadCount = count);
+    } catch (_) {}
+  }
+
+  Future<void> _loadStats() async {
+    try {
+      final stats = await ApiService.getStats();
+      if (mounted) {
+        setState(() {
+          _stats = stats;
+          _statsLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _statsLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadRecentComplaints() async {
+    try {
+      final list = await ApiService.getComplaints();
+      if (mounted) {
+        setState(() {
+          _recentComplaints = list;
+          _complaintsLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _complaintsLoading = false;
+        });
+      }
+    }
   }
 
   Future<void> _openNotifications() async {
@@ -946,230 +3200,644 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     _loadUnreadCount();
   }
 
+  String get _greeting {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good Morning,';
+    if (hour < 17) return 'Good Afternoon,';
+    return 'Good Evening,';
+  }
+
+  String _formatTimeAgo(String? isoString) {
+    if (isoString == null || isoString.isEmpty) return 'Recently reported';
+    final time = DateTime.tryParse(isoString);
+    if (time == null) return 'Recently reported';
+    final diff = DateTime.now().toUtc().difference(time.toUtc());
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours < 24) return '${diff.inHours}h ago';
+    if (diff.inDays < 7) return '${diff.inDays}d ago';
+    return '${(diff.inDays / 7).floor()}w ago';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final displayName = ApiService.currentUser?.name ?? 'Guest';
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Greeting row
-          _StaggerIn(
-            controller: _entranceController,
-            interval: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Hello, $displayName 👋',
-                          style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                              color: kTextDark)),
-                      const SizedBox(height: 2),
-                      const Text("Let's make our city better",
-                          style: TextStyle(fontSize: 13, color: kTextGrey)),
-                    ],
-                  ),
-                ),
-                GestureDetector(
-                  onTap: _openNotifications,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                                color: Colors.black.withOpacity(0.05),
-                                blurRadius: 6,
-                                offset: const Offset(0, 2)),
-                          ],
+    // Calculate real stats from _stats or fallback to parsed complaints
+    final resolvedCount = _stats?['resolved'] ??
+        (_recentComplaints?.where((c) => c.status == 'Resolved').length ?? 0);
+    final inProgressCount = _stats?['in_progress'] ??
+        (_recentComplaints?.where((c) => c.status == 'In Progress').length ?? 0);
+    final pendingCount = _stats?['pending'] ??
+        (_recentComplaints?.where((c) => c.status != 'Resolved' && c.status != 'In Progress').length ?? 0);
+    final activeCount = inProgressCount + pendingCount;
+
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    return RefreshIndicator(
+      color: brandPrimary,
+      backgroundColor: surfaceColor,
+      onRefresh: _loadAllData,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // 1. HEADER / GREETING ROW
+            _StaggerIn(
+              controller: _entranceController,
+              interval: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '$_greeting $displayName 👋',
+                          style: AppTextStyles.headingMedium.copyWith(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: titleColor,
+                          ),
                         ),
-                        child: const Icon(Icons.notifications_outlined,
-                            color: kTextDark),
-                      ),
-                      if (_unreadCount > 0)
-                        Positioned(
-                          top: -4,
-                          right: -4,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: Colors.red,
-                              borderRadius: BorderRadius.circular(10),
+                        const SizedBox(height: 3),
+                        Text(
+                          "Let's make our city better together.",
+                          style: AppTextStyles.bodySmall.copyWith(
+                            fontSize: 13,
+                            color: subColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: _openNotifications,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: surfaceColor,
+                            borderRadius: BorderRadius.circular(14),
+                            boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                            border: Border.all(
+                              color: borderColor,
+                              width: 1.0,
                             ),
-                            child: Text(
-                              _unreadCount > 9 ? '9+' : '$_unreadCount',
-                              style: const TextStyle(
+                          ),
+                          child: Icon(
+                            Icons.notifications_outlined,
+                            color: titleColor,
+                            size: 22,
+                          ),
+                        ),
+                        if (_unreadCount > 0)
+                          Positioned(
+                            top: -4,
+                            right: -4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDark ? AppDarkColors.error : AppColors.error,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: Colors.white, width: 1.5),
+                              ),
+                              child: Text(
+                                _unreadCount > 9 ? '9+' : '$_unreadCount',
+                                style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 10,
-                                  fontWeight: FontWeight.w700),
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            // 2. CIVIC IMPACT / CITY HEALTH CARD
+            _StaggerIn(
+              controller: _entranceController,
+              interval: const Interval(0.12, 0.65, curve: Curves.easeOutCubic),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: isDark
+                      ? const LinearGradient(
+                          colors: [Color(0xFF102A4A), Color(0xFF09172A)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        )
+                      : const LinearGradient(
+                          colors: [AppColors.primary, AppColors.primaryDark],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                  borderRadius: AppRadius.allXxl,
+                  border: isDark ? Border.all(color: const Color(0x331687FF), width: 1.0) : null,
+                  boxShadow: isDark ? AppShadows.darkPrimaryGlow : AppShadows.primaryGlow,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? const Color(0x281687FF)
+                                    : Colors.white.withValues(alpha: 0.18),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Icon(
+                                Icons.eco_rounded,
+                                color: isDark ? const Color(0xFF60A5FA) : Colors.white,
+                                size: 16,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'Civic Impact',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).push(
+                            slideFadeRoute(const MyComplaintsScreen()),
+                          ),
+                          style: TextButton.styleFrom(
+                            backgroundColor: isDark
+                                ? const Color(0x281687FF)
+                                : Colors.white.withValues(alpha: 0.18),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'View All',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+
+                    // Metrics Row (Real counts with subtle count-up)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        _buildStatColumn(
+                          label: 'Active',
+                          count: activeCount,
+                          isLoading: _statsLoading && _complaintsLoading,
+                        ),
+                        Container(
+                          width: 1,
+                          height: 36,
+                          color: isDark
+                              ? const Color(0x331687FF)
+                              : Colors.white.withValues(alpha: 0.20),
+                        ),
+                        _buildStatColumn(
+                          label: 'In Progress',
+                          count: inProgressCount,
+                          isLoading: _statsLoading && _complaintsLoading,
+                        ),
+                        Container(
+                          width: 1,
+                          height: 36,
+                          color: isDark
+                              ? const Color(0x331687FF)
+                              : Colors.white.withValues(alpha: 0.20),
+                        ),
+                        _buildStatColumn(
+                          label: 'Resolved',
+                          count: resolvedCount,
+                          isLoading: _statsLoading && _complaintsLoading,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // 3. CIVICFIX AI INSIGHT
+            _StaggerIn(
+              controller: _entranceController,
+              interval: const Interval(0.20, 0.72, curve: Curves.easeOutCubic),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: surfaceColor,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: isDark ? const Color(0x331687FF) : AppColors.primaryLight,
+                    width: 1.2,
+                  ),
+                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0x281687FF) : AppColors.primaryLight,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        Icons.auto_awesome_rounded,
+                        color: brandPrimary,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'CivicFix AI',
+                                style: AppTextStyles.labelLarge.copyWith(
+                                  color: brandPrimary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? AppDarkColors.primaryTint
+                                      : AppColors.primaryTint,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'Live Intelligence',
+                                  style: AppTextStyles.caption.copyWith(
+                                    color: isDark
+                                        ? const Color(0xFF60A5FA)
+                                        : AppColors.primaryDark,
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            activeCount > 0
+                                ? '$activeCount reported issue${activeCount == 1 ? '' : 's'} in your city currently need attention.'
+                                : (_statsLoading && _complaintsLoading)
+                                    ? 'Analyzing local civic intelligence...'
+                                    : 'All reported areas are clear & operating smoothly.',
+                            style: AppTextStyles.bodyMedium.copyWith(
+                              fontSize: 12.5,
+                              color: titleColor,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 22),
+
+            // 4. QUICK ACTIONS GRID
+            _StaggerIn(
+              controller: _entranceController,
+              interval: const Interval(0.26, 0.82, curve: Curves.easeOutCubic),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Quick Actions',
+                    style: AppTextStyles.cardTitle.copyWith(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GridView.count(
+                    crossAxisCount: 3,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.95,
+                    children: [
+                      _QuickAction(
+                        icon: Icons.add_a_photo_rounded,
+                        label: 'Report Issue',
+                        iconColor: brandPrimary,
+                        containerColor: isDark
+                            ? AppDarkColors.primaryLight
+                            : AppColors.primaryLight,
+                        onTap: () => Navigator.of(context).push(
+                          slideFadeRoute(
+                            const ReportIssueScreen(),
+                            settings: const RouteSettings(name: 'ReportIssue'),
+                          ),
+                        ),
+                      ),
+                      _QuickAction(
+                        icon: Icons.near_me_rounded,
+                        label: 'Nearby Issues',
+                        iconColor: const Color(0xFF1A73E8),
+                        containerColor: const Color(0xFFE8F0FE),
+                        onTap: () => Navigator.of(context)
+                            .push(slideFadeRoute(const NearbyIssuesScreen())),
+                      ),
+                      _QuickAction(
+                        icon: Icons.assignment_outlined,
+                        label: 'My Complaints',
+                        iconColor: const Color(0xFFE08E1D),
+                        containerColor: const Color(0xFFFEF7E0),
+                        onTap: () => Navigator.of(context)
+                            .push(slideFadeRoute(const MyComplaintsScreen())),
+                      ),
+                      const _QuickAction(
+                        icon: Icons.alt_route_rounded,
+                        label: 'Smart Route',
+                        iconColor: Color(0xFF8E8E93),
+                        containerColor: Color(0xFFF2F2F7),
+                        comingSoon: true,
+                      ),
+                      _QuickAction(
+                        icon: Icons.emoji_events_rounded,
+                        label: 'Rewards',
+                        iconColor: const Color(0xFF8E24AA),
+                        containerColor: const Color(0xFFF3E8FD),
+                        onTap: () => Navigator.of(context)
+                            .push(slideFadeRoute(const RewardsScreen())),
+                      ),
+                      _QuickAction(
+                        icon: Icons.person_rounded,
+                        label: 'Profile',
+                        iconColor: const Color(0xFF00897B),
+                        containerColor: const Color(0xFFE0F2F1),
+                        onTap: () => Navigator.of(context)
+                            .push(slideFadeRoute(const ProfileScreen())),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // 5. RECENT ACTIVITY
+            _StaggerIn(
+              controller: _entranceController,
+              interval: const Interval(0.36, 1.0, curve: Curves.easeOutCubic),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Recent Activity',
+                        style: AppTextStyles.cardTitle.copyWith(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          color: titleColor,
+                        ),
+                      ),
+                      if ((_recentComplaints?.length ?? 0) > 0)
+                        TextButton(
+                          onPressed: () => Navigator.of(context).push(
+                            slideFadeRoute(const MyComplaintsScreen()),
+                          ),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: Text(
+                            'See All',
+                            style: AppTextStyles.labelMedium.copyWith(
+                              color: brandPrimary,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
                     ],
                   ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 20),
-
-          // Active complaints stat card
-          _StaggerIn(
-            controller: _entranceController,
-            interval: const Interval(0.12, 0.65, curve: Curves.easeOutCubic),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: kPrimaryGreen,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Active Complaints',
-                          style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500)),
-                      SizedBox(height: 6),
-                      Text('04',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 32,
-                              fontWeight: FontWeight.w800)),
-                    ],
-                  ),
-                  TextButton(
-                    onPressed: () {},
-                    style: TextButton.styleFrom(
-                      backgroundColor: Colors.white.withOpacity(0.15),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 10),
-                    ),
-                    child: const Text('View All',
-                        style: TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.w600)),
-                  ),
+                  const SizedBox(height: 12),
+                  _buildRecentActivityList(isDark),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-
-          // Quick actions grid
-          _StaggerIn(
-            controller: _entranceController,
-            interval: const Interval(0.24, 0.8, curve: Curves.easeOutCubic),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Quick Actions',
-                    style: TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700, color: kTextDark)),
-                const SizedBox(height: 12),
-                GridView.count(
-                  crossAxisCount: 3,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: 0.95,
-                  children: [
-                    _QuickAction(
-                      icon: Icons.add_a_photo_outlined,
-                      label: 'Report Issue',
-                      onTap: () => Navigator.of(context).push(
-                        slideFadeRoute(
-                          const ReportIssueScreen(),
-                          settings: const RouteSettings(name: 'ReportIssue'),
-                        ),
-                      ),
-                    ),
-                    _QuickAction(
-                      icon: Icons.near_me_outlined,
-                      label: 'Nearby Issues',
-                      onTap: () => Navigator.of(context)
-                          .push(slideFadeRoute(const NearbyIssuesScreen())),
-                    ),
-                    _QuickAction(
-                      icon: Icons.list_alt_outlined,
-                      label: 'My Complaints',
-                      onTap: () => Navigator.of(context)
-                          .push(slideFadeRoute(const MyComplaintsScreen())),
-                    ),
-                    const _QuickAction(
-                      icon: Icons.alt_route_outlined,
-                      label: 'Smart Route',
-                      comingSoon: true,
-                    ),
-                    _QuickAction(
-                      icon: Icons.emoji_events_outlined,
-                      label: 'Rewards',
-                      onTap: () => Navigator.of(context)
-                          .push(slideFadeRoute(const RewardsScreen())),
-                    ),
-                    _QuickAction(
-                      icon: Icons.person_outline,
-                      label: 'Profile',
-                      onTap: () => Navigator.of(context)
-                          .push(slideFadeRoute(const ProfileScreen())),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-
-          // Recent activity
-          _StaggerIn(
-            controller: _entranceController,
-            interval: const Interval(0.36, 1.0, curve: Curves.easeOutCubic),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Recent Activity',
-                    style: TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700, color: kTextDark)),
-                const SizedBox(height: 12),
-                const _ActivityTile(
-                  icon: Icons.warning_amber_rounded,
-                  title: 'Pothole reported',
-                  subtitle: '2 hours ago',
-                  status: 'In Progress',
-                  statusColor: Color(0xFFE08E1D),
-                ),
-                const SizedBox(height: 10),
-                const _ActivityTile(
-                  icon: Icons.delete_outline_rounded,
-                  title: 'Garbage overflow reported',
-                  subtitle: '1 day ago',
-                  status: 'Resolved',
-                  statusColor: kPrimaryGreen,
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildStatColumn({
+    required String label,
+    required int count,
+    required bool isLoading,
+  }) {
+    return Column(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.80),
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 4),
+        if (isLoading)
+          const SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+            ),
+          )
+        else
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(begin: 0, end: count.toDouble()),
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.easeOutCubic,
+            builder: (context, val, _) {
+              final formatted = val.round().toString().padLeft(2, '0');
+              return Text(
+                formatted,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRecentActivityList(bool isDark) {
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+
+    if (_complaintsLoading) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20.0),
+          child: CircularProgressIndicator(color: brandPrimary),
+        ),
+      );
+    }
+
+    final complaints = _recentComplaints ?? [];
+    if (complaints.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+        decoration: BoxDecoration(
+          color: surfaceColor,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+          border: Border.all(color: borderColor),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              Icons.assignment_turned_in_outlined,
+              size: 40,
+              color: brandPrimary.withValues(alpha: 0.50),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'No recent reports yet',
+              style: AppTextStyles.cardTitle.copyWith(
+                fontSize: 14,
+                color: titleColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Tap Report Issue to submit your first civic complaint.',
+              textAlign: TextAlign.center,
+              style: AppTextStyles.caption.copyWith(
+                color: subColor,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Take top 3-4 most recent complaints
+    final displayItems = complaints.take(4).toList();
+
+    return Column(
+      children: displayItems.map((c) {
+        IconData categoryIcon;
+        final catLower = c.category.toLowerCase();
+        if (catLower.contains('pothole') || catLower.contains('road')) {
+          categoryIcon = Icons.warning_amber_rounded;
+        } else if (catLower.contains('garbage') || catLower.contains('waste')) {
+          categoryIcon = Icons.delete_outline_rounded;
+        } else if (catLower.contains('light') || catLower.contains('street')) {
+          categoryIcon = Icons.lightbulb_outline_rounded;
+        } else if (catLower.contains('water')) {
+          categoryIcon = Icons.water_drop_outlined;
+        } else {
+          categoryIcon = Icons.report_problem_outlined;
+        }
+
+        Color statusBg;
+        Color statusFg;
+        if (c.status == 'Resolved') {
+          statusBg = isDark ? AppDarkColors.successContainer : AppColors.successContainer;
+          statusFg = isDark ? AppDarkColors.textOnSuccess : AppColors.textOnSuccess;
+        } else if (c.status == 'In Progress') {
+          statusBg = isDark ? AppDarkColors.warningContainer : AppColors.warningContainer;
+          statusFg = isDark ? AppDarkColors.textOnWarning : AppColors.textOnWarning;
+        } else {
+          statusBg = isDark ? AppDarkColors.infoContainer : AppColors.infoContainer;
+          statusFg = isDark ? AppDarkColors.textOnInfo : AppColors.textOnInfo;
+        }
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10.0),
+          child: _ActivityTile(
+            icon: categoryIcon,
+            title: c.category,
+            subtitle: '${c.location} • ${_formatTimeAgo(c.createdAt)}',
+            status: c.status,
+            statusColor: statusFg,
+            statusBgColor: statusBg,
+            onTap: () => Navigator.of(context).push(
+              slideFadeRoute(const MyComplaintsScreen()),
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 }
@@ -1196,7 +3864,7 @@ class _StaggerIn extends StatelessWidget {
         return Opacity(
           opacity: value,
           child: Transform.translate(
-            offset: Offset(0, (1 - value) * 22),
+            offset: Offset(0, (1 - value) * 18),
             child: child,
           ),
         );
@@ -1208,11 +3876,16 @@ class _StaggerIn extends StatelessWidget {
 class _QuickAction extends StatefulWidget {
   final IconData icon;
   final String label;
+  final Color iconColor;
+  final Color containerColor;
   final VoidCallback? onTap;
   final bool comingSoon;
+
   const _QuickAction({
     required this.icon,
     required this.label,
+    this.iconColor = AppColors.primary,
+    this.containerColor = AppColors.primaryLight,
     this.onTap,
     this.comingSoon = false,
   });
@@ -1230,66 +3903,107 @@ class _QuickActionState extends State<_QuickAction> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final disabled = widget.comingSoon || widget.onTap == null;
+
+    final cardBg = isDark ? AppDarkColors.surface : AppColors.surface;
+    final cardBorder = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final cardShadow = isDark ? AppShadows.darkCard : AppShadows.card;
+    final labelColor = widget.comingSoon
+        ? (isDark ? AppDarkColors.textMuted : AppColors.textMuted)
+        : (isDark ? AppDarkColors.textPrimary : AppColors.textDark);
+    final iconBoxColor = widget.comingSoon
+        ? (isDark ? const Color(0xFF162536) : Colors.grey.shade100)
+        : (isDark ? widget.containerColor.withValues(alpha: 0.22) : widget.containerColor);
+    final iconColor = widget.comingSoon
+        ? (isDark ? const Color(0xFF708090) : Colors.grey.shade400)
+        : (isDark && widget.iconColor == AppColors.primary ? AppDarkColors.primary : widget.iconColor);
+
     return GestureDetector(
       onTap: disabled ? null : widget.onTap,
       onTapDown: disabled ? null : (_) => _setPressed(true),
       onTapUp: disabled ? null : (_) => _setPressed(false),
       onTapCancel: disabled ? null : () => _setPressed(false),
       child: AnimatedScale(
-        scale: _pressed ? 0.93 : 1.0,
+        scale: _pressed ? 0.94 : 1.0,
         duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
+        curve: Curves.easeOutCubic,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
-           Container(
-  decoration: BoxDecoration(
-    color: Colors.white,
-    borderRadius: BorderRadius.circular(16),
-    boxShadow: [
-      BoxShadow(
-          color: Colors.black.withOpacity(widget.comingSoon ? 0.03 : 0.04),
-          blurRadius: 8,
-          offset: const Offset(0, 2)),
-    ],
-  ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(widget.icon,
-                      color: widget.comingSoon ? Colors.grey.shade400 : kPrimaryGreen,
-                      size: 26),
-                  const SizedBox(height: 8),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text(
-                      widget.label,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
+            Container(
+              decoration: BoxDecoration(
+                color: cardBg,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: cardShadow,
+                border: Border.all(
+                  color: cardBorder,
+                  width: 1.0,
+                ),
+              ),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: iconBoxColor,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          widget.icon,
+                          color: iconColor,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        widget.label,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
                           fontSize: 11.5,
-                          color: widget.comingSoon ? Colors.grey.shade500 : kTextDark,
-                          fontWeight: FontWeight.w500),
-                    ),
+                          color: labelColor,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.1,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
             if (widget.comingSoon)
               Positioned(
-                top: -6,
-                right: -6,
+                top: -5,
+                right: -5,
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade400,
+                    color: isDark ? const Color(0xFF1E334D) : Colors.grey.shade400,
                     borderRadius: BorderRadius.circular(8),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.08),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
                   ),
-                  child: const Text('Soon',
-                      style: TextStyle(
-                          fontSize: 9,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700)),
+                  child: Text(
+                    'Soon',
+                    style: TextStyle(
+                      fontSize: 9,
+                      color: isDark ? const Color(0xFF93C5FD) : Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
               ),
           ],
@@ -1305,6 +4019,8 @@ class _ActivityTile extends StatelessWidget {
   final String subtitle;
   final String status;
   final Color statusColor;
+  final Color statusBgColor;
+  final VoidCallback? onTap;
 
   const _ActivityTile({
     required this.icon,
@@ -1312,62 +4028,95 @@ class _ActivityTile extends StatelessWidget {
     required this.subtitle,
     required this.status,
     required this.statusColor,
+    this.statusBgColor = const Color(0xFFEFF7EE),
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 8,
-              offset: const Offset(0, 2)),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: kBackground,
-              borderRadius: BorderRadius.circular(10),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cardBg = isDark ? AppDarkColors.surface : AppColors.surface;
+    final cardBorder = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final cardShadow = isDark ? AppShadows.darkCard : AppShadows.subtle;
+    final iconBg = isDark ? const Color(0x281687FF) : AppColors.primaryTint;
+    final iconFg = isDark ? AppDarkColors.primary : AppColors.primary;
+    final titleFg = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final subFg = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: cardShadow,
+            border: Border.all(
+              color: cardBorder,
+              width: 1.0,
             ),
-            child: Icon(icon, color: kPrimaryGreen, size: 22),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: const TextStyle(
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: iconFg, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.labelLarge.copyWith(
                         fontSize: 13.5,
                         fontWeight: FontWeight.w600,
-                        color: kTextDark)),
-                const SizedBox(height: 2),
-                Text(subtitle,
-                    style: const TextStyle(fontSize: 12, color: kTextGrey)),
-              ],
-            ),
+                        color: titleFg,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.caption.copyWith(
+                        fontSize: 11.5,
+                        color: subFg,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: statusBgColor,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: statusColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: statusColor.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              status,
-              style: TextStyle(
-                  fontSize: 11, color: statusColor, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1540,6 +4289,7 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> {
   final MapController _mapController = MapController();
+  StreamSubscription<Position>? _positionStreamSub;
 
   double? _latitude;
   double? _longitude;
@@ -1551,6 +4301,46 @@ class _MapScreenState extends State<MapScreen> {
   void initState() {
     super.initState();
     _loadCurrentLocation();
+    _startLocationStream();
+  }
+
+  @override
+  void dispose() {
+    _positionStreamSub?.cancel();
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  void _startLocationStream() {
+    try {
+      const locationSettings = LocationSettings(
+        accuracy: LocationAccuracy.medium,
+        distanceFilter: 10,
+      );
+      _positionStreamSub = Geolocator.getPositionStream(
+        locationSettings: locationSettings,
+      ).listen((Position position) {
+        if (!mounted) return;
+        final bool hadLocation = _latitude != null && _longitude != null;
+        setState(() {
+          _latitude = position.latitude;
+          _longitude = position.longitude;
+          _loadingLocation = false;
+        });
+        if (!hadLocation) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              try {
+                _mapController.move(
+                  LatLng(position.latitude, position.longitude),
+                  15,
+                );
+              } catch (_) {}
+            }
+          });
+        }
+      }, onError: (_) {});
+    } catch (_) {}
   }
 
   Future<void> _loadCurrentLocation() async {
@@ -1560,7 +4350,26 @@ class _MapScreenState extends State<MapScreen> {
     });
 
     try {
-      final result = await ApiService.getCurrentLocation();
+      final result = await ApiService.getCurrentLocation(
+        onCoordinatesAvailable: (lat, lon) {
+          if (!mounted) return;
+          final bool hadLocation = _latitude != null && _longitude != null;
+          setState(() {
+            _latitude = lat;
+            _longitude = lon;
+            _loadingLocation = false;
+          });
+          if (!hadLocation) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                try {
+                  _mapController.move(LatLng(lat, lon), 15);
+                } catch (_) {}
+              }
+            });
+          }
+        },
+      );
 
       if (!mounted) return;
 
@@ -1570,10 +4379,16 @@ class _MapScreenState extends State<MapScreen> {
         _loadingLocation = false;
       });
 
-      _mapController.move(
-        LatLng(result.latitude, result.longitude),
-        15,
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          try {
+            _mapController.move(
+              LatLng(result.latitude, result.longitude),
+              15,
+            );
+          } catch (_) {}
+        }
+      });
     } catch (e) {
       if (!mounted) return;
 
@@ -1591,10 +4406,12 @@ class _MapScreenState extends State<MapScreen> {
       return;
     }
 
-    _mapController.move(
-      LatLng(_latitude!, _longitude!),
-      16,
-    );
+    try {
+      _mapController.move(
+        LatLng(_latitude!, _longitude!),
+        16,
+      );
+    } catch (_) {}
   }
 
   @override

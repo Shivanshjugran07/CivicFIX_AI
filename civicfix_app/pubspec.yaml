@@ -33,6 +33,7 @@ flutter:
 
   assets:
     - assets/images/logo.png
+    - assets/images/login_bg.png
 
 flutter_launcher_icons:
   android: true

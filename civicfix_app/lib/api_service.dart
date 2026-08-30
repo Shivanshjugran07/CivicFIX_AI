@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -221,7 +223,9 @@ class ApiService {
   // it into a readable address. Throws with a user-facing message if
   // location services or permission aren't available — the caller should
   // catch this and show it (and let the user retry or type manually).
-  static Future<LocationResult> getCurrentLocation() async {
+  static Future<LocationResult> getCurrentLocation({
+    void Function(double lat, double lon)? onCoordinatesAvailable,
+  }) async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw Exception('Location services are turned off. Please enable GPS.');
@@ -239,16 +243,53 @@ class ApiService {
           'Location permission is permanently denied. Enable it from app settings.');
     }
 
-    final position = await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
-    );
+    Position? position;
+
+    // 1. Try getLastKnownPosition() first for fast start
+    try {
+      position = await Geolocator.getLastKnownPosition();
+      if (position != null && onCoordinatesAvailable != null) {
+        onCoordinatesAvailable(position.latitude, position.longitude);
+      }
+    } catch (_) {}
+
+    // 2. Request fresh GPS with medium accuracy and strict 6-second timeout
+    try {
+      final freshPosition = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.medium,
+        timeLimit: const Duration(seconds: 6),
+      );
+      position = freshPosition;
+      if (onCoordinatesAvailable != null) {
+        onCoordinatesAvailable(position.latitude, position.longitude);
+      }
+    } catch (_) {
+      // If fresh GPS fails/times out, we fall back to lastKnownPosition if available
+      if (position == null) {
+        try {
+          position = await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.low,
+            timeLimit: const Duration(seconds: 2),
+          );
+          if (onCoordinatesAvailable != null) {
+            onCoordinatesAvailable(position.latitude, position.longitude);
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (position == null) {
+      throw Exception(
+          'Could not acquire GPS position. Please check GPS reception and try again.');
+    }
 
     // Default to raw coordinates; try to upgrade to a street address.
     String address =
         '${position.latitude.toStringAsFixed(4)}° N, ${position.longitude.toStringAsFixed(4)}° E';
     try {
-      final placemarks =
-          await _geocoding.placemarkFromCoordinates(position.latitude, position.longitude);
+      final placemarks = await _geocoding
+          .placemarkFromCoordinates(position.latitude, position.longitude)
+          .timeout(const Duration(seconds: 4));
       if (placemarks.isNotEmpty) {
         final p = placemarks.first;
         final parts = [p.street, p.subLocality, p.locality]
@@ -257,16 +298,15 @@ class ApiService {
         if (parts.isNotEmpty) address = parts.join(', ');
       }
     } catch (_) {
-      // Reverse geocoding can fail (no network, no geocoder on device) —
-      // that's fine, we already have a coordinate-based fallback above.
+      // Reverse geocoding can fail or timeout — we keep coordinate-based fallback above.
     }
 
- return LocationResult(
-  latitude: position.latitude,
-  longitude: position.longitude,
-  address: address,
-);
-}  
+    return LocationResult(
+      latitude: position.latitude,
+      longitude: position.longitude,
+      address: address,
+    );
+  }
 
 static Future<Map<String, dynamic>> validateRoadLocation({
   required double latitude,
@@ -557,6 +597,30 @@ static Future<NearbyRoadsResult> getNearbyRoads({
     }
   }
 
+  /// Optimizes image bytes before upload (downscales to <= 1024x1024) to reduce upload latency.
+  /// Falls back safely to original bytes on failure or in test environments.
+  static Future<Uint8List> optimizeImageBytes(XFile imageFile, {int maxDimension = 1024}) async {
+    final bytes = await imageFile.readAsBytes();
+    if (bytes.lengthInBytes <= 350 * 1024) {
+      return bytes;
+    }
+    try {
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: maxDimension,
+      );
+      final frame = await codec.getNextFrame();
+      final image = frame.image;
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData != null) {
+        return byteData.buffer.asUint8List();
+      }
+    } catch (_) {
+      // In headless test environments or if codec fails, fall back safely to raw bytes
+    }
+    return bytes;
+  }
+
   // NOTE: /detect runs YOLO inference on Render's free-tier CPU, which can
   // take up to ~90+ seconds (confirmed via direct curl test: 200 OK in
   // ~93s). The default http client has no fixed timeout, but we set an
@@ -568,7 +632,7 @@ static Future<NearbyRoadsResult> getNearbyRoads({
   static Future<Map<String, dynamic>> detectPothole(XFile imageFile) async {
     final uri = Uri.parse('$baseUrl/detect');
     final request = http.MultipartRequest('POST', uri);
-    final bytes = await imageFile.readAsBytes();
+    final bytes = await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
@@ -675,7 +739,7 @@ static Future<NearbyRoadsResult> getNearbyRoads({
   }) async {
     final uri = Uri.parse('$baseUrl/validate-category');
     final request = http.MultipartRequest('POST', uri);
-    final bytes = await imageFile.readAsBytes();
+    final bytes = await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
@@ -789,7 +853,7 @@ static Future<NearbyRoadsResult> getNearbyRoads({
     if (authToken != null) {
       request.headers['Authorization'] = 'Bearer $authToken';
     }
-    final bytes = await imageFile.readAsBytes();
+    final bytes = await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
