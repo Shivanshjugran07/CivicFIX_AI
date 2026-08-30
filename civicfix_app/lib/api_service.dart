@@ -33,7 +33,7 @@ class CategoryValidationException implements Exception {
 
 // IMPORTANT: If testing on Chrome (web), keep this as-is.
 // If testing on a REAL Android phone later, replace with your computer's
-const String baseUrl = 'http://127.0.0.1:8000';
+const String baseUrl = 'https://civicfix-ai-weos.onrender.com';
 
 class AppUser {
   final String id;
