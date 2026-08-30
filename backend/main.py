@@ -41,6 +41,8 @@ JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
@@ -1651,7 +1653,7 @@ def validate_road_location(
             f"{distance:.0f} m from "
             f"{road_name or 'nearby road'}."
         ),
-        
+
     }
 
 @app.post("/complaints/check-and-create")
@@ -2186,28 +2188,21 @@ GEMINI_VALIDATION_SYSTEM_PROMPT = (
 )
 
 
-def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected_category: str) -> dict:
+class AIProviderError(Exception):
+    def __init__(self, status_code: int, detail: str, is_timeout: bool = False, is_network: bool = False, is_rate_limit: bool = False):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+        self.is_timeout = is_timeout
+        self.is_network = is_network
+        self.is_rate_limit = is_rate_limit
+
+
+def preprocess_image_for_ai(image_bytes: bytes, mime_type: str) -> tuple[str, str]:
     """
-    Calls the Gemini Multimodal Vision API using the Free Tier Flash model.
-    Sends the raw image bytes and user's selected category, enforcing structured JSON output.
-    Does NOT leak API keys in logs or responses.
+    Process and downscale image in memory with PIL to 1024x1024 JPEG to minimize upload size & latency.
+    Returns (base64_data, actual_mime).
     """
-    _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-    if os.path.exists(_env_path):
-        load_dotenv(dotenv_path=_env_path, override=True)
-
-    api_key = (os.getenv("GEMINI_API_KEY", "") or GEMINI_API_KEY).strip()
-    if not api_key:
-        logger.error("GEMINI_API_KEY is not set in backend environment")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Category validation service is not configured on the backend.",
-        )
-
-    # Normalize category title if an ID was sent
-    normalized_selected = CATEGORY_ID_TO_TITLE.get(selected_category.lower(), selected_category)
-
-    # Process and downscale image in memory with PIL to minimize upload size & latency
     try:
         pil_img = Image.open(io.BytesIO(image_bytes))
         pil_img = ImageOps.exif_transpose(pil_img) or pil_img
@@ -2219,13 +2214,80 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
         base64_data = base64.b64encode(processed_jpeg_bytes).decode("utf-8")
         actual_mime = "image/jpeg"
     except Exception as exc:
-        logger.warning("Could not optimize image for Gemini in memory, falling back to raw bytes: %s", exc)
+        logger.warning("Could not optimize image for AI in memory, falling back to raw bytes: %s", exc)
         base64_data = base64.b64encode(image_bytes).decode("utf-8")
         actual_mime = mime_type if mime_type in ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] else "image/jpeg"
+    return base64_data, actual_mime
 
-    # Clean model name
-    model = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL).replace("models/", "").strip() or "gemini-2.5-flash"
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+def _extract_json_from_text(text: str) -> dict:
+    """
+    Safely parses JSON from model output, stripping code blocks or extra wrapping if present.
+    """
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.split("\n")
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        return json.loads(text)
+    except Exception:
+        start_idx = text.find("{")
+        end_idx = text.rfind("}")
+        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+            return json.loads(text[start_idx : end_idx + 1])
+        raise
+
+
+def sanitize_and_validate_ai_response(parsed_result: dict, normalized_selected: str) -> dict:
+    """
+    Sanitizes raw AI JSON output into the strict CategoryValidationResponse structure.
+    """
+    detected_cat = parsed_result.get("detected_category", "Unclear / Unsupported")
+    if detected_cat not in ALLOWED_CIVIC_CATEGORIES:
+        detected_cat = "Unclear / Unsupported"
+
+    confidence = parsed_result.get("confidence", 0.0)
+    try:
+        confidence = float(confidence)
+        confidence = max(0.0, min(1.0, confidence))
+    except (ValueError, TypeError):
+        confidence = 0.0
+
+    reason = parsed_result.get("reason") or f"Detected as {detected_cat}"
+
+    # Compute final matched flag strictly
+    if detected_cat == "Unclear / Unsupported":
+        matched = False
+    elif normalized_selected.lower() == "other civic issue":
+        matched = detected_cat != "Unclear / Unsupported"
+    else:
+        matched = detected_cat.strip().lower() == normalized_selected.strip().lower()
+
+    return {
+        "matched": matched,
+        "detected_category": detected_cat,
+        "confidence": round(confidence, 3),
+        "reason": str(reason),
+    }
+
+
+def _call_gemini_category_validation_raw(
+    base64_data: str,
+    actual_mime: str,
+    normalized_selected: str,
+    api_key: str,
+    model: str,
+) -> dict:
+    """
+    Raw call to Gemini Multimodal API with 38s timeout.
+    Raises AIProviderError on failure.
+    """
+    clean_model = model.replace("models/", "").strip() or "gemini-2.5-flash"
+    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
 
     payload = {
         "system_instruction": {
@@ -2236,7 +2298,7 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
                 "role": "user",
                 "parts": [
                     {
-                        "text": f"User selected category: \"{normalized_selected}\".\nInspect the image and output the structured JSON category validation."
+                        "text": f'User selected category: "{normalized_selected}".\nInspect the image and output the structured JSON category validation.'
                     },
                     {
                         "inline_data": {
@@ -2277,28 +2339,28 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
             timeout=38,
         )
     except requests.Timeout as exc:
-        logger.warning("Gemini category validation timed out after 38s")
-        raise HTTPException(
+        raise AIProviderError(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Category validation service timed out. Please try again.",
+            detail="Gemini request timed out after 38s",
+            is_timeout=True,
         ) from exc
     except requests.RequestException as exc:
-        logger.warning("Gemini category validation request failed: %s", type(exc).__name__)
-        raise HTTPException(
+        raise AIProviderError(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Category validation service is temporarily unavailable. Please try again.",
+            detail=f"Gemini request failed: {type(exc).__name__}",
+            is_network=True,
         ) from exc
 
     if response.status_code != 200:
-        logger.warning("Gemini category validation HTTP %s: %s", response.status_code, response.text[:200])
         if response.status_code == 429:
-            raise HTTPException(
+            raise AIProviderError(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="AI validation rate limit exceeded. Please wait a moment and try again.",
+                detail="Gemini rate limit exceeded",
+                is_rate_limit=True,
             )
-        raise HTTPException(
+        raise AIProviderError(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Category validation service returned an error. Please try again.",
+            detail=f"Gemini returned HTTP {response.status_code}",
         )
 
     try:
@@ -2313,43 +2375,213 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
             raise ValueError("No content parts in Gemini response candidate")
 
         text_content = content_parts[0].get("text", "").strip()
-        parsed_result = json.loads(text_content)
-
+        return _extract_json_from_text(text_content)
     except Exception as exc:
-        logger.warning("Failed to parse Gemini validation response: %s", exc)
-        raise HTTPException(
+        raise AIProviderError(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Invalid response received from category validation model.",
+            detail=f"Failed to parse Gemini response: {exc}",
         ) from exc
 
-    # Sanitize and validate fields
-    detected_cat = parsed_result.get("detected_category", "Unclear / Unsupported")
-    if detected_cat not in ALLOWED_CIVIC_CATEGORIES:
-        detected_cat = "Unclear / Unsupported"
 
-    confidence = parsed_result.get("confidence", 0.0)
-    try:
-        confidence = float(confidence)
-        confidence = max(0.0, min(1.0, confidence))
-    except (ValueError, TypeError):
-        confidence = 0.0
+def _call_groq_category_validation_raw(
+    base64_data: str,
+    actual_mime: str,
+    normalized_selected: str,
+    api_key: str,
+    model: str,
+) -> dict:
+    """
+    Raw call to Groq Chat Completions API with 25s timeout and Qwen vision model.
+    Raises AIProviderError on failure.
+    """
+    groq_url = "https://api.groq.com/openai/v1/chat/completions"
+    clean_model = model.strip() or "qwen/qwen3.8-27b"
 
-    reason = parsed_result.get("reason") or f"Detected as {detected_cat}"
-
-    # Compute final matched flag strictly
-    if detected_cat == "Unclear / Unsupported":
-        matched = False
-    elif normalized_selected.lower() == "other civic issue":
-        matched = detected_cat != "Unclear / Unsupported"
-    else:
-        matched = detected_cat.strip().lower() == normalized_selected.strip().lower()
-
-    return {
-        "matched": matched,
-        "detected_category": detected_cat,
-        "confidence": round(confidence, 3),
-        "reason": str(reason),
+    payload = {
+        "model": clean_model,
+        "messages": [
+            {
+                "role": "system",
+                "content": GEMINI_VALIDATION_SYSTEM_PROMPT,
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            f'User selected category: "{normalized_selected}".\n'
+                            "Inspect the image and output the structured JSON category validation with keys: "
+                            '"matched", "detected_category", "confidence", "reason".'
+                        ),
+                    },
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{actual_mime};base64,{base64_data}",
+                        },
+                    },
+                ],
+            },
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.1,
     }
+
+    try:
+        response = requests.post(
+            groq_url,
+            json=payload,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=25,
+        )
+    except requests.Timeout as exc:
+        raise AIProviderError(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Groq request timed out after 25s",
+            is_timeout=True,
+        ) from exc
+    except requests.RequestException as exc:
+        raise AIProviderError(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Groq request failed: {type(exc).__name__}",
+            is_network=True,
+        ) from exc
+
+    if response.status_code != 200:
+        if response.status_code == 429:
+            raise AIProviderError(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Groq rate limit exceeded",
+                is_rate_limit=True,
+            )
+        raise AIProviderError(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Groq returned HTTP {response.status_code}",
+        )
+
+    try:
+        resp_json = response.json()
+        choices = resp_json.get("choices") or []
+        if not choices:
+            raise ValueError("No choices returned from Groq")
+
+        msg_content = choices[0].get("message", {}).get("content", "").strip()
+        if not msg_content:
+            raise ValueError("Empty message content in Groq response")
+
+        return _extract_json_from_text(msg_content)
+    except Exception as exc:
+        raise AIProviderError(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to parse Groq response: {exc}",
+        ) from exc
+
+
+def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected_category: str) -> dict:
+    """
+    Validates civic category with Gemini Multimodal Vision API as primary,
+    and seamlessly falls back to Groq + Qwen if Gemini experiences 429 rate limit,
+    timeout, or temporary upstream error.
+    Does NOT leak API keys in logs or responses.
+    """
+    _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if os.path.exists(_env_path):
+        load_dotenv(dotenv_path=_env_path, override=False)
+
+    gemini_key = (os.getenv("GEMINI_API_KEY", "") or GEMINI_API_KEY).strip()
+    gemini_model = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL).strip() or "gemini-2.5-flash"
+    groq_key = (os.getenv("GROQ_API_KEY", "") or GROQ_API_KEY).strip()
+    groq_model = (os.getenv("GROQ_MODEL", "") or GROQ_MODEL).strip() or "qwen/qwen3.8-27b"
+
+    if not gemini_key and not groq_key:
+        logger.error("Neither GEMINI_API_KEY nor GROQ_API_KEY is configured in backend environment")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Category validation service is not configured on the backend.",
+        )
+
+    # Normalize category title if an ID was sent
+    normalized_selected = CATEGORY_ID_TO_TITLE.get(selected_category.lower(), selected_category)
+
+    # Process and downscale image in memory with PIL
+    base64_data, actual_mime = preprocess_image_for_ai(image_bytes, mime_type)
+
+    gemini_failure = None
+    if gemini_key:
+        try:
+            raw_result = _call_gemini_category_validation_raw(
+                base64_data=base64_data,
+                actual_mime=actual_mime,
+                normalized_selected=normalized_selected,
+                api_key=gemini_key,
+                model=gemini_model,
+            )
+            # Gemini primary succeeded -> return immediately; NEVER call Groq
+            return sanitize_and_validate_ai_response(raw_result, normalized_selected)
+        except Exception as exc:
+            gemini_failure = exc
+            logger.warning(
+                "Gemini category validation failed (%s: %s). Falling back to Groq...",
+                type(exc).__name__,
+                str(exc)[:200],
+            )
+    else:
+        gemini_failure = AIProviderError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GEMINI_API_KEY is not set in backend environment",
+        )
+        logger.warning("GEMINI_API_KEY is not set. Falling back to Groq...")
+
+    # Groq fallback
+    groq_failure = None
+    if groq_key:
+        try:
+            logger.info("Invoking Groq (%s) category validation fallback...", groq_model)
+            raw_result = _call_groq_category_validation_raw(
+                base64_data=base64_data,
+                actual_mime=actual_mime,
+                normalized_selected=normalized_selected,
+                api_key=groq_key,
+                model=groq_model,
+            )
+            return sanitize_and_validate_ai_response(raw_result, normalized_selected)
+        except Exception as exc:
+            groq_failure = exc
+            logger.warning(
+                "Groq fallback category validation failed (%s: %s)",
+                type(exc).__name__,
+                str(exc)[:200],
+            )
+    else:
+        groq_failure = AIProviderError(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GROQ_API_KEY is not set in backend environment",
+        )
+        logger.warning("GROQ_API_KEY is not set.")
+
+    # Both providers failed — return existing clean user-facing error contract
+    if (isinstance(gemini_failure, AIProviderError) and gemini_failure.is_timeout) or \
+       (isinstance(groq_failure, AIProviderError) and groq_failure.is_timeout):
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Category validation service timed out. Please try again.",
+        )
+
+    if (isinstance(gemini_failure, AIProviderError) and gemini_failure.is_rate_limit) or \
+       (isinstance(groq_failure, AIProviderError) and groq_failure.is_rate_limit):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="AI validation rate limit exceeded. Please wait a moment and try again.",
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Category validation service is temporarily unavailable. Please try again.",
+    )
 
 
 class CategoryValidationResponse(BaseModel):
@@ -2379,4 +2611,4 @@ async def validate_category(
         image_bytes=image_bytes,
         mime_type=mime_type,
         selected_category=selected_category,
-    )
+    )
