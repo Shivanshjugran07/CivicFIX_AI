@@ -4391,7 +4391,6 @@ class _MapScreenState extends State<MapScreen> {
       });
     } catch (e) {
       if (!mounted) return;
-
       setState(() {
         _loadingLocation = false;
         _locationError =

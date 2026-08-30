@@ -245,7 +245,7 @@ class ApiService {
 
     Position? position;
 
-    // 1. Try getLastKnownPosition() first for fast start
+    // 1. Try getLastKnownPosition() first for instant warm-start
     try {
       position = await Geolocator.getLastKnownPosition();
       if (position != null && onCoordinatesAvailable != null) {
@@ -253,29 +253,22 @@ class ApiService {
       }
     } catch (_) {}
 
-    // 2. Request fresh GPS with medium accuracy and strict 6-second timeout
-    try {
-      final freshPosition = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.medium,
-        timeLimit: const Duration(seconds: 6),
-      );
-      position = freshPosition;
-      if (onCoordinatesAvailable != null) {
-        onCoordinatesAvailable(position.latitude, position.longitude);
-      }
-    } catch (_) {
-      // If fresh GPS fails/times out, we fall back to lastKnownPosition if available
-      if (position == null) {
-        try {
-          position = await Geolocator.getCurrentPosition(
-            desiredAccuracy: LocationAccuracy.low,
-            timeLimit: const Duration(seconds: 2),
-          );
-          if (onCoordinatesAvailable != null) {
-            onCoordinatesAvailable(position.latitude, position.longitude);
-          }
-        } catch (_) {}
-      }
+    // 2. If no cached position, request fresh GPS with a single bounded ~6s attempt (NO secondary waterfall)
+    if (position == null) {
+      try {
+        final freshPosition = await Geolocator.getCurrentPosition(
+          desiredAccuracy: LocationAccuracy.medium,
+          timeLimit: const Duration(seconds: 6),
+        ).timeout(
+          const Duration(seconds: 6),
+          onTimeout: () =>
+              throw TimeoutException('fresh_gps_timeout', const Duration(seconds: 6)),
+        );
+        position = freshPosition;
+        if (onCoordinatesAvailable != null) {
+          onCoordinatesAvailable(position.latitude, position.longitude);
+        }
+      } catch (_) {}
     }
 
     if (position == null) {
@@ -283,13 +276,17 @@ class ApiService {
           'Could not acquire GPS position. Please check GPS reception and try again.');
     }
 
-    // Default to raw coordinates; try to upgrade to a street address.
+    // 3. Default to coordinate-based address; upgrade to street address via non-blocking geocoding
     String address =
         '${position.latitude.toStringAsFixed(4)}° N, ${position.longitude.toStringAsFixed(4)}° E';
     try {
       final placemarks = await _geocoding
           .placemarkFromCoordinates(position.latitude, position.longitude)
-          .timeout(const Duration(seconds: 4));
+          .timeout(
+            const Duration(seconds: 4),
+            onTimeout: () =>
+                throw TimeoutException('geocoding_timeout', const Duration(seconds: 4)),
+          );
       if (placemarks.isNotEmpty) {
         final p = placemarks.first;
         final parts = [p.street, p.subLocality, p.locality]
