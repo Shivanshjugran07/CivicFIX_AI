@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -109,8 +110,18 @@ class CivicCategory {
   final String id;
   final String title;
   final IconData icon;
+  final String description;
+  final Color accentColor;
+  final String tag;
 
-  const CivicCategory(this.id, this.title, this.icon);
+  const CivicCategory(
+    this.id,
+    this.title,
+    this.icon, {
+    this.description = '',
+    this.accentColor = const Color(0xFF1B7A3E),
+    this.tag = 'Civic',
+  });
 
   static CivicCategory forId(String id) {
     return kCivicCategories.firstWhere(
@@ -121,13 +132,62 @@ class CivicCategory {
 }
 
 const kCivicCategories = [
-  CivicCategory('pothole', 'Pothole / Road Damage', Icons.construction_rounded),
-  CivicCategory('garbage', 'Garbage / Waste', Icons.delete_rounded),
-  CivicCategory('street_light', 'Street Light', Icons.lightbulb_rounded),
-  CivicCategory('water_leakage', 'Water Leakage', Icons.water_drop_rounded),
-  CivicCategory('waterlogging', 'Waterlogging / Drainage', Icons.flood_rounded),
-  CivicCategory('traffic_signal', 'Traffic Light / Signal', Icons.traffic_rounded),
-  CivicCategory('other', 'Other Civic Issue', Icons.description_rounded),
+  CivicCategory(
+    'pothole',
+    'Pothole / Road Damage',
+    Icons.construction_rounded,
+    description: 'Craters, asphalt cracks & road surface damage',
+    accentColor: Color(0xFFE08E1D),
+    tag: 'Roads',
+  ),
+  CivicCategory(
+    'garbage',
+    'Garbage / Waste',
+    Icons.delete_sweep_rounded,
+    description: 'Overflowing bins, litter & illegal dumping',
+    accentColor: Color(0xFF1B7A3E),
+    tag: 'Sanitation',
+  ),
+  CivicCategory(
+    'street_light',
+    'Street Light',
+    Icons.lightbulb_rounded,
+    description: 'Broken street lamps, dark streets & pole damage',
+    accentColor: Color(0xFFEAB308),
+    tag: 'Lighting',
+  ),
+  CivicCategory(
+    'water_leakage',
+    'Water Leakage',
+    Icons.water_drop_rounded,
+    description: 'Pipe bursts, supply leaks & road water pooling',
+    accentColor: Color(0xFF0284C7),
+    tag: 'Water',
+  ),
+  CivicCategory(
+    'waterlogging',
+    'Waterlogging / Drainage',
+    Icons.waves_rounded,
+    description: 'Blocked storm drains, clogged gutters & floods',
+    accentColor: Color(0xFF0D9488),
+    tag: 'Drainage',
+  ),
+  CivicCategory(
+    'traffic_signal',
+    'Traffic Light / Signal',
+    Icons.traffic_rounded,
+    description: 'Malfunctioning signals, timer faults & outages',
+    accentColor: Color(0xFFEF4444),
+    tag: 'Safety',
+  ),
+  CivicCategory(
+    'other',
+    'Other Civic Issue',
+    Icons.description_rounded,
+    description: 'General municipal issues & public property defects',
+    accentColor: Color(0xFF8B5CF6),
+    tag: 'General',
+  ),
 ];
 
 const _categories = kCivicCategories;
@@ -229,10 +289,21 @@ List<String> _issueTypes(String category) {
 // STEP 1 — Select Category
 // ============================================================
 
-class ReportIssueScreen extends StatelessWidget {
+class ReportIssueScreen extends StatefulWidget {
   const ReportIssueScreen({super.key});
 
+  @override
+  State<ReportIssueScreen> createState() => _ReportIssueScreenState();
+}
+
+class _ReportIssueScreenState extends State<ReportIssueScreen> {
+  String? _selectedCategoryId;
+
   void _openCategory(BuildContext context, CivicCategory category) {
+    setState(() {
+      _selectedCategoryId = category.id;
+    });
+
     Navigator.of(context).push(
       slideFadeRoute(
         _PhotoStepScreen(category: category),
@@ -247,95 +318,379 @@ class ReportIssueScreen extends StatelessWidget {
     final bgColor = isDark ? AppDarkColors.background : kBackground;
     final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
     final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
-    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
-    final borderColor = isDark ? AppDarkColors.border : const Color(0xFFD8D8D8);
-    final iconColor = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
         backgroundColor: bgColor,
         elevation: 0,
+        leading: canPop
+            ? IconButton(
+                icon: Icon(Icons.arrow_back_rounded, color: titleColor),
+                onPressed: () => Navigator.of(context).maybePop(),
+                tooltip: 'Back',
+              )
+            : null,
         title: Text(
-          'Report Issue',
+          'Report an Issue',
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'What do you want to report?',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: titleColor,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Screen Header & Subtitle
+              Text(
+                'Report an Issue',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: titleColor,
+                  letterSpacing: -0.4,
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Select the type of civic issue',
-              style: TextStyle(fontSize: 13, color: subColor),
-            ),
-            const SizedBox(height: 18),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _categories.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                childAspectRatio: 1.18,
+              const SizedBox(height: 4),
+              Text(
+                'Help make your city cleaner, safer and smarter.',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  color: subColor,
+                  height: 1.35,
+                ),
               ),
-              itemBuilder: (context, index) {
-                final category = _categories[index];
-                return _EntranceFade(
-                  delay: Duration(milliseconds: 50 * index),
-                  child: _Pressable(
-                    onTap: () => _openCategory(context, category),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: borderColor),
-                        boxShadow: isDark ? AppShadows.darkCard : null,
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            category.icon,
-                            color: iconColor,
-                            size: 31,
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            category.title,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: titleColor,
-                            ),
-                          ),
-                        ],
-                      ),
+              const SizedBox(height: 16),
+
+              // AI-First Informational Banner
+              _buildAiBanner(isDark),
+              const SizedBox(height: 20),
+
+              // Section Label
+              Row(
+                children: [
+                  Text(
+                    'Select Issue Category',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: titleColor,
+                      letterSpacing: -0.2,
                     ),
                   ),
-                );
-              },
-            ),
-          ],
+                  const Spacer(),
+                  Text(
+                    '${_categories.length} categories',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: subColor,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+
+              // Premium Category Selection Cards
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _categories.length,
+                itemBuilder: (context, index) {
+                  final category = _categories[index];
+                  final isSelected = _selectedCategoryId == category.id;
+
+                  return _EntranceFade(
+                    delay: Duration(milliseconds: 35 * index),
+                    child: _Pressable(
+                      onTap: () => _openCategory(context, category),
+                      child: _CategoryCard(
+                        category: category,
+                        isSelected: isSelected,
+                        isDark: isDark,
+                        titleColor: titleColor,
+                        subColor: subColor,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAiBanner(bool isDark) {
+    final bannerBg = isDark
+        ? AppDarkColors.surface
+        : const Color(0xFFEAF5E9);
+    final borderColor = isDark
+        ? AppDarkColors.borderStrong
+        : const Color(0xFFC7EAC5);
+    final accentColor = isDark
+        ? AppDarkColors.primary
+        : kPrimaryGreen;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: bannerBg,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: 1.0),
+        boxShadow: isDark
+            ? AppShadows.darkCard
+            : const [
+                BoxShadow(
+                  color: Color(0x0A1B7A3E),
+                  blurRadius: 10,
+                  offset: Offset(0, 3),
+                ),
+              ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: accentColor.withValues(alpha: isDark ? 0.20 : 0.15),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              color: accentColor,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'CivicFix AI',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? AppDarkColors.textPrimary : kPrimaryGreen,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: accentColor.withValues(alpha: isDark ? 0.25 : 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        'AI-assisted issue detection',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? AppDarkColors.textPrimary : kPrimaryGreen,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Upload clear photos in the next step for automatic computer vision verification and rapid municipal routing.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: isDark
+                        ? AppDarkColors.textSecondary
+                        : const Color(0xFF425A47),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CategoryCard extends StatelessWidget {
+  final CivicCategory category;
+  final bool isSelected;
+  final bool isDark;
+  final Color titleColor;
+  final Color subColor;
+
+  const _CategoryCard({
+    required this.category,
+    required this.isSelected,
+    required this.isDark,
+    required this.titleColor,
+    required this.subColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cardBg = isDark
+        ? (isSelected ? AppDarkColors.surfaceElevated : AppDarkColors.surface)
+        : (isSelected ? const Color(0xFFF2FAF1) : Colors.white);
+
+    final borderColor = isSelected
+        ? (isDark ? AppDarkColors.primary : kPrimaryGreen)
+        : (isDark ? AppDarkColors.border : const Color(0xFFE2E8E0));
+
+    final shadows = isSelected
+        ? (isDark ? AppShadows.darkPrimaryGlow : AppShadows.primaryGlow)
+        : (isDark ? AppShadows.darkCard : AppShadows.subtle);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 11),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: borderColor,
+          width: isSelected ? 1.8 : 1.1,
+        ),
+        boxShadow: shadows,
+      ),
+      child: Row(
+        children: [
+          // Distinct Icon Badge
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: category.accentColor.withValues(
+                alpha: isDark ? 0.20 : 0.12,
+              ),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: category.accentColor.withValues(
+                  alpha: isDark ? 0.38 : 0.22,
+                ),
+                width: 1.0,
+              ),
+            ),
+            child: Icon(
+              category.icon,
+              color: category.accentColor,
+              size: 25,
+            ),
+          ),
+          const SizedBox(width: 14),
+
+          // Title, Tag & Short Description
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        category.title,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: titleColor,
+                          letterSpacing: -0.2,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: category.accentColor.withValues(
+                          alpha: isDark ? 0.18 : 0.10,
+                        ),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        category.tag,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: category.accentColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (category.description.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    category.description,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: subColor,
+                      height: 1.3,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+
+          // Trailing Selection / Navigation Indicator
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isSelected
+                  ? (isDark ? AppDarkColors.primary : kPrimaryGreen)
+                  : (isDark
+                      ? AppDarkColors.surfaceSubdued
+                      : const Color(0xFFF4F6F4)),
+              border: Border.all(
+                color: isSelected
+                    ? (isDark ? AppDarkColors.primary : kPrimaryGreen)
+                    : (isDark
+                        ? AppDarkColors.border
+                        : const Color(0xFFDCE2DA)),
+                width: 1.0,
+              ),
+            ),
+            child: Icon(
+              isSelected
+                  ? Icons.check_rounded
+                  : Icons.chevron_right_rounded,
+              size: isSelected ? 16 : 18,
+              color: isSelected
+                  ? Colors.white
+                  : (isDark ? AppDarkColors.textSecondary : const Color(0xFF7A8B7E)),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -373,6 +728,13 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
     });
   }
 
+  void _clearImage() {
+    setState(() {
+      _imageFile = null;
+      _imageBytes = null;
+    });
+  }
+
   void _continue() {
     if (_imageFile == null) return;
 
@@ -396,132 +758,332 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
     final cardColor = isDark ? AppDarkColors.surface : Colors.white;
     final borderColor = isDark
         ? (hasPhoto ? AppDarkColors.primary : AppDarkColors.border)
-        : (hasPhoto ? Colors.transparent : const Color(0xFFD8D8D8));
+        : (hasPhoto ? const Color(0xFFC7EAC5) : const Color(0xFFDCE2DA));
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final canPop = Navigator.of(context).canPop();
 
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
         backgroundColor: bgColor,
         elevation: 0,
+        leading: canPop
+            ? IconButton(
+                icon: Icon(Icons.arrow_back_rounded, color: titleColor),
+                onPressed: () => Navigator.of(context).maybePop(),
+                tooltip: 'Back',
+              )
+            : null,
         title: Text(
           widget.category.title,
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Add Photo',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: titleColor,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Upload a clear photo of the ${widget.category.title.toLowerCase()} issue',
-                    style: TextStyle(fontSize: 13, color: subColor),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    height: 240,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: cardColor,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: borderColor,
-                        width: 1.4,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Add Photo',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: titleColor,
+                        letterSpacing: -0.4,
                       ),
-                      boxShadow: isDark ? AppShadows.darkCard : null,
                     ),
-                    child: hasPhoto
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(18),
-                            child: Stack(
-                              fit: StackFit.expand,
+                    const SizedBox(height: 4),
+                    Text(
+                      'Upload a clear photo of the ${widget.category.title.toLowerCase()} issue',
+                      style: TextStyle(fontSize: 13.5, color: subColor, height: 1.35),
+                    ),
+                    const SizedBox(height: 14),
+
+                    // CivicFix AI Indicator Banner
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppDarkColors.surfaceSubdued : const Color(0xFFEAF5E9),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: isDark ? AppDarkColors.border : const Color(0xFFC7EAC5),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: brandPrimary.withValues(alpha: isDark ? 0.22 : 0.15),
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 16,
+                              color: brandPrimary,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Image.memory(_imageBytes!, fit: BoxFit.cover),
-                                Positioned(
-                                  right: 10,
-                                  bottom: 10,
-                                  child: CircleAvatar(
-                                    backgroundColor: isDark ? AppDarkColors.surfaceElevated : Colors.white,
-                                    radius: 17,
-                                    child: Icon(
-                                      Icons.check,
-                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
-                                      size: 19,
+                                Row(
+                                  children: [
+                                    Text(
+                                      'CivicFix AI',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDark ? AppDarkColors.textPrimary : kPrimaryGreen,
+                                      ),
                                     ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: brandPrimary.withValues(alpha: isDark ? 0.25 : 0.18),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        'AI-assisted verification',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark ? AppDarkColors.textPrimary : kPrimaryGreen,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Upload a clear photo for computer vision validation & municipal routing.',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: isDark ? AppDarkColors.textSecondary : const Color(0xFF425A47),
                                   ),
                                 ),
                               ],
                             ),
-                          )
-                        : Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.add_a_photo_outlined,
-                                size: 46,
-                                color: isDark ? AppDarkColors.primary : Colors.grey,
-                              ),
-                              const SizedBox(height: 10),
-                              Text(
-                                'Capture or upload a photo',
-                                style: TextStyle(color: isDark ? AppDarkColors.textSecondary : kTextGrey),
-                              ),
-                            ],
                           ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _sourceButton(
-                          icon: Icons.camera_alt_rounded,
-                          label: 'Camera',
-                          onTap: () => _pickImage(ImageSource.camera),
-                        ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _sourceButton(
-                          icon: Icons.photo_library_rounded,
-                          label: 'Gallery',
-                          onTap: () => _pickImage(ImageSource.gallery),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Premium Photo Preview Container
+                    Container(
+                      height: 250,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: borderColor,
+                          width: hasPhoto ? 1.8 : 1.2,
                         ),
+                        boxShadow: isDark
+                            ? (hasPhoto ? AppShadows.darkPrimaryGlow : AppShadows.darkCard)
+                            : (hasPhoto ? AppShadows.primaryGlow : AppShadows.subtle),
                       ),
-                    ],
-                  ),
-                ],
+                      child: hasPhoto
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(22),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Image.memory(_imageBytes!, fit: BoxFit.cover),
+
+                                  // Top-Right "Photo Ready" Badge
+                                  Positioned(
+                                    top: 12,
+                                    right: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: (isDark ? AppDarkColors.surfaceElevated : Colors.white).withValues(alpha: 0.92),
+                                        borderRadius: BorderRadius.circular(20),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x24000000),
+                                            blurRadius: 8,
+                                            offset: Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.check_circle_rounded,
+                                            color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                            size: 16,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            'Photo Ready',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDark ? AppDarkColors.textPrimary : kTextDark,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+
+                                  // Bottom Action Bar: Retake & Remove
+                                  Positioned(
+                                    left: 12,
+                                    right: 12,
+                                    bottom: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: (isDark ? AppDarkColors.surfaceSubdued : Colors.white).withValues(alpha: 0.94),
+                                        borderRadius: BorderRadius.circular(14),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x1F000000),
+                                            blurRadius: 10,
+                                            offset: Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          TextButton.icon(
+                                            onPressed: () => _pickImage(ImageSource.camera),
+                                            icon: Icon(Icons.refresh_rounded, size: 16, color: brandPrimary),
+                                            label: Text(
+                                              'Retake',
+                                              style: TextStyle(
+                                                color: brandPrimary,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12.5,
+                                              ),
+                                            ),
+                                            style: TextButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                              minimumSize: Size.zero,
+                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            ),
+                                          ),
+                                          TextButton.icon(
+                                            onPressed: _clearImage,
+                                            icon: const Icon(Icons.delete_outline_rounded, size: 16, color: Colors.redAccent),
+                                            label: const Text(
+                                              'Remove',
+                                              style: TextStyle(
+                                                color: Colors.redAccent,
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12.5,
+                                              ),
+                                            ),
+                                            style: TextButton.styleFrom(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                              minimumSize: Size.zero,
+                                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            )
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: brandPrimary.withValues(alpha: isDark ? 0.16 : 0.08),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 38,
+                                    color: brandPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Capture or upload a photo',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: titleColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Clear, well-lit photos improve AI accuracy',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: subColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                    const SizedBox(height: 18),
+
+                    // Camera & Gallery Source Buttons
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _sourceButton(
+                            icon: Icons.camera_alt_rounded,
+                            label: 'Camera',
+                            onTap: () => _pickImage(ImageSource.camera),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _sourceButton(
+                            icon: Icons.photo_library_rounded,
+                            label: 'Gallery',
+                            onTap: () => _pickImage(ImageSource.gallery),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _primaryButton(
-                label: 'Continue',
-                enabled: hasPhoto,
-                onPressed: _continue,
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: _primaryButton(
+                  label: 'Continue',
+                  enabled: hasPhoto,
+                  onPressed: _continue,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1661,9 +2223,18 @@ class CategoryValidator {
     required XFile imageFile,
     void Function(String statusMessage)? onProgress,
   }) async {
+    final totalStopwatch = Stopwatch()..start();
+
+    // Stage 1: Image preparation
+    final prepStopwatch = Stopwatch()..start();
+    onProgress?.call('Preparing image...');
+    final prepMs = prepStopwatch.elapsedMilliseconds;
+    debugPrint('[AI] image preparation: $prepMs ms');
+
     // 1. Other Civic Issue: Flexible category.
     if (selectedCategory.id == 'other') {
       onProgress?.call('Connecting to AI...');
+      final geminiStopwatch = Stopwatch()..start();
       try {
         onProgress?.call('Validating issue category...');
         final geminiResult = categoryValidatorOverride != null
@@ -1676,12 +2247,20 @@ class CategoryValidator {
                 selectedCategory: selectedCategory.title,
               );
 
+        final geminiMs = geminiStopwatch.elapsedMilliseconds;
+        debugPrint('[AI] Gemini validation: $geminiMs ms');
+
+        final processStopwatch = Stopwatch()..start();
         onProgress?.call('Finalizing verification...');
 
         final bool matched = geminiResult['matched'] as bool? ?? false;
         final String detectedCat =
             geminiResult['detected_category'] as String? ?? 'Other Civic Issue';
         final String? reason = geminiResult['reason'] as String?;
+
+        final processMs = processStopwatch.elapsedMilliseconds;
+        debugPrint('[AI] result processing: $processMs ms');
+        debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
 
         if (!matched && detectedCat == 'Unclear / Unsupported') {
           return CategoryValidationResult.mismatch(
@@ -1709,6 +2288,7 @@ class CategoryValidator {
       final potholeDetector =
           _detectors['pothole'] ?? PotholeCategoryDetector();
 
+      final geminiStopwatch = Stopwatch()..start();
       final geminiFuture = (categoryValidatorOverride != null
           ? categoryValidatorOverride!(
               imageFile: imageFile,
@@ -1719,6 +2299,7 @@ class CategoryValidator {
               selectedCategory: selectedCategory.title,
             ));
 
+      final yoloStopwatch = Stopwatch()..start();
       final yoloFuture = potholeDetector
           .detect(imageFile)
           .catchError((_) => null);
@@ -1732,6 +2313,9 @@ class CategoryValidator {
         final results = await Future.wait([geminiFuture, yoloFuture]);
         geminiResult = results[0] as Map<String, dynamic>;
         output = results[1] as DetectionOutput?;
+
+        debugPrint('[AI] Gemini validation: ${geminiStopwatch.elapsedMilliseconds} ms');
+        debugPrint('[AI] YOLO detection: ${yoloStopwatch.elapsedMilliseconds} ms');
       } on CategoryValidationException {
         rethrow;
       } on DetectException {
@@ -1742,12 +2326,16 @@ class CategoryValidator {
         );
       }
 
+      final processStopwatch = Stopwatch()..start();
       onProgress?.call('Finalizing detection...');
 
       final bool geminiMatched = geminiResult['matched'] as bool? ?? false;
       final String geminiDetected =
           geminiResult['detected_category'] as String? ?? 'Unclear / Unsupported';
       final String? geminiReason = geminiResult['reason'] as String?;
+
+      debugPrint('[AI] result processing: ${processStopwatch.elapsedMilliseconds} ms');
+      debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
 
       if (!geminiMatched || geminiDetected != 'Pothole / Road Damage') {
         return CategoryValidationResult.mismatch(
@@ -1774,6 +2362,7 @@ class CategoryValidator {
 
     // 3. For other categories (Garbage / Waste, Street Light, Water Leakage, Waterlogging / Drainage, Traffic Light / Signal):
     onProgress?.call('Connecting to AI...');
+    final geminiStopwatch = Stopwatch()..start();
     Map<String, dynamic> geminiResult;
     try {
       onProgress?.call('Validating ${selectedCategory.title}...');
@@ -1786,6 +2375,7 @@ class CategoryValidator {
               imageFile: imageFile,
               selectedCategory: selectedCategory.title,
             );
+      debugPrint('[AI] Gemini validation: ${geminiStopwatch.elapsedMilliseconds} ms');
       onProgress?.call('Finalizing verification...');
     } on CategoryValidationException {
       rethrow;
@@ -1795,10 +2385,14 @@ class CategoryValidator {
       );
     }
 
+    final processStopwatch = Stopwatch()..start();
     final bool geminiMatched = geminiResult['matched'] as bool? ?? false;
     final String geminiDetected =
         geminiResult['detected_category'] as String? ?? 'Unclear / Unsupported';
     final String? geminiReason = geminiResult['reason'] as String?;
+
+    debugPrint('[AI] result processing: ${processStopwatch.elapsedMilliseconds} ms');
+    debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
 
     if (!geminiMatched) {
       return CategoryValidationResult.mismatch(
@@ -1828,31 +2422,48 @@ class _AIProcessingStepScreen extends StatefulWidget {
 
 class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
     with TickerProviderStateMixin {
-  late AnimationController _spinController;
+  late AnimationController _scanningController;
   late AnimationController _pulseController;
+  late AnimationController _checkSuccessController;
 
+  Uint8List? _imageBytes;
   bool _error = false;
   String _errorText = '';
   late String _statusText;
+  bool _isSuccess = false;
+  CategoryValidationResult? _validationResult;
 
   @override
   void initState() {
     super.initState();
-    _statusText = widget.category.id == 'pothole'
-        ? 'Connecting to AI...'
-        : 'Connecting to AI...';
+    _statusText = 'Preparing image...';
 
-    _spinController = AnimationController(
+    _scanningController = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 1),
-    )..repeat();
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
 
     _pulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 900),
+      duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
 
+    _checkSuccessController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
+
+    _loadImageBytes();
     _run();
+  }
+
+  Future<void> _loadImageBytes() async {
+    try {
+      final bytes = await widget.imageFile.readAsBytes();
+      if (mounted) {
+        setState(() => _imageBytes = bytes);
+      }
+    } catch (_) {}
   }
 
   Future<void> _run() async {
@@ -1883,18 +2494,16 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
         return;
       }
 
-      // Valid: Proceed to Step 3 (Location)
-      Navigator.of(context).pushReplacement(
-        slideFadeRoute(
-          _LocationStepScreen(
-            category: widget.category,
-            imageFile: widget.imageFile,
-            severity: validation.severity,
-            confidence: validation.confidence,
-            roadDamageScore: validation.roadDamageScore,
-          ),
-        ),
-      );
+      // Valid: Show verified success result card with animation
+      _scanningController.stop();
+      _pulseController.stop();
+      _checkSuccessController.forward();
+
+      setState(() {
+        _isSuccess = true;
+        _validationResult = validation;
+        _statusText = 'Issue Verified';
+      });
     } on CategoryValidationException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1911,26 +2520,44 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
       if (!mounted) return;
       setState(() {
         _error = true;
-        _errorText = 'AI verification failed. Please try again.';
+        _errorText = 'AI verification failed. Please check your connection and try again.';
       });
     }
   }
 
+  void _continueToLocation() {
+    if (_validationResult == null) return;
+
+    Navigator.of(context).pushReplacement(
+      slideFadeRoute(
+        _LocationStepScreen(
+          category: widget.category,
+          imageFile: widget.imageFile,
+          severity: _validationResult!.severity,
+          confidence: _validationResult!.confidence,
+          roadDamageScore: _validationResult!.roadDamageScore,
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
-    _spinController.dispose();
+    _scanningController.dispose();
     _pulseController.dispose();
+    _checkSuccessController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isPothole = widget.category.id == 'pothole';
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor = isDark ? AppDarkColors.background : kBackground;
     final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
     final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
     final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final disableAnimations = MediaQuery.of(context).disableAnimations;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -1939,145 +2566,675 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
         elevation: 0,
         automaticallyImplyLeading: false,
         title: Text(
-          isPothole ? 'AI Detection in Progress' : 'Category Validation',
+          _isSuccess ? 'Issue Verified' : 'AI Verification',
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
       ),
-      body: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: _error
-            ? Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.error_outline_rounded,
-                    color: Colors.red,
-                    size: 60,
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Could not verify the issue',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: titleColor,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _errorText,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: subColor,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  ElevatedButton(
-                    onPressed: () {
-                      setState(() {
-                        _error = false;
-                        _errorText = '';
-                        _statusText = isPothole ? 'Connecting to AI...' : 'Connecting to AI...';
-                      });
-                      _run();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: brandPrimary,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text('Try Again'),
-                  ),
-                ],
-              )
-            : Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AnimatedBuilder(
-                    animation: _pulseController,
-                    builder: (context, child) {
-                      final scale =
-                          1 + (_pulseController.value * .08);
-                      return Transform.scale(
-                        scale: scale,
-                        child: child,
-                      );
-                    },
-                    child: RotationTransition(
-                      turns: _spinController,
-                      child: Container(
-                        width: 90,
-                        height: 90,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: brandPrimary,
-                            width: 4,
-                          ),
-                          boxShadow: isDark
-                              ? [
-                                  BoxShadow(
-                                    color: brandPrimary.withValues(alpha: 0.35),
-                                    blurRadius: 18,
-                                    spreadRadius: 2,
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child: Icon(
-                          Icons.autorenew_rounded,
-                          color: brandPrimary,
-                          size: 36,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: Text(
-                      _statusText,
-                      key: ValueKey<String>(_statusText),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        color: titleColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    isPothole
-                        ? 'Our AI verifies category and computes genuine severity metrics.'
-                        : 'Verifying that the photo matches the selected civic issue.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: subColor,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    isPothole
-                        ? 'Analyzing image...'
-                        : 'Validation takes only a moment.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: subColor.withValues(alpha: .85),
-                      fontStyle: FontStyle.italic,
-                    ),
-                  ),
-                ],
-              ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
+          child: _error
+              ? _buildErrorView(brandPrimary, titleColor, subColor, cardColor, isDark)
+              : (_isSuccess
+                  ? _buildSuccessResultView(brandPrimary, titleColor, subColor, cardColor, isDark)
+                  : _buildScanningView(brandPrimary, titleColor, subColor, cardColor, isDark, disableAnimations)),
+        ),
       ),
     );
+  }
+
+  Widget _buildScanningView(
+    Color brandPrimary,
+    Color titleColor,
+    Color subColor,
+    Color cardColor,
+    bool isDark,
+    bool disableAnimations,
+  ) {
+    return Column(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+
+                // AI Scanning Image Container with Laser Overlay
+                Center(
+                  child: Container(
+                    width: double.infinity,
+                    height: 240,
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: brandPrimary.withValues(alpha: isDark ? 0.45 : 0.35),
+                        width: 1.6,
+                      ),
+                      boxShadow: isDark ? AppShadows.darkPrimaryGlow : AppShadows.primaryGlow,
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(22),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Underlying Photo
+                          if (_imageBytes != null)
+                            Image.memory(_imageBytes!, fit: BoxFit.cover)
+                          else
+                            Container(
+                              color: isDark ? AppDarkColors.surfaceSubdued : AppColors.surfaceSubdued,
+                              child: Center(
+                                child: Icon(
+                                  widget.category.icon,
+                                  size: 54,
+                                  color: brandPrimary.withValues(alpha: 0.6),
+                                ),
+                              ),
+                            ),
+
+                          // Dark/Light Ambient Scan Tint
+                          Container(
+                            color: isDark
+                                ? Colors.black.withValues(alpha: 0.35)
+                                : Colors.black.withValues(alpha: 0.15),
+                          ),
+
+                          // Laser Scanning Line Animation
+                          if (!disableAnimations)
+                            AnimatedBuilder(
+                              animation: _scanningController,
+                              builder: (context, _) {
+                                return CustomPaint(
+                                  painter: _AiScanOverlayPainter(
+                                    progress: _scanningController.value,
+                                    scanColor: brandPrimary,
+                                    isDark: isDark,
+                                  ),
+                                );
+                              },
+                            ),
+
+                          // Top-Left CivicFix AI Live Badge
+                          Positioned(
+                            top: 12,
+                            left: 12,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: (isDark ? AppDarkColors.surfaceElevated : Colors.white).withValues(alpha: 0.94),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: brandPrimary.withValues(alpha: 0.4),
+                                  width: 1.0,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: brandPrimary,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'CivicFix AI Analyzing',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? AppDarkColors.textPrimary : kTextDark,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 28),
+
+                // Progressive Status Text with Smooth Transitions
+                Text(
+                  'CivicFix AI is analyzing...',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: titleColor,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: Container(
+                    key: ValueKey<String>(_statusText),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: brandPrimary.withValues(alpha: isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: brandPrimary.withValues(alpha: isDark ? 0.35 : 0.20),
+                        width: 1.0,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: brandPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _statusText,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: brandPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                Text(
+                  widget.category.id == 'pothole'
+                      ? 'Executing computer vision model to cross-validate issue category and compute accurate road damage metrics.'
+                      : 'Validating issue category and municipal criteria using AI verification.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: subColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSuccessResultView(
+    Color brandPrimary,
+    Color titleColor,
+    Color subColor,
+    Color cardColor,
+    bool isDark,
+  ) {
+    final validation = _validationResult;
+    final hasSeverity = validation?.severity != null;
+    final hasConfidence = validation?.confidence != null;
+    final hasRoadDamage = validation?.roadDamageScore != null;
+
+    return Column(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+
+                // Success Animated Checkmark
+                ScaleTransition(
+                  scale: CurvedAnimation(
+                    parent: _checkSuccessController,
+                    curve: Curves.elasticOut,
+                  ),
+                  child: Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: (isDark ? AppDarkColors.success : kPrimaryGreen).withValues(alpha: 0.16),
+                      border: Border.all(
+                        color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                        width: 2.5,
+                      ),
+                      boxShadow: isDark
+                          ? [
+                              BoxShadow(
+                                color: AppDarkColors.success.withValues(alpha: 0.35),
+                                blurRadius: 18,
+                                offset: const Offset(0, 4),
+                              ),
+                            ]
+                          : [
+                              const BoxShadow(
+                                color: Color(0x281B7A3E),
+                                blurRadius: 16,
+                                offset: Offset(0, 4),
+                              ),
+                            ],
+                    ),
+                    child: Icon(
+                      Icons.check_rounded,
+                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                      size: 44,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                Text(
+                  '✓ Issue Verified',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: titleColor,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Photo verified by CivicFix AI for ${widget.category.title}',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: subColor,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 22),
+
+                // Verified Results Card
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                      width: 1.2,
+                    ),
+                    boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Header Row: Category Badge
+                      Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: widget.category.accentColor.withValues(
+                                alpha: isDark ? 0.20 : 0.12,
+                              ),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: widget.category.accentColor.withValues(
+                                  alpha: isDark ? 0.38 : 0.22,
+                                ),
+                              ),
+                            ),
+                            child: Icon(
+                              widget.category.icon,
+                              color: widget.category.accentColor,
+                              size: 24,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  widget.category.title,
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: titleColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.verified_rounded,
+                                      size: 14,
+                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Category Match Confirmed',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Divider(
+                        color: isDark ? AppDarkColors.divider : const Color(0xFFE5E5E5),
+                        height: 1,
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Genuine AI Metrics (if available)
+                      if (hasSeverity) ...[
+                        _buildResultMetricRow(
+                          label: 'Severity',
+                          valueWidget: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: _severityColor(validation!.severity!, isDark).withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: _severityColor(validation.severity!, isDark).withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Text(
+                              validation.severity!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: _severityColor(validation.severity!, isDark),
+                              ),
+                            ),
+                          ),
+                          titleColor: titleColor,
+                          subColor: subColor,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+
+                      if (hasConfidence) ...[
+                        _buildResultMetricRow(
+                          label: 'AI Confidence',
+                          valueWidget: Text(
+                            '${(validation!.confidence! * 100).toStringAsFixed(0)}%',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor,
+                            ),
+                          ),
+                          titleColor: titleColor,
+                          subColor: subColor,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+
+                      if (hasRoadDamage) ...[
+                        _buildResultMetricRow(
+                          label: 'Road Damage Score',
+                          valueWidget: Text(
+                            '${validation!.roadDamageScore} / 100',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor,
+                            ),
+                          ),
+                          titleColor: titleColor,
+                          subColor: subColor,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+
+                      if (!hasSeverity && !hasConfidence)
+                        _buildResultMetricRow(
+                          label: 'Validation Status',
+                          valueWidget: Text(
+                            'Verified for Processing',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                            ),
+                          ),
+                          titleColor: titleColor,
+                          subColor: subColor,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Continue to Location CTA
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: _primaryButton(
+              label: 'Continue to Location',
+              enabled: true,
+              onPressed: _continueToLocation,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildResultMetricRow({
+    required String label,
+    required Widget valueWidget,
+    required Color titleColor,
+    required Color subColor,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            color: subColor,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        valueWidget,
+      ],
+    );
+  }
+
+  Color _severityColor(String severity, bool isDark) {
+    switch (severity.toLowerCase()) {
+      case 'high':
+      case 'critical':
+        return isDark ? AppDarkColors.error : AppColors.error;
+      case 'medium':
+        return isDark ? AppDarkColors.warning : AppColors.warning;
+      case 'low':
+      default:
+        return isDark ? AppDarkColors.success : AppColors.success;
+    }
+  }
+
+  Widget _buildErrorView(
+    Color brandPrimary,
+    Color titleColor,
+    Color subColor,
+    Color cardColor,
+    bool isDark,
+  ) {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Spacer(),
+        Container(
+          width: 76,
+          height: 76,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: (isDark ? AppDarkColors.error : AppColors.error).withValues(alpha: 0.15),
+            border: Border.all(
+              color: isDark ? AppDarkColors.error : AppColors.error,
+              width: 2.0,
+            ),
+          ),
+          child: Icon(
+            Icons.error_outline_rounded,
+            color: isDark ? AppDarkColors.error : AppColors.error,
+            size: 42,
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          "AI verification couldn't be completed",
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            color: titleColor,
+            letterSpacing: -0.3,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          _errorText,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13.5,
+            color: subColor,
+            height: 1.35,
+          ),
+        ),
+        const Spacer(),
+        _primaryButton(
+          label: 'Try Again',
+          enabled: true,
+          onPressed: () {
+            setState(() {
+              _error = false;
+              _errorText = '';
+              _statusText = 'Preparing image...';
+            });
+            _run();
+          },
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: OutlinedButton(
+            onPressed: () => Navigator.of(context).pop(),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: cardColor,
+              side: BorderSide(color: brandPrimary, width: 1.4),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            child: Text(
+              'Change Photo',
+              style: TextStyle(
+                color: brandPrimary,
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Custom laser scan line and ambient beam painter for AI verification.
+class _AiScanOverlayPainter extends CustomPainter {
+  final double progress;
+  final Color scanColor;
+  final bool isDark;
+
+  _AiScanOverlayPainter({
+    required this.progress,
+    required this.scanColor,
+    required this.isDark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    final y = size.height * progress;
+
+    // Gradient beam above the laser scan line
+    const beamHeight = 42.0;
+    final topY = (y - beamHeight).clamp(0.0, size.height);
+    final beamRect = Rect.fromLTRB(0, topY, size.width, y);
+    final beamPaint = Paint()
+      ..shader = ui.Gradient.linear(
+        Offset(0, topY),
+        Offset(0, y),
+        [
+          scanColor.withValues(alpha: 0.0),
+          scanColor.withValues(alpha: isDark ? 0.28 : 0.18),
+        ],
+      );
+    canvas.drawRect(beamRect, beamPaint);
+
+    // Laser Line
+    final linePaint = Paint()
+      ..color = scanColor
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+
+    // Corner targeting brackets
+    final bracketPaint = Paint()
+      ..color = scanColor.withValues(alpha: isDark ? 0.85 : 0.70)
+      ..strokeWidth = 2.5
+      ..style = PaintingStyle.stroke;
+    const cornerSize = 16.0;
+
+    // Top-Left
+    canvas.drawLine(const Offset(6, 6), const Offset(6 + cornerSize, 6), bracketPaint);
+    canvas.drawLine(const Offset(6, 6), const Offset(6, 6 + cornerSize), bracketPaint);
+
+    // Top-Right
+    canvas.drawLine(Offset(size.width - 6, 6), Offset(size.width - 6 - cornerSize, 6), bracketPaint);
+    canvas.drawLine(Offset(size.width - 6, 6), Offset(size.width - 6, 6 + cornerSize), bracketPaint);
+
+    // Bottom-Left
+    canvas.drawLine(Offset(6, size.height - 6), Offset(6 + cornerSize, size.height - 6), bracketPaint);
+    canvas.drawLine(Offset(6, size.height - 6), Offset(6, size.height - 6 - cornerSize), bracketPaint);
+
+    // Bottom-Right
+    canvas.drawLine(Offset(size.width - 6, size.height - 6), Offset(size.width - 6 - cornerSize, size.height - 6), bracketPaint);
+    canvas.drawLine(Offset(size.width - 6, size.height - 6), Offset(size.width - 6, size.height - 6 - cornerSize), bracketPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AiScanOverlayPainter oldDelegate) {
+    return oldDelegate.progress != progress || oldDelegate.scanColor != scanColor;
   }
 }
 
@@ -2150,33 +3307,34 @@ class _CategoryMismatchScreen extends StatelessWidget {
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
       ),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
           child: Column(
             children: [
               const Spacer(),
               Container(
-                width: 84,
-                height: 84,
+                width: 80,
+                height: 80,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: isDark ? const Color(0x28F59E0B) : Colors.amber.shade50,
                   border: Border.all(
                     color: isDark ? const Color(0xFFF59E0B) : Colors.amber.shade600,
-                    width: 2.5,
+                    width: 2.2,
                   ),
                 ),
                 child: Icon(
                   Icons.warning_amber_rounded,
                   color: isDark ? const Color(0xFFFBBF24) : Colors.amber.shade800,
-                  size: 48,
+                  size: 44,
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               Text(
                 'Wrong Issue Category',
                 textAlign: TextAlign.center,
@@ -2184,6 +3342,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                   fontSize: 22,
                   fontWeight: FontWeight.w800,
                   color: titleColor,
+                  letterSpacing: -0.3,
                 ),
               ),
               const SizedBox(height: 14),
@@ -2192,11 +3351,12 @@ class _CategoryMismatchScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: cardColor,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: isDark ? AppDarkColors.border : const Color(0xFFE5E5E5),
+                    color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                    width: 1.1,
                   ),
-                  boxShadow: isDark ? AppShadows.darkCard : null,
+                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
                 ),
                 child: Column(
                   children: [
@@ -2204,7 +3364,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                       message,
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w700,
                         color: titleColor,
                         height: 1.35,
@@ -2212,7 +3372,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 14),
                     Divider(
-                      color: isDark ? AppDarkColors.borderSubtle : Colors.grey.shade200,
+                      color: isDark ? AppDarkColors.divider : const Color(0xFFE5E5E5),
                       height: 1,
                     ),
                     const SizedBox(height: 14),
@@ -2267,6 +3427,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12.5,
                   color: subColor,
+                  height: 1.35,
                 ),
               ),
               const Spacer(),
@@ -2283,7 +3444,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                   onPressed: () => _uploadAnotherPhoto(context),
                   style: OutlinedButton.styleFrom(
                     backgroundColor: cardColor,
-                    side: BorderSide(color: brandPrimary, width: 1.5),
+                    side: BorderSide(color: brandPrimary, width: 1.4),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
@@ -2292,7 +3453,7 @@ class _CategoryMismatchScreen extends StatelessWidget {
                     'Upload Another Photo',
                     style: TextStyle(
                       color: brandPrimary,
-                      fontSize: 16,
+                      fontSize: 15,
                       fontWeight: FontWeight.w700,
                     ),
                   ),

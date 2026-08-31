@@ -23,6 +23,7 @@ void main() {
       // 1. Header / Greeting
       expect(find.textContaining('👋'), findsOneWidget);
       expect(find.text("Let's make our city better together."), findsOneWidget);
+      expect(find.byIcon(Icons.light_mode_rounded), findsOneWidget);
       expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
 
       // 2. Civic Impact Card

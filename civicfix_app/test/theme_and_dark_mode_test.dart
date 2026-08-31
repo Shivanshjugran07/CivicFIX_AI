@@ -214,8 +214,127 @@ void main() {
     });
   });
 
+  group('Home Screen Theme Toggle & Synchronization Tests', () {
+    setUp(() {
+      CivicThemeController.setThemeMode(ThemeMode.light);
+    });
+
+    tearDown(() {
+      CivicThemeController.setThemeMode(ThemeMode.light);
+    });
+
+    testWidgets('HomeScreen header renders compact theme toggle (☀️) beside notification bell in Light Mode',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(
+        ValueListenableBuilder<ThemeMode>(
+          valueListenable: CivicThemeController.modeNotifier,
+          builder: (context, mode, _) {
+            return MaterialApp(
+              theme: AppTheme.lightTheme,
+              darkTheme: AppTheme.darkTheme,
+              themeMode: mode,
+              home: const HomeScreen(),
+            );
+          },
+        ),
+      );
+
+      await tester.pump(const Duration(milliseconds: 800));
+
+      // Notification bell is present
+      expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
+
+      // Home header theme toggle is present with sun icon in Light Mode
+      expect(find.byKey(const ValueKey('home_theme_toggle_button')), findsOneWidget);
+      expect(find.byIcon(Icons.light_mode_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.dark_mode_rounded), findsNothing);
+    });
+
+    testWidgets('Tapping Home theme toggle switches to Dark Mode (🌙) and syncs across Profile',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(600, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        ValueListenableBuilder<ThemeMode>(
+          valueListenable: CivicThemeController.modeNotifier,
+          builder: (context, mode, _) {
+            return MaterialApp(
+              theme: AppTheme.lightTheme,
+              darkTheme: AppTheme.darkTheme,
+              themeMode: mode,
+              home: const HomeScreen(),
+            );
+          },
+        ),
+      );
+
+      await tester.pump(const Duration(milliseconds: 800));
+
+      // 1. Initial State: Light Mode (☀️)
+      expect(CivicThemeController.currentMode, ThemeMode.light);
+      expect(find.byIcon(Icons.light_mode_rounded), findsOneWidget);
+
+      // 2. Tap Theme Toggle in Home Header
+      final toggleBtn = find.byKey(const ValueKey('home_theme_toggle_button'));
+      await tester.tap(toggleBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      // 3. Mode changes to Dark Mode and Home icon changes to 🌙
+      expect(CivicThemeController.currentMode, ThemeMode.dark);
+      expect(find.byIcon(Icons.dark_mode_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.light_mode_rounded), findsNothing);
+
+      // 4. Navigate to Profile Screen via Bottom Nav
+      final profileTab = find.descendant(
+        of: find.byType(BottomAppBar),
+        matching: find.text('Profile'),
+      );
+      await tester.tap(profileTab);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 5. Verify Profile theme toggle is synchronized to Dark Mode
+      expect(find.text('Dark (Night City)'), findsOneWidget);
+      final switchFinder = find.byType(Switch);
+      expect(switchFinder, findsOneWidget);
+      final Switch switchWidget = tester.widget(switchFinder);
+      expect(switchWidget.value, isTrue);
+
+      // 6. Switch back to Light Mode from Profile
+      await tester.tap(switchFinder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+
+      expect(CivicThemeController.currentMode, ThemeMode.light);
+      expect(find.text('Light (Nature)'), findsOneWidget);
+
+      // 7. Navigate back to Home Tab
+      final homeTab = find.descendant(
+        of: find.byType(BottomAppBar),
+        matching: find.text('Home'),
+      );
+      await tester.tap(homeTab);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // 8. Home theme toggle reflects Light Mode (☀️) and notification bell remains active
+      expect(find.byIcon(Icons.light_mode_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.notifications_outlined), findsOneWidget);
+    });
+  });
+
   group('Report Issue Flow Dark Mode & Light Mode Tests', () {
-    testWidgets('ReportIssueScreen renders all 7 categories in Dark Mode with dark theme styles',
+    testWidgets('ReportIssueScreen renders header, subtitle, AI banner, and all 7 categories in Dark Mode',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -228,21 +347,38 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      expect(find.text('Report Issue'), findsOneWidget);
-      expect(find.text('What do you want to report?'), findsOneWidget);
-      expect(find.text('Select the type of civic issue'), findsOneWidget);
+      // Verify Header & Subtitle
+      expect(find.text('Report an Issue'), findsWidgets);
+      expect(find.text('Help make your city cleaner, safer and smarter.'), findsOneWidget);
 
-      // Verify all 7 categories render
+      // Verify AI-First Banner
+      expect(find.text('CivicFix AI'), findsOneWidget);
+      expect(find.text('AI-assisted issue detection'), findsOneWidget);
+
+      // Verify all 7 categories render with titles and descriptions
       expect(find.text('Pothole / Road Damage'), findsOneWidget);
+      expect(find.text('Craters, asphalt cracks & road surface damage'), findsOneWidget);
+
       expect(find.text('Garbage / Waste'), findsOneWidget);
+      expect(find.text('Overflowing bins, litter & illegal dumping'), findsOneWidget);
+
       expect(find.text('Street Light'), findsOneWidget);
+      expect(find.text('Broken street lamps, dark streets & pole damage'), findsOneWidget);
+
       expect(find.text('Water Leakage'), findsOneWidget);
+      expect(find.text('Pipe bursts, supply leaks & road water pooling'), findsOneWidget);
+
       expect(find.text('Waterlogging / Drainage'), findsOneWidget);
+      expect(find.text('Blocked storm drains, clogged gutters & floods'), findsOneWidget);
+
       expect(find.text('Traffic Light / Signal'), findsOneWidget);
+      expect(find.text('Malfunctioning signals, timer faults & outages'), findsOneWidget);
+
       expect(find.text('Other Civic Issue'), findsOneWidget);
+      expect(find.text('General municipal issues & public property defects'), findsOneWidget);
     });
 
-    testWidgets('ReportIssueScreen preserves original Light Mode UI styling when themeMode is light',
+    testWidgets('ReportIssueScreen renders correctly in Light Mode and tapping a category selects and opens photo step',
         (WidgetTester tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -255,9 +391,16 @@ void main() {
 
       await tester.pumpAndSettle();
 
-      expect(find.text('Report Issue'), findsOneWidget);
-      expect(find.text('What do you want to report?'), findsOneWidget);
+      expect(find.text('Report an Issue'), findsWidgets);
+      expect(find.text('Help make your city cleaner, safer and smarter.'), findsOneWidget);
+      expect(find.text('CivicFix AI'), findsOneWidget);
       expect(find.text('Pothole / Road Damage'), findsOneWidget);
+
+      // Tap Pothole category to verify transition into photo step screen
+      await tester.tap(find.text('Pothole / Road Damage'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add Photo'), findsOneWidget);
     });
 
     testWidgets('TimelineScreen renders complaint tracker in Dark Mode with dark styles',

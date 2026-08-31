@@ -3279,6 +3279,51 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                       ],
                     ),
                   ),
+                  const SizedBox(width: 12),
+                  // Theme Toggle (Light ☀️ / Dark 🌙)
+                  GestureDetector(
+                    key: const ValueKey('home_theme_toggle_button'),
+                    onTap: CivicThemeController.toggle,
+                    child: Tooltip(
+                      message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeInOut,
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+                          shape: BoxShape.circle,
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                          border: Border.all(
+                            color: isDark ? AppDarkColors.border : AppColors.borderSubtle,
+                            width: 1.0,
+                          ),
+                        ),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (Widget child, Animation<double> animation) {
+                            return RotationTransition(
+                              turns: Tween<double>(begin: 0.75, end: 1.0).animate(animation),
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: Icon(
+                            isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                            key: ValueKey<bool>(isDark),
+                            color: isDark ? AppDarkColors.primary : AppColors.primary,
+                            size: 22,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   GestureDetector(
                     onTap: _openNotifications,
                     child: Stack(
