@@ -694,9 +694,14 @@ class ApiService {
 
   /// Optimizes image bytes before upload (downscales to <= 1024x1024) to reduce upload latency.
   /// Falls back safely to original bytes on failure or in test environments.
-  static Future<Uint8List> optimizeImageBytes(XFile imageFile, {int maxDimension = 1024}) async {
-    final bytes = await imageFile.readAsBytes();
-    if (bytes.lengthInBytes <= 350 * 1024) {
+  static Future<Uint8List> optimizeImageBytes(XFile imageFile, {int maxDimension = 1024, Uint8List? preLoadedBytes}) async {
+    Uint8List bytes;
+    try {
+      bytes = preLoadedBytes ?? await imageFile.readAsBytes();
+    } catch (_) {
+      bytes = Uint8List(0);
+    }
+    if (bytes.isEmpty || bytes.lengthInBytes <= 350 * 1024) {
       return bytes;
     }
     try {
@@ -724,10 +729,10 @@ class ApiService {
   // eventually instead of hanging forever.
   static const Duration detectTimeout = Duration(seconds: 150);
 
-  static Future<Map<String, dynamic>> detectPothole(XFile imageFile) async {
+  static Future<Map<String, dynamic>> detectPothole(XFile imageFile, {Uint8List? preOptimizedBytes}) async {
     final uri = Uri.parse('$baseUrl/detect');
     final request = http.MultipartRequest('POST', uri);
-    final bytes = await optimizeImageBytes(imageFile);
+    final bytes = preOptimizedBytes ?? await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
@@ -831,10 +836,11 @@ class ApiService {
   static Future<Map<String, dynamic>> validateCategory({
     required XFile imageFile,
     required String selectedCategory,
+    Uint8List? preOptimizedBytes,
   }) async {
     final uri = Uri.parse('$baseUrl/validate-category');
     final request = http.MultipartRequest('POST', uri);
-    final bytes = await optimizeImageBytes(imageFile);
+    final bytes = preOptimizedBytes ?? await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );
@@ -942,13 +948,14 @@ class ApiService {
     required double latitude,
     required double longitude,
     required String location,
+    Uint8List? preOptimizedBytes,
   }) async {
     final uri = Uri.parse('$baseUrl/complaints/check-and-create');
     final request = http.MultipartRequest('POST', uri);
     if (authToken != null) {
       request.headers['Authorization'] = 'Bearer $authToken';
     }
-    final bytes = await optimizeImageBytes(imageFile);
+    final bytes = preOptimizedBytes ?? await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
     );

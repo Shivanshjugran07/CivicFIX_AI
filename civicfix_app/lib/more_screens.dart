@@ -3,6 +3,7 @@ import 'package:geolocator/geolocator.dart';
 import 'api_service.dart';
 import 'main.dart';
 import 'report_flow.dart';
+import 'core/services/permission_service.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_text_styles.dart';
@@ -2610,14 +2611,42 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserver {
   List<Complaint>? _complaints;
   bool _isLoadingComplaints = true;
+  CivicPermissionStatus _locationStatus = CivicPermissionStatus.denied;
+  CivicPermissionStatus _notificationStatus = CivicPermissionStatus.denied;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadComplaints();
+    _checkPermissions();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkPermissions();
+    }
+  }
+
+  Future<void> _checkPermissions() async {
+    final loc = await SmartPermissionManager.checkLocationStatus();
+    final notif = await SmartPermissionManager.checkNotificationStatus();
+    if (mounted) {
+      setState(() {
+        _locationStatus = loc;
+        _notificationStatus = notif;
+      });
+    }
   }
 
   Future<void> _loadComplaints() async {
@@ -2748,6 +2777,245 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  void _showPermissionsCenter(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: surfaceColor,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.topSheet),
+      builder: (ctx) => StatefulBuilder(
+        builder: (modalCtx, setModalState) {
+          final isLocGranted = _locationStatus == CivicPermissionStatus.granted;
+          final isNotifGranted = _notificationStatus == CivicPermissionStatus.granted;
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: isDark ? AppDarkColors.borderStrong : AppColors.border,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: brandPrimary.withValues(alpha: 0.12),
+                          borderRadius: AppRadius.allMd,
+                        ),
+                        child: Icon(Icons.security_rounded, color: brandPrimary, size: 24),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'App Permissions Center',
+                              style: AppTextStyles.cardTitle.copyWith(
+                                color: titleColor,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'Live system permissions & access control',
+                              style: AppTextStyles.caption.copyWith(color: bodyColor),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  // Location Row
+                  _buildPermissionTile(
+                    title: 'Location Access',
+                    subtitle: isLocGranted
+                        ? 'Allowed for accurate civic issue geotagging'
+                        : (_locationStatus == CivicPermissionStatus.serviceDisabled
+                            ? 'GPS service is currently turned off'
+                            : 'Needs access to pin civic issues'),
+                    icon: Icons.location_on_outlined,
+                    isGranted: isLocGranted,
+                    actionText: isLocGranted ? 'Manage' : 'Allow',
+                    onAction: () async {
+                      if (_locationStatus == CivicPermissionStatus.serviceDisabled) {
+                        await SmartPermissionManager.openLocationSettings();
+                      } else if (_locationStatus == CivicPermissionStatus.permanentlyDenied || isLocGranted) {
+                        await SmartPermissionManager.openAppSettings();
+                      } else {
+                        await SmartPermissionManager.requestLocationPermission();
+                        await _checkPermissions();
+                        setModalState(() {});
+                      }
+                    },
+                    isDark: isDark,
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Notification Row
+                  _buildPermissionTile(
+                    title: 'Push Notifications',
+                    subtitle: isNotifGranted
+                        ? 'Allowed for real-time complaint status alerts'
+                        : 'Needs access to notify you of issue resolution',
+                    icon: Icons.notifications_active_outlined,
+                    isGranted: isNotifGranted,
+                    actionText: isNotifGranted ? 'Manage' : 'Allow',
+                    onAction: () async {
+                      if (isNotifGranted) {
+                        await SmartPermissionManager.openAppSettings();
+                      } else {
+                        await SmartPermissionManager.requestNotificationPermission();
+                        await _checkPermissions();
+                        setModalState(() {});
+                      }
+                    },
+                    isDark: isDark,
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Camera Row
+                  _buildPermissionTile(
+                    title: 'Camera Access',
+                    subtitle: 'Requested when capturing live photos of civic issues',
+                    icon: Icons.camera_alt_outlined,
+                    isGranted: true,
+                    actionText: 'Manage',
+                    onAction: () => SmartPermissionManager.openAppSettings(),
+                    isDark: isDark,
+                  ),
+
+                  const SizedBox(height: 24),
+                  CivicButton(
+                    text: 'Done',
+                    size: CivicButtonSize.medium,
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildPermissionTile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required bool isGranted,
+    required String actionText,
+    required VoidCallback onAction,
+    required bool isDark,
+  }) {
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+    final successColor = isDark ? AppDarkColors.success : AppColors.success;
+    final warningColor = isDark ? AppDarkColors.warning : AppColors.warning;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? AppDarkColors.surfaceSubdued : AppColors.surfaceSubdued,
+        borderRadius: AppRadius.allMd,
+        border: Border.all(
+          color: isDark ? AppDarkColors.border : AppColors.borderSubtle,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: (isGranted ? successColor : warningColor).withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              icon,
+              size: 20,
+              color: isGranted ? successColor : warningColor,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      title,
+                      style: AppTextStyles.labelMedium.copyWith(
+                        color: titleColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (isGranted ? successColor : warningColor).withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        isGranted ? 'Allowed' : 'Needs Access',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: isGranted ? successColor : warningColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: AppTextStyles.caption.copyWith(color: bodyColor),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: onAction,
+            style: TextButton.styleFrom(
+              foregroundColor: brandPrimary,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              actionText,
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showNotificationSettings(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
@@ -2820,7 +3088,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.check_circle_rounded, color: isDark ? AppDarkColors.success : AppColors.success, size: 20),
+                    Icon(
+                      Icons.check_circle_rounded,
+                      color: isDark ? AppDarkColors.success : AppColors.success,
+                      size: 20,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -2868,10 +3140,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ),
               ),
               const SizedBox(height: 20),
-              CivicButton(
-                text: 'Done',
-                size: CivicButtonSize.medium,
-                onPressed: () => Navigator.of(ctx).pop(),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        SmartPermissionManager.openAppSettings();
+                        Navigator.of(ctx).pop();
+                      },
+                      icon: const Icon(Icons.settings_rounded, size: 18),
+                      label: const Text('App Settings'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: AppRadius.allMd),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: CivicButton(
+                      text: 'Done',
+                      size: CivicButtonSize.medium,
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -2886,6 +3179,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
     final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
     final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+    final isGranted = _locationStatus == CivicPermissionStatus.granted;
 
     showModalBottomSheet(
       context: context,
@@ -2955,8 +3249,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Row(
                       children: [
                         Icon(
-                          Icons.check_circle_rounded,
-                          color: isDark ? AppDarkColors.success : AppColors.success,
+                          _locationStatus == CivicPermissionStatus.serviceDisabled
+                              ? Icons.location_off_rounded
+                              : Icons.check_circle_rounded,
+                          color: _locationStatus == CivicPermissionStatus.serviceDisabled
+                              ? (isDark ? AppDarkColors.error : AppColors.error)
+                              : (isDark ? AppDarkColors.success : AppColors.success),
                           size: 18,
                         ),
                         const SizedBox(width: 10),
@@ -2968,9 +3266,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           ),
                         ),
                         Text(
-                          'Active',
+                          _locationStatus == CivicPermissionStatus.serviceDisabled ? 'Disabled' : 'Active',
                           style: AppTextStyles.bodySmall.copyWith(
-                            color: isDark ? AppDarkColors.textOnSuccess : AppColors.success,
+                            color: _locationStatus == CivicPermissionStatus.serviceDisabled
+                                ? (isDark ? AppDarkColors.error : AppColors.error)
+                                : (isDark ? AppDarkColors.textOnSuccess : AppColors.success),
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -2980,8 +3280,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Row(
                       children: [
                         Icon(
-                          Icons.check_circle_rounded,
-                          color: isDark ? AppDarkColors.success : AppColors.success,
+                          isGranted ? Icons.check_circle_rounded : Icons.info_outline_rounded,
+                          color: isGranted
+                              ? (isDark ? AppDarkColors.success : AppColors.success)
+                              : (isDark ? AppDarkColors.warning : AppColors.warning),
                           size: 18,
                         ),
                         const SizedBox(width: 10),
@@ -2994,9 +3296,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                         Expanded(
                           child: Text(
-                            'Granted (While In Use)',
+                            isGranted
+                                ? 'Granted'
+                                : (_locationStatus == CivicPermissionStatus.permanentlyDenied
+                                    ? 'Permanently Denied'
+                                    : 'Not Granted'),
                             style: AppTextStyles.bodySmall.copyWith(
-                              color: isDark ? AppDarkColors.textOnSuccess : AppColors.success,
+                              color: isGranted
+                                  ? (isDark ? AppDarkColors.textOnSuccess : AppColors.success)
+                                  : (isDark ? AppDarkColors.warning : AppColors.warning),
                               fontWeight: FontWeight.w700,
                             ),
                           ),
@@ -3017,9 +3325,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () {
-                        try {
-                          Geolocator.openAppSettings();
-                        } catch (_) {}
+                        SmartPermissionManager.openAppSettings();
                         Navigator.of(ctx).pop();
                       },
                       icon: const Icon(Icons.settings_rounded, size: 18),
@@ -3627,6 +3933,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 onTap: () => Navigator.of(context).push(
                   slideFadeRoute(const RewardsScreen()),
                 ),
+              ),
+
+              _profileTile(
+                context,
+                Icons.security_rounded,
+                'App Permissions',
+                isDark: isDark,
+                onTap: () => _showPermissionsCenter(context),
               ),
 
               _profileTile(

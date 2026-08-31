@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
@@ -28,7 +29,7 @@ class MockPotholeDetector implements CategoryDetector {
   });
 
   @override
-  Future<DetectionOutput?> detect(XFile imageFile) async {
+  Future<DetectionOutput?> detect(XFile imageFile, {Uint8List? preOptimizedBytes}) async {
     return DetectionOutput(
       categoryId: categoryId,
       categoryTitle: categoryTitle,

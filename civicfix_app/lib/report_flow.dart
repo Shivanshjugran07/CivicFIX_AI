@@ -11,6 +11,7 @@ import 'core/theme/app_colors.dart';
 import 'core/theme/app_shadows.dart';
 import 'core/theme/app_text_styles.dart';
 import 'core/theme/app_icons.dart';
+import 'core/services/permission_service.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -715,19 +716,109 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
   Uint8List? _imageBytes;
 
   Future<void> _pickImage(ImageSource source) async {
-    final picked = await ImagePicker().pickImage(
-      source: source,
-      imageQuality: 85,
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: source,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+
+      setState(() {
+        _imageFile = picked;
+        _imageBytes = bytes;
+      });
+    } on PlatformException catch (_) {
+      if (!mounted) return;
+      if (source == ImageSource.camera) {
+        _showCameraPermissionDialog(context);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (source == ImageSource.camera) {
+        _showCameraPermissionDialog(context);
+      }
+    }
+  }
+
+  void _showCameraPermissionDialog(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: surfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        icon: Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: brandPrimary.withValues(alpha: 0.12),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Icons.camera_alt_rounded, color: brandPrimary, size: 24),
+        ),
+        title: Text(
+          'Camera Access Required',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.headingMedium.copyWith(
+            color: titleColor,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
+        ),
+        content: Text(
+          'Camera permission is required to capture photos of civic issues. You can enable it from settings.',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.bodyMedium.copyWith(
+            color: bodyColor,
+            fontSize: 13.5,
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: titleColor,
+                    side: BorderSide(color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  child: const Text('Cancel'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).pop();
+                    SmartPermissionManager.openAppSettings();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: brandPrimary,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    elevation: 0,
+                  ),
+                  child: const Text('Open Settings'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
-    if (picked == null) return;
-
-    final bytes = await picked.readAsBytes();
-    if (!mounted) return;
-
-    setState(() {
-      _imageFile = picked;
-      _imageBytes = bytes;
-    });
   }
 
   void _clearImage() {
@@ -1114,9 +1205,11 @@ class _LocationStepScreen extends StatefulWidget {
   State<_LocationStepScreen> createState() => _LocationStepScreenState();
 }
 
-class _LocationStepScreenState extends State<_LocationStepScreen> {
+class _LocationStepScreenState extends State<_LocationStepScreen> with WidgetsBindingObserver {
   bool _loading = true;
   String? _error;
+  bool _isPermanentlyDenied = false;
+  bool _isServiceDisabled = false;
   double? _latitude;
   double? _longitude;
   String _address = 'Fetching your current location…';
@@ -1124,16 +1217,81 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadLocation();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && (_isPermanentlyDenied || _isServiceDisabled || _error != null)) {
+      _loadLocation();
+    }
   }
 
   Future<void> _loadLocation() async {
     setState(() {
       _loading = true;
       _error = null;
+      _isPermanentlyDenied = false;
+      _isServiceDisabled = false;
     });
 
     try {
+      final status = await SmartPermissionManager.checkLocationStatus();
+      if (status == CivicPermissionStatus.serviceDisabled) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _isServiceDisabled = true;
+          _error = 'Location services are turned off. Please enable GPS.';
+        });
+        return;
+      }
+      if (status == CivicPermissionStatus.permanentlyDenied) {
+        if (!mounted) return;
+        setState(() {
+          _loading = false;
+          _isPermanentlyDenied = true;
+          _error = 'Location permission is disabled.';
+        });
+        return;
+      }
+      if (status == CivicPermissionStatus.denied) {
+        final requested = await SmartPermissionManager.requestLocationPermission();
+        if (requested == CivicPermissionStatus.denied) {
+          if (!mounted) return;
+          setState(() {
+            _loading = false;
+            _error = 'Location access helps CivicFix identify your location, nearby roads and civic issues.';
+          });
+          return;
+        }
+        if (requested == CivicPermissionStatus.permanentlyDenied) {
+          if (!mounted) return;
+          setState(() {
+            _loading = false;
+            _isPermanentlyDenied = true;
+            _error = 'Location permission is disabled.';
+          });
+          return;
+        }
+        if (requested == CivicPermissionStatus.serviceDisabled) {
+          if (!mounted) return;
+          setState(() {
+            _loading = false;
+            _isServiceDisabled = true;
+            _error = 'Location services are turned off. Please enable GPS.';
+          });
+          return;
+        }
+      }
+
       final result = await ApiService.getCurrentLocation(
         onCoordinatesAvailable: (lat, lon) {
           if (!mounted) return;
@@ -1155,9 +1313,21 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
       });
     } catch (e) {
       if (!mounted) return;
+      final msg = ApiService.sanitizeErrorMessage(e, 'Could not determine your location.');
+      final lower = msg.toLowerCase();
+      final permDenied = lower.contains('permanently denied') || lower.contains('disabled');
+      final serviceOff = lower.contains('services are turned off') || lower.contains('enable gps');
       setState(() {
         _loading = false;
-        _error = ApiService.sanitizeErrorMessage(e, 'Could not determine your location.');
+        _isPermanentlyDenied = permDenied;
+        _isServiceDisabled = serviceOff;
+        _error = permDenied
+            ? 'Location permission is disabled.'
+            : (serviceOff
+                ? 'Location services are turned off. Please enable GPS.'
+                : (lower.contains('denied')
+                    ? 'Location access helps CivicFix identify your location, nearby roads and civic issues.'
+                    : msg));
       });
     }
   }
@@ -1289,7 +1459,7 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
-                                            'Location detection failed',
+                                            'Location Access Required',
                                             style: TextStyle(
                                               fontSize: 14.5,
                                               fontWeight: FontWeight.w700,
@@ -1303,23 +1473,57 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
                                     Text(
                                       _error!,
                                       style: TextStyle(
-                                        color: isDark ? AppDarkColors.error : AppColors.error,
+                                        color: isDark ? AppDarkColors.textPrimary : AppColors.textDark,
                                         fontSize: 13,
+                                        height: 1.35,
                                       ),
                                     ),
                                     const SizedBox(height: 14),
-                                    OutlinedButton.icon(
-                                      onPressed: _loadLocation,
-                                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                                      label: const Text('Retry Location'),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: brandPrimary,
-                                        side: BorderSide(color: brandPrimary),
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12),
+                                    if (_isPermanentlyDenied)
+                                      ElevatedButton.icon(
+                                        onPressed: () => SmartPermissionManager.openAppSettings(),
+                                        icon: const Icon(Icons.settings_rounded, size: 16),
+                                        label: const Text('Open Settings'),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: brandPrimary,
+                                          foregroundColor: Colors.white,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                          elevation: 0,
+                                        ),
+                                      )
+                                    else if (_isServiceDisabled)
+                                      ElevatedButton.icon(
+                                        onPressed: () => SmartPermissionManager.openLocationSettings(),
+                                        icon: const Icon(Icons.location_searching_rounded, size: 16),
+                                        label: const Text('Enable Location'),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: brandPrimary,
+                                          foregroundColor: Colors.white,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                          elevation: 0,
+                                        ),
+                                      )
+                                    else
+                                      ElevatedButton.icon(
+                                        onPressed: _loadLocation,
+                                        icon: const Icon(Icons.my_location_rounded, size: 16),
+                                        label: const Text('Allow Location'),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: brandPrimary,
+                                          foregroundColor: Colors.white,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                          elevation: 0,
                                         ),
                                       ),
-                                    ),
                                   ],
                                 )
                               : Row(
@@ -2277,7 +2481,7 @@ abstract class CategoryDetector {
   String get categoryId;
   String get categoryTitle;
   bool get hasTrainedModel;
-  Future<DetectionOutput?> detect(XFile imageFile);
+  Future<DetectionOutput?> detect(XFile imageFile, {Uint8List? preOptimizedBytes});
 }
 
 /// Genuine YOLO pothole detection model integration.
@@ -2292,8 +2496,8 @@ class PotholeCategoryDetector implements CategoryDetector {
   bool get hasTrainedModel => true;
 
   @override
-  Future<DetectionOutput?> detect(XFile imageFile) async {
-    final result = await ApiService.detectPothole(imageFile);
+  Future<DetectionOutput?> detect(XFile imageFile, {Uint8List? preOptimizedBytes}) async {
+    final result = await ApiService.detectPothole(imageFile, preOptimizedBytes: preOptimizedBytes);
     final detected = result['detected'] as bool? ?? false;
     final category = result['category'] as String? ?? '';
     final confidence = (result['confidence'] as num?)?.toDouble() ?? 0.0;
@@ -2359,9 +2563,10 @@ class CategoryValidator {
   }) async {
     final totalStopwatch = Stopwatch()..start();
 
-    // Stage 1: Image preparation
+    // Stage 1: Image preparation (Optimized downscale in memory once)
     final prepStopwatch = Stopwatch()..start();
     onProgress?.call('Preparing image...');
+    final optimizedBytes = await ApiService.optimizeImageBytes(imageFile);
     final prepMs = prepStopwatch.elapsedMilliseconds;
     debugPrint('[AI] image preparation: $prepMs ms');
 
@@ -2379,13 +2584,14 @@ class CategoryValidator {
             : await ApiService.validateCategory(
                 imageFile: imageFile,
                 selectedCategory: selectedCategory.title,
+                preOptimizedBytes: optimizedBytes,
               );
 
         final geminiMs = geminiStopwatch.elapsedMilliseconds;
         debugPrint('[AI] Gemini validation: $geminiMs ms');
 
         final processStopwatch = Stopwatch()..start();
-        onProgress?.call('Finalizing verification...');
+        onProgress?.call('Finalizing result...');
 
         final bool matched = geminiResult['matched'] as bool? ?? false;
         final String detectedCat =
@@ -2431,11 +2637,12 @@ class CategoryValidator {
           : ApiService.validateCategory(
               imageFile: imageFile,
               selectedCategory: selectedCategory.title,
+              preOptimizedBytes: optimizedBytes,
             ));
 
       final yoloStopwatch = Stopwatch()..start();
       final yoloFuture = potholeDetector
-          .detect(imageFile)
+          .detect(imageFile, preOptimizedBytes: optimizedBytes)
           .catchError((_) => null);
 
       onProgress?.call('Validating category & analyzing road damage...');
@@ -2508,6 +2715,7 @@ class CategoryValidator {
           : await ApiService.validateCategory(
               imageFile: imageFile,
               selectedCategory: selectedCategory.title,
+              preOptimizedBytes: optimizedBytes,
             );
       debugPrint('[AI] Gemini validation: ${geminiStopwatch.elapsedMilliseconds} ms');
       onProgress?.call('Finalizing verification...');
@@ -3219,6 +3427,10 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
     Color cardColor,
     bool isDark,
   ) {
+    final bool isTimeout = _errorText.toLowerCase().contains('time') ||
+        _errorText.toLowerCase().contains('longer') ||
+        _errorText.isEmpty;
+
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -3242,7 +3454,9 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
         ),
         const SizedBox(height: 20),
         Text(
-          "AI verification couldn't be completed",
+          isTimeout
+              ? 'AI verification is taking longer than expected.'
+              : "AI verification couldn't be completed",
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 18,
@@ -3253,7 +3467,9 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
         ),
         const SizedBox(height: 10),
         Text(
-          _errorText,
+          _errorText.isNotEmpty
+              ? _errorText
+              : 'Please check your internet connection and try again, or select a different photo.',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13.5,
@@ -4306,7 +4522,7 @@ class _ComplaintSuccessStepScreenState
         elevation: 0,
         automaticallyImplyLeading: false,
         title: Text(
-          widget.duplicate ? 'Issue Already Reported' : 'Complaint Submitted',
+          widget.duplicate ? 'Similar Issue Detected' : 'Complaint Submitted',
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
@@ -4368,7 +4584,7 @@ class _ComplaintSuccessStepScreenState
                       ),
                       const SizedBox(height: 20),
                       Text(
-                        widget.duplicate ? 'Issue Already Reported' : '✓ Complaint Submitted',
+                        widget.duplicate ? 'Similar Issue Already Reported' : '✓ Complaint Submitted',
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
@@ -4380,7 +4596,7 @@ class _ComplaintSuccessStepScreenState
                       const SizedBox(height: 6),
                       Text(
                         widget.duplicate
-                            ? 'Your report was linked to the existing nearby complaint in the civic system.'
+                            ? 'A similar report was already registered nearby. Your submission has corroborated this issue in the civic database.'
                             : 'Thank you for helping improve your city.',
                         style: TextStyle(
                           fontSize: 13.5,
