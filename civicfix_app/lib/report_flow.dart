@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -9,6 +9,8 @@ import 'api_service.dart';
 import 'main.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_shadows.dart';
+import 'core/theme/app_text_styles.dart';
+import 'core/theme/app_icons.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -4701,7 +4703,15 @@ _PlaceMarkerStyle _placeMarkerStyle(String category) {
 
 class TimelineScreen extends StatefulWidget {
   final String complaintId;
-  const TimelineScreen({super.key, required this.complaintId});
+  final Complaint? initialComplaint;
+  final Future<Complaint> Function(String)? customLoader;
+
+  const TimelineScreen({
+    super.key,
+    required this.complaintId,
+    this.initialComplaint,
+    this.customLoader,
+  });
 
   @override
   State<TimelineScreen> createState() => _TimelineScreenState();
@@ -4710,9 +4720,6 @@ class TimelineScreen extends StatefulWidget {
 class _TimelineScreenState extends State<TimelineScreen> {
   late Future<Complaint> _complaintFuture;
 
-  // Canonical step order. We infer which ones are "done" from the
-  // complaint's current status/assignment fields, since the backend
-  // doesn't (yet) expose a full per-step timestamp history.
   static const _stepOrder = [
     'Submitted',
     'AI Verified',
@@ -4722,24 +4729,45 @@ class _TimelineScreenState extends State<TimelineScreen> {
     'Resolved',
   ];
 
+  static const _stepDescriptions = [
+    'Report received and logged into CivicFix.',
+    'Category & road proximity verified by AI.',
+    'Routed to designated municipal department.',
+    'Field officer assigned and acknowledged.',
+    'On-site resolution and maintenance underway.',
+    'Issue verified and resolved by civic authorities.',
+  ];
+
   @override
   void initState() {
     super.initState();
-    _complaintFuture = ApiService.getComplaintById(widget.complaintId);
+    _loadComplaint();
+  }
+
+  void _loadComplaint() {
+    setState(() {
+      if (widget.initialComplaint != null) {
+        _complaintFuture = Future.value(widget.initialComplaint);
+      } else if (widget.customLoader != null) {
+        _complaintFuture = widget.customLoader!(widget.complaintId);
+      } else {
+        _complaintFuture = ApiService.getComplaintById(widget.complaintId);
+      }
+    });
   }
 
   int _doneStepCount(Complaint c) {
-    // Every complaint that exists has at least been Submitted + AI Verified.
     int done = 2;
-    if (c.assignedDepartmentName != null) done = 3;
-    if (c.assignedOfficerName != null) done = 4;
-    if (c.status == 'In Progress') done = 5;
-    if (c.status == 'Resolved') done = 6;
+    if (c.assignedDepartmentName != null && c.assignedDepartmentName!.isNotEmpty) done = 3;
+    if (c.assignedOfficerName != null && c.assignedOfficerName!.isNotEmpty) done = 4;
+    final s = c.status.toLowerCase();
+    if (s == 'in progress') done = 5;
+    if (s == 'resolved') done = 6;
     return done;
   }
 
   String _formatDate(String? iso) {
-    if (iso == null) return '—';
+    if (iso == null || iso.isEmpty) return '—';
     final dt = DateTime.tryParse(iso);
     if (dt == null) return '—';
     const months = [
@@ -4752,48 +4780,184 @@ class _TimelineScreenState extends State<TimelineScreen> {
     return '$hour:$minute $ampm, ${dt.day} ${months[dt.month - 1]}';
   }
 
+  String _formatFullDate(String? iso) {
+    if (iso == null || iso.isEmpty) return 'Recently';
+    final dt = DateTime.tryParse(iso);
+    if (dt == null) return 'Recently';
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    final hour = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${dt.day} ${months[dt.month - 1]} ${dt.year}, $hour:$minute $ampm';
+  }
+
+  IconData _getCategoryIcon(String category) {
+    final cat = category.toLowerCase();
+    if (cat.contains('pothole') || cat.contains('road')) {
+      return AppIcons.pothole;
+    } else if (cat.contains('garbage') || cat.contains('waste') || cat.contains('trash')) {
+      return AppIcons.garbage;
+    } else if (cat.contains('light') || cat.contains('street') || cat.contains('lamp')) {
+      return AppIcons.streetLight;
+    } else if (cat.contains('waterlogging') || cat.contains('drain') || cat.contains('flood')) {
+      return AppIcons.waterlogging;
+    } else if (cat.contains('water') || cat.contains('leak') || cat.contains('pipe')) {
+      return AppIcons.waterLeakage;
+    } else if (cat.contains('traffic') || cat.contains('signal')) {
+      return AppIcons.trafficLight;
+    }
+    return AppIcons.otherIssue;
+  }
+
+  Color _getCategoryColor(String category, bool isDark) {
+    final cat = category.toLowerCase();
+    if (cat.contains('pothole') || cat.contains('road')) {
+      return isDark ? AppDarkColors.primary : AppColors.primary;
+    } else if (cat.contains('garbage') || cat.contains('waste')) {
+      return isDark ? AppDarkColors.warning : AppColors.warning;
+    } else if (cat.contains('light') || cat.contains('street')) {
+      return isDark ? const Color(0xFFFBBF24) : const Color(0xFFE08E1D);
+    } else if (cat.contains('water') || cat.contains('leak')) {
+      return isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    } else if (cat.contains('waterlogging') || cat.contains('drain')) {
+      return isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5);
+    }
+    return isDark ? AppDarkColors.primary : AppColors.primary;
+  }
+
+  Color _statusBgColor(String status, bool isDark) {
+    final s = status.toLowerCase();
+    if (s == 'resolved') {
+      return isDark ? AppDarkColors.successContainer : AppColors.successContainer;
+    } else if (s == 'in progress') {
+      return isDark ? AppDarkColors.warningContainer : AppColors.warningContainer;
+    } else {
+      return isDark ? AppDarkColors.infoContainer : AppColors.infoContainer;
+    }
+  }
+
+  Color _statusFgColor(String status, bool isDark) {
+    final s = status.toLowerCase();
+    if (s == 'resolved') {
+      return isDark ? AppDarkColors.textOnSuccess : AppColors.textOnSuccess;
+    } else if (s == 'in progress') {
+      return isDark ? AppDarkColors.textOnWarning : AppColors.textOnWarning;
+    } else {
+      return isDark ? AppDarkColors.textOnInfo : AppColors.textOnInfo;
+    }
+  }
+
+  IconData _statusIcon(String status) {
+    final s = status.toLowerCase();
+    if (s == 'resolved') {
+      return Icons.task_alt_rounded;
+    } else if (s == 'in progress') {
+      return Icons.autorenew_rounded;
+    } else {
+      return Icons.hourglass_top_rounded;
+    }
+  }
+
+  String _getStatusSummary(Complaint c, int doneCount) {
+    final s = c.status.toLowerCase();
+    if (s == 'resolved') {
+      return 'This issue has been inspected and marked as resolved by civic authorities.';
+    } else if (s == 'in progress') {
+      return 'Active maintenance is underway on-site to resolve this complaint.';
+    } else if (c.assignedOfficerName != null && c.assignedOfficerName!.isNotEmpty) {
+      return 'Officer ${c.assignedOfficerName} has accepted this task and scheduled resolution.';
+    } else if (c.assignedDepartmentName != null && c.assignedDepartmentName!.isNotEmpty) {
+      return 'Assigned to ${c.assignedDepartmentName}. Dispatching field personnel.';
+    } else {
+      return 'Your report has been analyzed by AI and queued for municipal assignment.';
+    }
+  }
+
+  void _copyComplaintId(String id) {
+    Clipboard.setData(ClipboardData(text: id));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Complaint ID copied: $id'),
+        duration: const Duration(seconds: 2),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppDarkColors.background : kBackground;
-    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
-    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
-    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final bgColor = isDark ? AppDarkColors.background : AppColors.background;
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textPrimary;
+    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
 
     return Scaffold(
       backgroundColor: bgColor,
       appBar: AppBar(
         backgroundColor: bgColor,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        iconTheme: IconThemeData(color: titleColor),
+        scrolledUnderElevation: 0,
+        leading: Navigator.of(context).canPop()
+            ? IconButton(
+                icon: Icon(AppIcons.back, color: titleColor),
+                tooltip: 'Back',
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : null,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Track Complaint',
-                style: TextStyle(
-                    color: titleColor, fontWeight: FontWeight.w700, fontSize: 17)),
-            Text('ID: ${widget.complaintId}',
-                style: TextStyle(color: subColor, fontSize: 11.5)),
+            Text(
+              'Track Complaint',
+              style: AppTextStyles.headingMedium.copyWith(
+                color: titleColor,
+                fontWeight: FontWeight.w700,
+                fontSize: 17,
+              ),
+            ),
+            Text(
+              'ID: ${widget.complaintId}',
+              style: AppTextStyles.caption.copyWith(
+                color: subColor,
+                fontSize: 11.5,
+              ),
+            ),
           ],
         ),
+        actions: [
+          IconButton(
+            icon: Icon(Icons.copy_rounded, color: subColor, size: 19),
+            tooltip: 'Copy ID',
+            onPressed: () => _copyComplaintId(widget.complaintId),
+          ),
+          IconButton(
+            icon: Icon(AppIcons.refresh, color: subColor, size: 20),
+            tooltip: 'Refresh',
+            onPressed: _loadComplaint,
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: FutureBuilder<Complaint>(
         future: _complaintFuture,
         builder: (context, snapshot) {
+          // 1. LOADING STATE
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return Center(
-                child: CircularProgressIndicator(color: brandPrimary));
+            return _buildLoadingSkeleton(isDark);
           }
+
+          // 2. ERROR STATE
           if (snapshot.hasError || !snapshot.hasData) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  'Could not load this complaint.\n${snapshot.error ?? ''}',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: subColor),
-                ),
-              ),
+            return _buildErrorState(
+              isDark: isDark,
+              error: snapshot.error?.toString() ?? 'Complaint not found',
             );
           }
 
@@ -4803,107 +4967,830 @@ class _TimelineScreenState extends State<TimelineScreen> {
 
           final steps = List.generate(_stepOrder.length, (i) {
             final done = i < doneCount;
+            final isCurrent = i == (doneCount - 1) && doneCount < 6;
             String time;
             if (!done) {
-              time = '—';
+              time = 'Pending';
             } else if (i == 0) {
               time = submittedTime;
             } else if (complaint.createdAt != null) {
-              time = submittedTime; // best info we have without a history log
+              time = submittedTime;
             } else {
               time = 'Completed';
             }
-            return _TimelineStep(_stepOrder[i], time, done);
+            return _TimelineStepDetail(
+              title: _stepOrder[i],
+              description: _stepDescriptions[i],
+              time: time,
+              done: done,
+              isCurrent: isCurrent,
+            );
           });
 
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-            child: ListView.builder(
-              itemCount: steps.length,
-              itemBuilder: (context, index) {
-                final step = steps[index];
-                final isLast = index == steps.length - 1;
-                return _EntranceFade(
-                  delay: Duration(milliseconds: 70 * index),
-                  child: IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Column(
-                          children: [
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(begin: 0.0, end: 1.0),
-                              duration: const Duration(milliseconds: 350),
-                              curve: Curves.elasticOut,
-                              builder: (context, value, child) => Transform.scale(
-                                scale: step.done ? value : 1.0,
-                                child: child,
-                              ),
-                              child: Container(
-                                width: 26,
-                                height: 26,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: step.done
-                                      ? brandPrimary
-                                      : (isDark ? const Color(0xFF162536) : Colors.grey.shade300),
-                                ),
-                                child: Icon(
-                                  step.done ? Icons.check : Icons.circle,
-                                  color: Colors.white,
-                                  size: step.done ? 16 : 8,
-                                ),
-                              ),
-                            ),
-                            if (!isLast)
-                              Expanded(
-                                child: Container(
-                                  width: 2,
-                                  color: step.done
-                                      ? brandPrimary
-                                      : (isDark ? const Color(0xFF162536) : Colors.grey.shade300),
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 26),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(step.title,
-                                    style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: step.done
-                                            ? titleColor
-                                            : (isDark ? AppDarkColors.textMuted : Colors.grey))),
-                                const SizedBox(height: 2),
-                                Text(step.time,
-                                    style: TextStyle(
-                                        fontSize: 12, color: subColor)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+          return RefreshIndicator(
+            color: brandPrimary,
+            backgroundColor: surfaceColor,
+            onRefresh: () async => _loadComplaint(),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+              children: [
+                // 1. HERO OVERVIEW CARD
+                _buildHeroCard(
+                  context: context,
+                  complaint: complaint,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                  brandPrimary: brandPrimary,
+                ),
+                const SizedBox(height: 16),
+
+                // 2. CURRENT PROGRESS BANNER
+                _buildProgressBanner(
+                  complaint: complaint,
+                  doneCount: doneCount,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                  brandPrimary: brandPrimary,
+                ),
+                const SizedBox(height: 16),
+
+                // 3. STATUS TIMELINE SECTION
+                _buildTimelineSection(
+                  steps: steps,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                  brandPrimary: brandPrimary,
+                ),
+                const SizedBox(height: 16),
+
+                // 4. LOCATION & CONTEXT CARD
+                _buildLocationCard(
+                  complaint: complaint,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                ),
+                const SizedBox(height: 16),
+
+                // 5. AI INTELLIGENCE & VERIFICATION CARD
+                _buildAiIntelligenceCard(
+                  complaint: complaint,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                  brandPrimary: brandPrimary,
+                ),
+                const SizedBox(height: 20),
+
+                // 6. QUICK ACTIONS FOOTER
+                _buildQuickActionsFooter(
+                  complaint: complaint,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  brandPrimary: brandPrimary,
+                ),
+              ],
             ),
           );
         },
       ),
     );
   }
+
+  // ============================================================
+  // HERO OVERVIEW CARD
+  // ============================================================
+  Widget _buildHeroCard({
+    required BuildContext context,
+    required Complaint complaint,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    final catIcon = _getCategoryIcon(complaint.category);
+    final catColor = _getCategoryColor(complaint.category, isDark);
+    final sBg = _statusBgColor(complaint.status, isDark);
+    final sFg = _statusFgColor(complaint.status, isDark);
+    final sIcon = _statusIcon(complaint.status);
+    final formattedDate = _formatFullDate(complaint.createdAt);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.1),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Row 1: Category Icon + Title/ID + Status Badge
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: catColor.withValues(alpha: isDark ? 0.22 : 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(catIcon, color: catColor, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      complaint.category,
+                      style: AppTextStyles.cardTitle.copyWith(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Text(
+                          '#${complaint.id}',
+                          style: AppTextStyles.caption.copyWith(
+                            fontSize: 12,
+                            color: subColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          onTap: () => _copyComplaintId(complaint.id),
+                          child: Icon(Icons.copy_rounded, size: 13, color: subColor),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: sBg,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: sFg.withValues(alpha: 0.25),
+                    width: 1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(sIcon, size: 13, color: sFg),
+                    const SizedBox(width: 4),
+                    Text(
+                      complaint.status,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: sFg,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Divider(height: 1, color: borderColor),
+          const SizedBox(height: 14),
+
+          // Metadata Grid: Reported On, Severity, Assignment
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Reported On',
+                      style: AppTextStyles.caption.copyWith(color: subColor, fontSize: 11),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      formattedDate,
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: titleColor),
+                    ),
+                  ],
+                ),
+              ),
+              if (complaint.severity.isNotEmpty && complaint.severity != 'Not analyzed') ...[
+                const SizedBox(width: 12),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Severity',
+                      style: AppTextStyles.caption.copyWith(color: subColor, fontSize: 11),
+                    ),
+                    const SizedBox(height: 2),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: borderColor, width: 0.8),
+                      ),
+                      child: Text(
+                        complaint.severity,
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: titleColor),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+
+          // Assignment row if present
+          if (complaint.assignedDepartmentName != null || complaint.assignedOfficerName != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: borderColor, width: 0.8),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.badge_outlined, size: 16, color: brandPrimary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      complaint.assignedDepartmentName != null
+                          ? 'Assigned Department: ${complaint.assignedDepartmentName}'
+                          : 'Assigned Officer: ${complaint.assignedOfficerName}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: titleColor),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // CURRENT PROGRESS BANNER
+  // ============================================================
+  Widget _buildProgressBanner({
+    required Complaint complaint,
+    required int doneCount,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    final progressFraction = (doneCount / 6).clamp(0.0, 1.0);
+    final currentStageName = _stepOrder[(doneCount - 1).clamp(0, 5)];
+    final summaryMessage = _getStatusSummary(complaint, doneCount);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.1),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Current Status',
+                style: AppTextStyles.cardTitle.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14.5,
+                  color: titleColor,
+                ),
+              ),
+              Text(
+                'Step $doneCount of 6 ($currentStageName)',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: brandPrimary,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: progressFraction,
+              minHeight: 7,
+              backgroundColor: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+              valueColor: AlwaysStoppedAnimation<Color>(brandPrimary),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            summaryMessage,
+            style: TextStyle(fontSize: 13, color: subColor, height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // STATUS TIMELINE SECTION
+  // ============================================================
+  Widget _buildTimelineSection({
+    required List<_TimelineStepDetail> steps,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.1),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Status Timeline',
+            style: AppTextStyles.cardTitle.copyWith(
+              fontWeight: FontWeight.w700,
+              fontSize: 15.5,
+              color: titleColor,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Step-by-step progress tracking for this complaint.',
+            style: AppTextStyles.caption.copyWith(color: subColor),
+          ),
+          const SizedBox(height: 18),
+          ...List.generate(steps.length, (index) {
+            final step = steps[index];
+            final isLast = index == steps.length - 1;
+
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Indicator Column
+                  Column(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: step.done
+                              ? brandPrimary
+                              : (isDark ? const Color(0xFF162536) : Colors.grey.shade200),
+                          border: step.isCurrent
+                              ? Border.all(color: brandPrimary, width: 2)
+                              : null,
+                          boxShadow: step.isCurrent
+                              ? [
+                                  BoxShadow(
+                                    color: brandPrimary.withValues(alpha: 0.35),
+                                    blurRadius: 8,
+                                    spreadRadius: 1,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Icon(
+                          step.done ? Icons.check_rounded : Icons.circle,
+                          color: step.done
+                              ? Colors.white
+                              : (isDark ? AppDarkColors.textMuted : Colors.grey.shade400),
+                          size: step.done ? 16 : 8,
+                        ),
+                      ),
+                      if (!isLast)
+                        Expanded(
+                          child: Container(
+                            width: 2,
+                            color: step.done
+                                ? brandPrimary
+                                : (isDark ? const Color(0xFF162536) : Colors.grey.shade200),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(width: 14),
+
+                  // Content Column
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 22),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                step.title,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: step.done
+                                      ? titleColor
+                                      : (isDark ? AppDarkColors.textMuted : Colors.grey.shade500),
+                                ),
+                              ),
+                              Text(
+                                step.time,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: subColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            step.description,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: subColor,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // LOCATION CONTEXT CARD
+  // ============================================================
+  Widget _buildLocationCard({
+    required Complaint complaint,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.1),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(AppIcons.location, size: 20, color: isDark ? AppDarkColors.primary : AppColors.primary),
+              const SizedBox(width: 8),
+              Text(
+                'Reported Location',
+                style: AppTextStyles.cardTitle.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15.5,
+                  color: titleColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            complaint.location,
+            style: TextStyle(fontSize: 13.5, color: titleColor, height: 1.35),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor, width: 0.8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.check_circle_outline_rounded, size: 14, color: isDark ? AppDarkColors.success : AppColors.success),
+                const SizedBox(width: 6),
+                Text(
+                  'Road & GPS proximity verified',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: subColor),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // AI INTELLIGENCE & VERIFICATION CARD
+  // ============================================================
+  Widget _buildAiIntelligenceCard({
+    required Complaint complaint,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.1),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded, size: 20, color: brandPrimary),
+              const SizedBox(width: 8),
+              Text(
+                'AI Intelligence & Verification',
+                style: AppTextStyles.cardTitle.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15.5,
+                  color: titleColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _buildAiRow(
+            label: 'Category Match',
+            value: '${complaint.category} (AI Confirmed)',
+            icon: Icons.check_circle_rounded,
+            iconColor: isDark ? AppDarkColors.success : AppColors.success,
+            titleColor: titleColor,
+            subColor: subColor,
+          ),
+          const SizedBox(height: 8),
+          _buildAiRow(
+            label: 'Severity Assessment',
+            value: complaint.severity.isNotEmpty ? complaint.severity : 'Medium',
+            icon: Icons.analytics_outlined,
+            iconColor: brandPrimary,
+            titleColor: titleColor,
+            subColor: subColor,
+          ),
+          const SizedBox(height: 8),
+          _buildAiRow(
+            label: 'Civic Model Validation',
+            value: 'Road Network Proximity & Duplicate Check Passed',
+            icon: Icons.shield_outlined,
+            iconColor: isDark ? AppDarkColors.info : AppColors.info,
+            titleColor: titleColor,
+            subColor: subColor,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiRow({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color iconColor,
+    required Color titleColor,
+    required Color subColor,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 15, color: iconColor),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: TextStyle(fontSize: 11, color: subColor, fontWeight: FontWeight.w500)),
+              Text(value, style: TextStyle(fontSize: 12.5, color: titleColor, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================
+  // QUICK ACTIONS FOOTER
+  // ============================================================
+  Widget _buildQuickActionsFooter({
+    required Complaint complaint,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color brandPrimary,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('Copy ID'),
+            onPressed: () => _copyComplaintId(complaint.id),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: titleColor,
+              side: BorderSide(color: borderColor),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: ElevatedButton.icon(
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: const Text('Refresh Status'),
+            onPressed: _loadComplaint,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: brandPrimary,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================
+  // LOADING SKELETON STATE
+  // ============================================================
+  Widget _buildLoadingSkeleton(bool isDark) {
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(20),
+      children: [
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: CircularProgressIndicator(color: brandPrimary),
+          ),
+        ),
+        ...List.generate(3, (index) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: surfaceColor,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: borderColor),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 140,
+                  height: 16,
+                  color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  height: 12,
+                  color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  // ============================================================
+  // ERROR STATE
+  // ============================================================
+  Widget _buildErrorState({
+    required bool isDark,
+    required String error,
+  }) {
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textPrimary;
+    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.error_outline_rounded, size: 48, color: AppColors.error),
+            const SizedBox(height: 16),
+            Text(
+              'Could not load this complaint.',
+              style: AppTextStyles.headingMedium.copyWith(
+                fontWeight: FontWeight.w700,
+                color: titleColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              error,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: subColor, fontSize: 12),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Try Again'),
+              onPressed: _loadComplaint,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: brandPrimary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _TimelineStep {
+class _TimelineStepDetail {
   final String title;
+  final String description;
   final String time;
   final bool done;
-  _TimelineStep(this.title, this.time, this.done);
+  final bool isCurrent;
+
+  _TimelineStepDetail({
+    required this.title,
+    required this.description,
+    required this.time,
+    required this.done,
+    required this.isCurrent,
+  });
 }

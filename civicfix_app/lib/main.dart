@@ -17,6 +17,7 @@ import 'core/theme/app_theme.dart';
 import 'widgets/civic_button.dart';
 import 'core/theme/app_radius.dart';
 import 'core/theme/app_shadows.dart';
+import 'core/theme/app_icons.dart';
 import 'widgets/civic_entry_transition.dart';
 
 import 'core/theme/theme_controller.dart';
@@ -4169,25 +4170,132 @@ class _ActivityTile extends StatelessWidget {
 
 // ---------------- Notifications ----------------
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key});
+  final Future<List<AppNotification>> Function()? customLoader;
+  final Future<void> Function()? customMarkRead;
+
+  const NotificationsScreen({
+    super.key,
+    this.customLoader,
+    this.customMarkRead,
+  });
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
-  late Future<List<AppNotification>> _notificationsFuture;
+  List<AppNotification> _notifications = [];
+  bool _loading = true;
+  String? _errorMessage;
+  String _activeFilter = 'All'; // 'All', 'Unread', 'Read'
 
   @override
   void initState() {
     super.initState();
-    _notificationsFuture = _loadAndMarkRead();
+    _loadNotifications();
   }
 
-  Future<List<AppNotification>> _loadAndMarkRead() async {
-    final notifications = await ApiService.getNotifications();
-    await ApiService.markAllNotificationsRead();
-    return notifications;
+  Future<void> _loadNotifications() async {
+    setState(() {
+      _loading = true;
+      _errorMessage = null;
+    });
+
+    try {
+      List<AppNotification> items;
+      if (widget.customLoader != null) {
+        items = await widget.customLoader!();
+      } else {
+        items = await ApiService.getNotifications();
+      }
+      if (mounted) {
+        setState(() {
+          _notifications = items;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _markAllRead() async {
+    if (_notifications.every((n) => n.isRead)) return;
+
+    try {
+      if (widget.customMarkRead != null) {
+        await widget.customMarkRead!();
+      } else {
+        await ApiService.markAllNotificationsRead();
+      }
+
+      if (mounted) {
+        setState(() {
+          _notifications = _notifications.map((n) {
+            return AppNotification(
+              id: n.id,
+              complaintId: n.complaintId,
+              message: n.message,
+              isRead: true,
+              createdAt: n.createdAt,
+            );
+          }).toList();
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('All notifications marked as read'),
+            duration: Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (_) {
+      // Local optimistic fallback
+      if (mounted) {
+        setState(() {
+          _notifications = _notifications.map((n) {
+            return AppNotification(
+              id: n.id,
+              complaintId: n.complaintId,
+              message: n.message,
+              isRead: true,
+              createdAt: n.createdAt,
+            );
+          }).toList();
+        });
+      }
+    }
+  }
+
+  void _onNotificationTap(AppNotification n) {
+    if (!n.isRead) {
+      setState(() {
+        _notifications = _notifications.map((item) {
+          if (item.id == n.id) {
+            return AppNotification(
+              id: item.id,
+              complaintId: item.complaintId,
+              message: item.message,
+              isRead: true,
+              createdAt: item.createdAt,
+            );
+          }
+          return item;
+        }).toList();
+      });
+    }
+
+    if (n.complaintId.isNotEmpty) {
+      Navigator.of(context).push(
+        slideFadeRoute(TimelineScreen(complaintId: n.complaintId)),
+      );
+    }
   }
 
   String _timeAgo(String isoString) {
@@ -4197,131 +4305,828 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (diff.inMinutes < 1) return 'Just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${diff.inDays}d ago';
+    if (diff.inDays == 1) return '1d ago';
+    if (diff.inDays < 7) return '${diff.inDays}d ago';
+    return '${time.day}/${time.month}/${time.year}';
+  }
+
+  String _getDateGroup(String isoString) {
+    final time = DateTime.tryParse(isoString);
+    if (time == null) return 'Earlier';
+    final now = DateTime.now();
+    final localTime = time.toLocal();
+    if (localTime.year == now.year && localTime.month == now.month && localTime.day == now.day) {
+      return 'Today';
+    }
+    final yesterday = now.subtract(const Duration(days: 1));
+    if (localTime.year == yesterday.year && localTime.month == yesterday.month && localTime.day == yesterday.day) {
+      return 'Yesterday';
+    }
+    return 'Earlier';
+  }
+
+  _NotificationStyle _getNotificationVisual(String message, bool isDark) {
+    final msg = message.toLowerCase();
+    if (msg.contains('resolved') || msg.contains('fixed') || msg.contains('completed')) {
+      return _NotificationStyle(
+        icon: Icons.task_alt_rounded,
+        color: isDark ? AppDarkColors.success : AppColors.success,
+        bgColor: isDark ? AppDarkColors.successContainer : AppColors.successContainer,
+        title: 'Complaint Resolved',
+      );
+    } else if (msg.contains('in progress') || msg.contains('working') || msg.contains('underway')) {
+      return _NotificationStyle(
+        icon: Icons.autorenew_rounded,
+        color: isDark ? AppDarkColors.warning : AppColors.warning,
+        bgColor: isDark ? AppDarkColors.warningContainer : AppColors.warningContainer,
+        title: 'In Progress Update',
+      );
+    } else if (msg.contains('assigned') || msg.contains('officer') || msg.contains('department')) {
+      return _NotificationStyle(
+        icon: Icons.badge_outlined,
+        color: isDark ? AppDarkColors.info : AppColors.info,
+        bgColor: isDark ? AppDarkColors.infoContainer : AppColors.infoContainer,
+        title: 'Department Assigned',
+      );
+    } else if (msg.contains('verified') || msg.contains('ai') || msg.contains('detection')) {
+      return _NotificationStyle(
+        icon: Icons.auto_awesome_rounded,
+        color: isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5),
+        bgColor: isDark ? const Color(0xFF1E1E38) : const Color(0xFFEEF2FF),
+        title: 'AI Intelligence',
+      );
+    }
+    return _NotificationStyle(
+      icon: Icons.notifications_active_rounded,
+      color: isDark ? AppDarkColors.primary : AppColors.primary,
+      bgColor: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+      title: 'Civic Update',
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : AppColors.background;
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textPrimary;
+    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+
+    final unreadCount = _notifications.where((n) => !n.isRead).length;
+    final readCount = _notifications.where((n) => n.isRead).length;
+
+    List<AppNotification> filteredList = _notifications;
+    if (_activeFilter == 'Unread') {
+      filteredList = _notifications.where((n) => !n.isRead).toList();
+    } else if (_activeFilter == 'Read') {
+      filteredList = _notifications.where((n) => n.isRead).toList();
+    }
+
     return Scaffold(
-      backgroundColor: kBackground,
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Notifications',
-            style: TextStyle(color: kTextDark, fontWeight: FontWeight.w700, fontSize: 18)),
-        iconTheme: const IconThemeData(color: kTextDark),
+        scrolledUnderElevation: 0,
+        leading: Navigator.of(context).canPop()
+            ? IconButton(
+                icon: Icon(AppIcons.back, color: titleColor),
+                tooltip: 'Back',
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : null,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Notifications',
+              style: AppTextStyles.headingMedium.copyWith(
+                color: titleColor,
+                fontWeight: FontWeight.w700,
+                fontSize: 18,
+              ),
+            ),
+            Text(
+              'Stay updated on your civic reports.',
+              style: AppTextStyles.caption.copyWith(
+                color: subColor,
+                fontSize: 11.5,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (_notifications.isNotEmpty && unreadCount > 0)
+            IconButton(
+              icon: Icon(Icons.done_all_rounded, color: subColor, size: 20),
+              tooltip: 'Mark all as read',
+              onPressed: _markAllRead,
+            ),
+          IconButton(
+            icon: Icon(AppIcons.refresh, color: subColor, size: 20),
+            tooltip: 'Refresh',
+            onPressed: _loadNotifications,
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
-      body: FutureBuilder<List<AppNotification>>(
-        future: _notificationsFuture,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: kPrimaryGreen));
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  ApiService.isLoggedIn
-                      ? 'Could not load notifications.\n${snapshot.error}'
-                      : 'Log in to see your notifications.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: kTextGrey),
-                ),
-              ),
-            );
-          }
-          final notifications = snapshot.data ?? [];
-          if (notifications.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.notifications_none_rounded,
-                        color: Colors.grey.shade400, size: 54),
-                    const SizedBox(height: 14),
-                    const Text('No notifications yet',
-                        style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w600, color: kTextDark)),
-                    const SizedBox(height: 6),
-                    const Text(
-                      "You'll see updates here when your\nreported issues change status.",
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12.5, color: kTextGrey),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
-          return ListView.builder(
-            padding: const EdgeInsets.all(20),
-            itemCount: notifications.length,
-            itemBuilder: (context, index) {
-              final n = notifications[index];
-              return TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0.0, end: 1.0),
-                duration: Duration(milliseconds: 300 + (index * 60)),
-                curve: Curves.easeOut,
-                builder: (context, value, child) => Opacity(
-                  opacity: value,
-                  child: Transform.translate(
-                    offset: Offset(0, (1 - value) * 16),
-                    child: child,
-                  ),
-                ),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    boxShadow: [
-                      BoxShadow(
-                          color: Colors.black.withOpacity(0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2)),
-                    ],
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: kBackground,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.campaign_outlined,
-                            color: kPrimaryGreen, size: 20),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(n.message,
-                                style: const TextStyle(
-                                    fontSize: 13, fontWeight: FontWeight.w600, color: kTextDark)),
-                            const SizedBox(height: 4),
-                            Text(_timeAgo(n.createdAt),
-                                style: const TextStyle(fontSize: 11.5, color: kTextGrey)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          );
-        },
+      body: _buildBody(
+        isDark: isDark,
+        surfaceColor: surfaceColor,
+        borderColor: borderColor,
+        titleColor: titleColor,
+        subColor: subColor,
+        brandPrimary: brandPrimary,
+        unreadCount: unreadCount,
+        readCount: readCount,
+        filteredList: filteredList,
       ),
     );
   }
+
+  Widget _buildBody({
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+    required int unreadCount,
+    required int readCount,
+    required List<AppNotification> filteredList,
+  }) {
+    // 1. LOADING STATE
+    if (_loading) {
+      return _buildLoadingSkeleton(isDark);
+    }
+
+    // 2. ERROR STATE
+    if (_errorMessage != null) {
+      return _buildErrorState(
+        isDark: isDark,
+        error: _errorMessage!,
+        titleColor: titleColor,
+        subColor: subColor,
+        brandPrimary: brandPrimary,
+      );
+    }
+
+    // 3. ZERO TOTAL NOTIFICATIONS
+    if (_notifications.isEmpty) {
+      return RefreshIndicator(
+        color: brandPrimary,
+        backgroundColor: surfaceColor,
+        onRefresh: _loadNotifications,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(24),
+          children: [
+            const SizedBox(height: 80),
+            _buildZeroNotificationsEmptyState(isDark, titleColor, subColor),
+          ],
+        ),
+      );
+    }
+
+    // 4. MAIN CONTENT WITH SUMMARY, FILTERS, AND GROUPED LIST
+    return RefreshIndicator(
+      color: brandPrimary,
+      backgroundColor: surfaceColor,
+      onRefresh: _loadNotifications,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
+        children: [
+          // A. UNREAD SUMMARY BANNER
+          _buildUnreadSummaryBanner(
+            isDark: isDark,
+            surfaceColor: surfaceColor,
+            borderColor: borderColor,
+            titleColor: titleColor,
+            subColor: subColor,
+            brandPrimary: brandPrimary,
+            unreadCount: unreadCount,
+          ),
+          const SizedBox(height: 14),
+
+          // B. FILTER CHIPS
+          _buildFilterChips(
+            isDark: isDark,
+            surfaceColor: surfaceColor,
+            borderColor: borderColor,
+            titleColor: titleColor,
+            subColor: subColor,
+            brandPrimary: brandPrimary,
+            totalCount: _notifications.length,
+            unreadCount: unreadCount,
+            readCount: readCount,
+          ),
+          const SizedBox(height: 16),
+
+          // C. NOTIFICATION LIST OR FILTER EMPTY STATE
+          if (filteredList.isEmpty)
+            _buildFilterEmptyState(isDark, titleColor, subColor)
+          else
+            ..._buildGroupedList(
+              items: filteredList,
+              isDark: isDark,
+              surfaceColor: surfaceColor,
+              borderColor: borderColor,
+              titleColor: titleColor,
+              subColor: subColor,
+              brandPrimary: brandPrimary,
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // UNREAD SUMMARY BANNER
+  // ============================================================
+  Widget _buildUnreadSummaryBanner({
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+    required int unreadCount,
+  }) {
+    final hasUnread = unreadCount > 0;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: hasUnread
+              ? brandPrimary.withValues(alpha: isDark ? 0.35 : 0.25)
+              : borderColor,
+          width: 1.1,
+        ),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: hasUnread
+                  ? (isDark ? AppDarkColors.primaryLight : AppColors.primaryLight)
+                  : (isDark ? AppDarkColors.successContainer : AppColors.successContainer),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              hasUnread ? Icons.mark_email_unread_rounded : Icons.check_circle_outline_rounded,
+              color: hasUnread ? brandPrimary : (isDark ? AppDarkColors.success : AppColors.success),
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  hasUnread
+                      ? '$unreadCount unread ${unreadCount == 1 ? 'update' : 'updates'}'
+                      : "You're all caught up",
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: titleColor,
+                  ),
+                ),
+                Text(
+                  hasUnread
+                      ? 'Stay informed about your latest civic reports'
+                      : 'All civic updates have been reviewed',
+                  style: TextStyle(fontSize: 11.5, color: subColor),
+                ),
+              ],
+            ),
+          ),
+          if (hasUnread)
+            TextButton(
+              onPressed: _markAllRead,
+              style: TextButton.styleFrom(
+                foregroundColor: brandPrimary,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Mark all read',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // FILTER CHIPS
+  // ============================================================
+  Widget _buildFilterChips({
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+    required int totalCount,
+    required int unreadCount,
+    required int readCount,
+  }) {
+    final filters = [
+      {'key': 'All', 'label': 'All ($totalCount)'},
+      {'key': 'Unread', 'label': 'Unread ($unreadCount)'},
+      {'key': 'Read', 'label': 'Read ($readCount)'},
+    ];
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: filters.map((f) {
+          final isSelected = _activeFilter == f['key'];
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ChoiceChip(
+              label: Text(f['label']!),
+              selected: isSelected,
+              onSelected: (val) {
+                if (val) setState(() => _activeFilter = f['key']!);
+              },
+              showCheckmark: false,
+              selectedColor: brandPrimary,
+              backgroundColor: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+              labelStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected
+                    ? Colors.white
+                    : (isDark ? AppDarkColors.textPrimary : AppColors.textPrimary),
+              ),
+              side: BorderSide(
+                color: isSelected ? brandPrimary : borderColor,
+                width: 1,
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  // ============================================================
+  // GROUPED NOTIFICATION LIST
+  // ============================================================
+  List<Widget> _buildGroupedList({
+    required List<AppNotification> items,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    final Map<String, List<AppNotification>> grouped = {};
+    for (final item in items) {
+      final group = _getDateGroup(item.createdAt);
+      grouped.putIfAbsent(group, () => []).add(item);
+    }
+
+    final widgets = <Widget>[];
+    const order = ['Today', 'Yesterday', 'Earlier'];
+
+    int globalIndex = 0;
+    for (final groupName in order) {
+      if (!grouped.containsKey(groupName) || grouped[groupName]!.isEmpty) continue;
+
+      final groupItems = grouped[groupName]!;
+
+      // Header
+      widgets.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 10),
+          child: Row(
+            children: [
+              Text(
+                groupName,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppDarkColors.textSecondary : AppColors.textSecondary,
+                  letterSpacing: 0.3,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Divider(color: borderColor, height: 1)),
+            ],
+          ),
+        ),
+      );
+
+      // Items
+      for (final n in groupItems) {
+        widgets.add(
+          _buildNotificationCard(
+            notification: n,
+            index: globalIndex++,
+            isDark: isDark,
+            surfaceColor: surfaceColor,
+            borderColor: borderColor,
+            titleColor: titleColor,
+            subColor: subColor,
+            brandPrimary: brandPrimary,
+          ),
+        );
+        widgets.add(const SizedBox(height: 10));
+      }
+    }
+
+    return widgets;
+  }
+
+  // ============================================================
+  // INDIVIDUAL NOTIFICATION CARD
+  // ============================================================
+  Widget _buildNotificationCard({
+    required AppNotification notification,
+    required int index,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    final visual = _getNotificationVisual(notification.message, isDark);
+    final timeStr = _timeAgo(notification.createdAt);
+    final isUnread = !notification.isRead;
+    final hasComplaintId = notification.complaintId.isNotEmpty;
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: Duration(milliseconds: 250 + (index * 40).clamp(0, 300)),
+      curve: Curves.easeOut,
+      builder: (context, value, child) => Opacity(
+        opacity: value,
+        child: Transform.translate(
+          offset: Offset(0, (1 - value) * 12),
+          child: child,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => _onNotificationTap(notification),
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: isUnread
+                  ? surfaceColor
+                  : (isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: isUnread
+                    ? brandPrimary.withValues(alpha: isDark ? 0.45 : 0.35)
+                    : borderColor,
+                width: isUnread ? 1.2 : 0.8,
+              ),
+              boxShadow: isUnread
+                  ? (isDark ? AppShadows.darkCard : AppShadows.subtle)
+                  : [],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Icon Box
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: visual.bgColor,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(visual.icon, color: visual.color, size: 20),
+                ),
+                const SizedBox(width: 12),
+
+                // Content Column
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Top row: Title + Time + Unread dot
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              visual.title,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: isUnread ? titleColor : subColor,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            timeStr,
+                            style: TextStyle(fontSize: 11, color: subColor),
+                          ),
+                          if (isUnread) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: brandPrimary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+
+                      // Message Body
+                      Text(
+                        notification.message,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: isUnread ? FontWeight.w600 : FontWeight.w400,
+                          color: isUnread ? titleColor : subColor,
+                          height: 1.35,
+                        ),
+                      ),
+
+                      // Complaint ID chip if present
+                      if (hasComplaintId) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isDark ? AppDarkColors.background : AppColors.background,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: borderColor, width: 0.8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '#${notification.complaintId}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: brandPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.arrow_forward_rounded, size: 11, color: brandPrimary),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // EMPTY STATES
+  // ============================================================
+  Widget _buildZeroNotificationsEmptyState(bool isDark, Color titleColor, Color subColor) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+            ),
+            child: Icon(
+              Icons.notifications_none_rounded,
+              color: isDark ? AppDarkColors.textMuted : Colors.grey.shade400,
+              size: 38,
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'No notifications yet',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: titleColor,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Updates about your civic reports will appear here.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: subColor, height: 1.35),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterEmptyState(bool isDark, Color titleColor, Color subColor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 40),
+      child: Center(
+        child: Column(
+          children: [
+            Icon(
+              Icons.filter_list_off_rounded,
+              color: isDark ? AppDarkColors.textMuted : Colors.grey.shade400,
+              size: 36,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'No $_activeFilter notifications',
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: titleColor),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Try selecting another filter tab above.',
+              style: TextStyle(fontSize: 12, color: subColor),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // LOADING SKELETON
+  // ============================================================
+  Widget _buildLoadingSkeleton(bool isDark) {
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(18),
+      children: [
+        Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: CircularProgressIndicator(color: brandPrimary),
+          ),
+        ),
+        ...List.generate(4, (index) {
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: surfaceColor,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: borderColor),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 120,
+                        height: 13,
+                        color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        height: 11,
+                        color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                      ),
+                      const SizedBox(height: 4),
+                      Container(
+                        width: 160,
+                        height: 11,
+                        color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  // ============================================================
+  // ERROR STATE
+  // ============================================================
+  Widget _buildErrorState({
+    required bool isDark,
+    required String error,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    final isNotLoggedIn = !ApiService.isLoggedIn;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              isNotLoggedIn ? Icons.lock_outline_rounded : Icons.error_outline_rounded,
+              size: 48,
+              color: isNotLoggedIn ? brandPrimary : AppColors.error,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              isNotLoggedIn ? 'Sign In to View Notifications' : "Couldn't load notifications.",
+              style: AppTextStyles.headingMedium.copyWith(
+                fontWeight: FontWeight.w700,
+                color: titleColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isNotLoggedIn
+                  ? 'Log in to your CivicFix account to receive live updates on your reported issues.'
+                  : error,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: subColor, fontSize: 12.5),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              icon: Icon(isNotLoggedIn ? Icons.login_rounded : Icons.refresh_rounded, size: 16),
+              label: Text(isNotLoggedIn ? 'Log In' : 'Try Again'),
+              onPressed: () {
+                if (isNotLoggedIn) {
+                  Navigator.of(context).push(slideFadeRoute(const LoginScreen()));
+                } else {
+                  _loadNotifications();
+                }
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: brandPrimary,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NotificationStyle {
+  final IconData icon;
+  final Color color;
+  final Color bgColor;
+  final String title;
+
+  _NotificationStyle({
+    required this.icon,
+    required this.color,
+    required this.bgColor,
+    required this.title,
+  });
 }
 // ================= MAP SCREEN =================
 
