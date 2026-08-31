@@ -10,6 +10,7 @@ import 'core/theme/app_shadows.dart';
 import 'core/theme/app_icons.dart';
 import 'core/theme/app_radius.dart';
 import 'widgets/civic_button.dart';
+import 'widgets/civic_card.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -2589,16 +2590,639 @@ class RewardsScreen extends StatelessWidget {
 }
 
 // ============================================================
-// PROFILE SCREEN (REAL — shows logged-in user, Theme Mode toggle, real Log Out)
+// PROFILE SCREEN (Phase 7: Premium Account Center & Settings)
 // ============================================================
-class ProfileScreen extends StatelessWidget {
-  const ProfileScreen({super.key});
+class ProfileScreen extends StatefulWidget {
+  final Future<List<Complaint>> Function()? customLoader;
 
-  void _logout(BuildContext context) {
+  const ProfileScreen({super.key, this.customLoader});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  List<Complaint>? _complaints;
+  bool _isLoadingComplaints = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadComplaints();
+  }
+
+  Future<void> _loadComplaints() async {
+    try {
+      final list = widget.customLoader != null
+          ? await widget.customLoader!()
+          : await ApiService.getComplaints();
+      if (mounted) {
+        setState(() {
+          _complaints = list;
+          _isLoadingComplaints = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _isLoadingComplaints = false;
+        });
+      }
+    }
+  }
+
+  String _getInitials(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty || clean.toLowerCase() == 'guest') return 'C';
+    final parts = clean.split(RegExp(r'\s+'));
+    if (parts.length >= 2) {
+      final first = parts[0].isNotEmpty ? parts[0][0] : '';
+      final second = parts[1].isNotEmpty ? parts[1][0] : '';
+      return '$first$second'.toUpperCase();
+    }
+    return clean.isNotEmpty ? clean[0].toUpperCase() : 'C';
+  }
+
+  Future<void> _confirmLogout(BuildContext context) async {
+    final user = ApiService.currentUser;
+    if (user == null) {
+      Navigator.of(context).pushAndRemoveUntil(
+        slideFadeRoute(const LoginScreen()),
+        (route) => false,
+      );
+      return;
+    }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+
+    final shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: surfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.allXl),
+        icon: Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            color: (isDark ? AppDarkColors.error : AppColors.error).withValues(alpha: 0.12),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            Icons.logout_rounded,
+            color: isDark ? AppDarkColors.error : AppColors.error,
+            size: 26,
+          ),
+        ),
+        title: Text(
+          'Log Out?',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.headingMedium.copyWith(
+            color: titleColor,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to log out of your CivicFix account?',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.bodyMedium.copyWith(
+            color: bodyColor,
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isDark ? AppDarkColors.textPrimary : AppColors.textDark,
+                    side: BorderSide(
+                      color: isDark ? AppDarkColors.border : AppColors.border,
+                    ),
+                    shape: RoundedRectangleBorder(borderRadius: AppRadius.allMd),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  child: const Text('Cancel'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: isDark ? AppDarkColors.error : AppColors.error,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: AppRadius.allMd),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  child: const Text('Log Out'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (shouldLogout != true) return;
+    if (!mounted) return;
+
     ApiService.logout();
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
+    Navigator.of(this.context).pushAndRemoveUntil(
+      slideFadeRoute(const LoginScreen()),
       (route) => false,
+    );
+  }
+
+  void _showNotificationSettings(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: surfaceColor,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.topSheet),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? AppDarkColors.borderStrong : AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: brandPrimary.withValues(alpha: 0.12),
+                      borderRadius: AppRadius.allMd,
+                    ),
+                    child: Icon(Icons.notifications_active_rounded, color: brandPrimary, size: 24),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Notification Settings',
+                          style: AppTextStyles.cardTitle.copyWith(
+                            color: titleColor,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          'Firebase Cloud Messaging (FCM)',
+                          style: AppTextStyles.caption.copyWith(color: bodyColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceSubdued : AppColors.surfaceSubdued,
+                  borderRadius: AppRadius.allMd,
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.border : AppColors.borderSubtle,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.check_circle_rounded, color: isDark ? AppDarkColors.success : AppColors.success, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Push notifications are active on this device for real-time complaint status updates.',
+                        style: AppTextStyles.bodySmall.copyWith(color: titleColor),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceElevated : const Color(0xFFF9FAFB),
+                  borderRadius: AppRadius.allMd,
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.borderSubtle : AppColors.borderSubtle,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, color: isDark ? AppDarkColors.textMuted : AppColors.textMuted, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Granular Preferences (Coming Soon)',
+                            style: AppTextStyles.labelMedium.copyWith(
+                              color: titleColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Custom category filters, digest frequencies, and alert sounds will be configurable in an upcoming update.',
+                            style: AppTextStyles.caption.copyWith(color: bodyColor),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              CivicButton(
+                text: 'Done',
+                size: CivicButtonSize.medium,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showLocationSettings(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: surfaceColor,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.topSheet),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? AppDarkColors.borderStrong : AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: brandPrimary.withValues(alpha: 0.12),
+                      borderRadius: AppRadius.allMd,
+                    ),
+                    child: Icon(Icons.location_on_rounded, color: brandPrimary, size: 24),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Location & GPS Settings',
+                          style: AppTextStyles.cardTitle.copyWith(
+                            color: titleColor,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          'Hardware GPS & app permissions',
+                          style: AppTextStyles.caption.copyWith(color: bodyColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceSubdued : AppColors.surfaceSubdued,
+                  borderRadius: AppRadius.allMd,
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.border : AppColors.borderSubtle,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.check_circle_rounded,
+                          color: isDark ? AppDarkColors.success : AppColors.success,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          'GPS Hardware Service: ',
+                          style: AppTextStyles.bodySmall.copyWith(
+                            color: titleColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          'Active',
+                          style: AppTextStyles.bodySmall.copyWith(
+                            color: isDark ? AppDarkColors.textOnSuccess : AppColors.success,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.check_circle_rounded,
+                          color: isDark ? AppDarkColors.success : AppColors.success,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          'App Permission: ',
+                          style: AppTextStyles.bodySmall.copyWith(
+                            color: titleColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'Granted (While In Use)',
+                            style: AppTextStyles.bodySmall.copyWith(
+                              color: isDark ? AppDarkColors.textOnSuccess : AppColors.success,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'GPS is only requested during civic issue reporting to snap exact coordinates.',
+                style: AppTextStyles.caption.copyWith(color: bodyColor),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        try {
+                          Geolocator.openAppSettings();
+                        } catch (_) {}
+                        Navigator.of(ctx).pop();
+                      },
+                      icon: const Icon(Icons.settings_rounded, size: 18),
+                      label: const Text('App Settings'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: AppRadius.allMd),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: CivicButton(
+                      text: 'Done',
+                      size: CivicButtonSize.medium,
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showAboutDialog(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: surfaceColor,
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.topSheet),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? AppDarkColors.borderStrong : AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Container(
+                    width: 52,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: isDark
+                            ? const [AppDarkColors.primary, AppDarkColors.primaryDark]
+                            : const [AppColors.primary, AppColors.primaryDark],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: AppRadius.allLg,
+                    ),
+                    child: const Icon(Icons.location_city_rounded, color: Colors.white, size: 28),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'CivicFix AI',
+                          style: AppTextStyles.headingMedium.copyWith(
+                            color: titleColor,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          'Version 1.0.0+1',
+                          style: AppTextStyles.caption.copyWith(
+                            color: brandPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'AI-assisted civic issue reporting & urban infrastructure intelligence.',
+                style: AppTextStyles.bodyMedium.copyWith(
+                  color: titleColor,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceSubdued : AppColors.surfaceSubdued,
+                  borderRadius: AppRadius.allMd,
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.border : AppColors.borderSubtle,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Core AI & Platform Stack',
+                      style: AppTextStyles.labelMedium.copyWith(
+                        color: titleColor,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _techPill('YOLOv8', 'Real-time On-Device & Edge Detection', isDark),
+                    const SizedBox(height: 6),
+                    _techPill('Gemini Multimodal', 'Intelligent Cross-Category Validation', isDark),
+                    const SizedBox(height: 6),
+                    _techPill('OSRM & OSM', 'Road Snapping & Map Intelligence', isDark),
+                    const SizedBox(height: 6),
+                    _techPill('Firebase FCM', 'Real-Time Dispatch Notifications', isDark),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              CivicButton(
+                text: 'Close',
+                size: CivicButtonSize.medium,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _techPill(String title, String desc, bool isDark) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('• ', style: TextStyle(fontWeight: FontWeight.w700)),
+        Expanded(
+          child: RichText(
+            text: TextSpan(
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? AppDarkColors.textSecondary : AppColors.textSecondary,
+              ),
+              children: [
+                TextSpan(
+                  text: '$title: ',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? AppDarkColors.textPrimary : AppColors.textDark,
+                  ),
+                ),
+                TextSpan(text: desc),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showEditProfileInfo(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: surfaceColor,
+        shape: RoundedRectangleBorder(borderRadius: AppRadius.allXl),
+        icon: Icon(
+          Icons.badge_outlined,
+          color: isDark ? AppDarkColors.primary : AppColors.primary,
+          size: 32,
+        ),
+        title: Text(
+          'Citizen Profile',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.headingMedium.copyWith(color: titleColor),
+        ),
+        content: Text(
+          'Your profile is securely linked to your registered email address and authenticated via OTP. In-app profile editing will be available in an upcoming release.',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.bodyMedium.copyWith(color: bodyColor),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        actions: [
+          CivicButton(
+            text: 'Got It',
+            size: CivicButtonSize.medium,
+            onPressed: () => Navigator.of(ctx).pop(),
+          ),
+        ],
+      ),
     );
   }
 
@@ -2610,105 +3234,598 @@ class ProfileScreen extends StatelessWidget {
     final displayEmail = user?.email ?? 'Not logged in';
 
     final bgColor = isDark ? AppDarkColors.background : kBackground;
-    final avatarBgColor = isDark ? AppDarkColors.primary : kPrimaryGreen;
-    final nameColor = isDark ? AppDarkColors.textPrimary : kTextDark;
-    final emailColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final bodyColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    // Calculate real activity counts from user's loaded complaints
+    final totalReports = _complaints?.length ?? 0;
+    final activeReports = _complaints?.where((c) => c.status != 'Resolved').length ?? 0;
+    final resolvedReports = _complaints?.where((c) => c.status == 'Resolved').length ?? 0;
 
     return Scaffold(
       backgroundColor: bgColor,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 10),
-              Center(
+              // ==========================================
+              // 7A.1 PROFILE HEADER (Hero Card)
+              // ==========================================
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: isDark
+                      ? const LinearGradient(
+                          colors: [Color(0xFF0F2238), Color(0xFF081524)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        )
+                      : const LinearGradient(
+                          colors: [Color(0xFFFFFFFF), Color(0xFFF4FAF3)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                  borderRadius: AppRadius.allXxl,
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.borderStrong : AppColors.border,
+                    width: 1.2,
+                  ),
+                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                ),
                 child: Column(
                   children: [
-                    Container(
-                      width: 84,
-                      height: 84,
-                      decoration: BoxDecoration(
-                        color: avatarBgColor,
-                        shape: BoxShape.circle,
-                        boxShadow: isDark ? AppShadows.darkFabGlow : null,
-                      ),
-                      child: const Icon(Icons.person, color: Colors.white, size: 44),
+                    // Avatar & Verification Status
+                    Stack(
+                      alignment: Alignment.bottomRight,
+                      children: [
+                        Container(
+                          width: 82,
+                          height: 82,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: isDark
+                                  ? const [AppDarkColors.primary, AppDarkColors.primaryDark]
+                                  : const [AppColors.primary, AppColors.primaryDark],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                            boxShadow: isDark
+                                ? AppShadows.darkFabGlow
+                                : [
+                                    BoxShadow(
+                                      color: AppColors.primary.withValues(alpha: 0.35),
+                                      blurRadius: 12,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                          ),
+                          child: Center(
+                            child: Text(
+                              _getInitials(displayName),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 30,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (user != null)
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: isDark ? AppDarkColors.surface : Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.verified_rounded,
+                              color: isDark ? AppDarkColors.primary : AppColors.primary,
+                              size: 20,
+                            ),
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
                     Text(
-                      displayName,
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: nameColor),
+                      user != null ? 'Welcome back, $displayName' : displayName,
+                      textAlign: TextAlign.center,
+                      style: AppTextStyles.headingMedium.copyWith(
+                        color: titleColor,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
+                    const SizedBox(height: 4),
                     Text(
                       displayEmail,
-                      style: TextStyle(fontSize: 12, color: emailColor),
+                      textAlign: TextAlign.center,
+                      style: AppTextStyles.bodySmall.copyWith(
+                        color: bodyColor,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    // Status Pill Badge
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: user != null
+                            ? (isDark ? AppDarkColors.successContainer : AppColors.successContainer)
+                            : (isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued),
+                        borderRadius: AppRadius.allFull,
+                        border: Border.all(
+                          color: user != null
+                              ? (isDark ? AppDarkColors.success.withValues(alpha: 0.3) : AppColors.success.withValues(alpha: 0.3))
+                              : (isDark ? AppDarkColors.borderSubtle : AppColors.borderSubtle),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            user != null ? Icons.verified_user_rounded : Icons.person_outline_rounded,
+                            size: 13,
+                            color: user != null
+                                ? (isDark ? AppDarkColors.textOnSuccess : AppColors.textOnSuccess)
+                                : bodyColor,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            user != null ? 'Verified Citizen' : 'Guest Account',
+                            style: AppTextStyles.status.copyWith(
+                              fontSize: 11.5,
+                              color: user != null
+                                  ? (isDark ? AppDarkColors.textOnSuccess : AppColors.textOnSuccess)
+                                  : bodyColor,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 30),
+              const SizedBox(height: 20),
 
-              // THEME MODE TOGGLE
+              // ==========================================
+              // 7B.1 & 7B.2 THEME MODE TOGGLE
+              // ==========================================
               _themeToggleTile(context, isDark),
+              const SizedBox(height: 14),
 
-              // NAVIGATION TILES (Identical destinations & callbacks)
+              // ==========================================
+              // 7A.3 CIVIC ACTIVITY (Compact Personal Activity Metrics)
+              // ==========================================
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Civic Activity',
+                    style: AppTextStyles.sectionHeading.copyWith(
+                      color: titleColor,
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (_isLoadingComplaints)
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        valueColor: AlwaysStoppedAnimation<Color>(brandPrimary),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _metricStatCard(
+                      label: 'Reports',
+                      value: _isLoadingComplaints ? '-' : '$totalReports',
+                      icon: Icons.assignment_outlined,
+                      accentColor: brandPrimary,
+                      isDark: isDark,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _metricStatCard(
+                      label: 'Active',
+                      value: _isLoadingComplaints ? '-' : '$activeReports',
+                      icon: Icons.hourglass_top_rounded,
+                      accentColor: isDark ? AppDarkColors.warning : AppColors.warning,
+                      isDark: isDark,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _metricStatCard(
+                      label: 'Resolved',
+                      value: _isLoadingComplaints ? '-' : '$resolvedReports',
+                      icon: Icons.task_alt_rounded,
+                      accentColor: isDark ? AppDarkColors.success : AppColors.success,
+                      isDark: isDark,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+
+              // ==========================================
+              // 7A.4 QUICK ACTIONS
+              // ==========================================
+              Text(
+                'Quick Actions',
+                style: AppTextStyles.sectionHeading.copyWith(
+                  color: titleColor,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _quickActionTile(
+                      icon: Icons.list_alt_rounded,
+                      label: 'My Complaints',
+                      isDark: isDark,
+                      onTap: () => Navigator.of(context).push(
+                        slideFadeRoute(const MyComplaintsScreen()),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _quickActionTile(
+                      icon: Icons.notifications_outlined,
+                      label: 'Notifications',
+                      isDark: isDark,
+                      onTap: () => Navigator.of(context).push(
+                        slideFadeRoute(const NotificationsScreen()),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: _quickActionTile(
+                      icon: Icons.add_circle_outline_rounded,
+                      label: 'Report Issue',
+                      isDark: isDark,
+                      onTap: () => Navigator.of(context).push(
+                        slideFadeRoute(const ReportIssueScreen()),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _quickActionTile(
+                      icon: Icons.insights_rounded,
+                      label: 'Civic Impact',
+                      isDark: isDark,
+                      onTap: () => Navigator.of(context).push(
+                        slideFadeRoute(const CivicImpactScreen()),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+
+              // ==========================================
+              // 7A.2 ACCOUNT CARD
+              // ==========================================
+              Text(
+                'Account Details',
+                style: AppTextStyles.sectionHeading.copyWith(
+                  color: titleColor,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              CivicCard(
+                variant: CivicCardVariant.bordered,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    _accountInfoRow(
+                      icon: Icons.person_outline_rounded,
+                      label: 'Citizen Name',
+                      value: displayName,
+                      isDark: isDark,
+                    ),
+                    const Divider(height: 20),
+                    _accountInfoRow(
+                      icon: Icons.alternate_email_rounded,
+                      label: 'Registered Email',
+                      value: displayEmail,
+                      isDark: isDark,
+                    ),
+                    const Divider(height: 20),
+                    _accountInfoRow(
+                      icon: Icons.shield_outlined,
+                      label: 'Account Status',
+                      value: user != null ? 'Active & Verified' : 'Guest Session',
+                      isDark: isDark,
+                      badgeColor: user != null
+                          ? (isDark ? AppDarkColors.success : AppColors.success)
+                          : (isDark ? AppDarkColors.textMuted : AppColors.textMuted),
+                    ),
+                    const Divider(height: 20),
+                    _accountInfoRow(
+                      icon: Icons.lock_clock_outlined,
+                      label: 'Authentication',
+                      value: user != null ? 'Email OTP Secured' : 'Unauthenticated',
+                      isDark: isDark,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+
+              // ==========================================
+              // 7B. SETTINGS CENTER & NAVIGATION TILES
+              // ==========================================
+              Text(
+                'Settings & Navigation',
+                style: AppTextStyles.sectionHeading.copyWith(
+                  color: titleColor,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+
               _profileTile(
                 context,
                 Icons.list_alt_outlined,
                 'My Complaints',
                 isDark: isDark,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const MyComplaintsScreen()),
+                  slideFadeRoute(const MyComplaintsScreen()),
                 ),
               ),
+
               _profileTile(
                 context,
                 Icons.insights_rounded,
                 'Civic Impact & Statistics',
                 isDark: isDark,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const CivicImpactScreen()),
+                  slideFadeRoute(const CivicImpactScreen()),
                 ),
               ),
+
               _profileTile(
                 context,
                 Icons.emoji_events_outlined,
                 'Rewards & Recognition',
                 isDark: isDark,
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const RewardsScreen()),
+                  slideFadeRoute(const RewardsScreen()),
                 ),
               ),
+
               _profileTile(
                 context,
-                Icons.notifications_outlined,
+                Icons.notifications_active_outlined,
                 'Notification Settings',
                 isDark: isDark,
+                onTap: () => _showNotificationSettings(context),
               ),
+
+              _profileTile(
+                context,
+                Icons.location_on_outlined,
+                'Location & GPS Settings',
+                isDark: isDark,
+                onTap: () => _showLocationSettings(context),
+              ),
+
+              _profileTile(
+                context,
+                Icons.info_outline_rounded,
+                'About CivicFix AI',
+                isDark: isDark,
+                onTap: () => _showAboutDialog(context),
+              ),
+
               _profileTile(
                 context,
                 Icons.privacy_tip_outlined,
                 'Privacy & Security',
                 isDark: isDark,
               ),
+
               _profileTile(
                 context,
                 Icons.help_outline_rounded,
                 'Help & Support',
                 isDark: isDark,
               ),
+              const SizedBox(height: 14),
+
+              // ==========================================
+              // 7C. ACCOUNT & DATA ACTIONS
+              // ==========================================
+              Text(
+                'Account Actions',
+                style: AppTextStyles.sectionHeading.copyWith(
+                  color: titleColor,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // 7C.1 Edit Profile
+              _profileTile(
+                context,
+                Icons.edit_outlined,
+                'Edit Profile',
+                isDark: isDark,
+                onTap: () => _showEditProfileInfo(context),
+              ),
+
+              // 7C.2 Logout with Premium Confirmation
               _profileTile(
                 context,
                 Icons.logout_rounded,
                 user == null ? 'Continue to Login' : 'Log Out',
                 isDestructive: true,
                 isDark: isDark,
-                onTap: () => _logout(context),
+                onTap: () => _confirmLogout(context),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _accountInfoRow({
+    required IconData icon,
+    required String label,
+    required String value,
+    required bool isDark,
+    Color? badgeColor,
+  }) {
+    final titleCol = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subCol = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final iconCol = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    return Row(
+      children: [
+        Icon(icon, color: iconCol, size: 20),
+        const SizedBox(width: 12),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: AppTextStyles.caption.copyWith(color: subCol, fontSize: 11.5),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              value,
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: badgeColor ?? titleCol,
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _metricStatCard({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color accentColor,
+    required bool isDark,
+  }) {
+    final cardBg = isDark ? AppDarkColors.surface : Colors.white;
+    final cardBorder = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final titleCol = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subCol = isDark ? AppDarkColors.textSecondary : kTextGrey;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: AppRadius.allLg,
+        border: Border.all(color: cardBorder, width: 1.0),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      child: Column(
+        children: [
+          Icon(icon, color: accentColor, size: 22),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: AppTextStyles.headingMedium.copyWith(
+              color: titleCol,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: AppTextStyles.caption.copyWith(
+              color: subCol,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickActionTile({
+    required IconData icon,
+    required String label,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    final tileBg = isDark ? AppDarkColors.surface : Colors.white;
+    final tileBorder = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final titleCol = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final iconCol = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    return InkWell(
+      borderRadius: AppRadius.allLg,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: tileBg,
+          borderRadius: AppRadius.allLg,
+          border: Border.all(color: tileBorder, width: 1.0),
+          boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: iconCol.withValues(alpha: 0.12),
+                borderRadius: AppRadius.allMd,
+              ),
+              child: Icon(icon, color: iconCol, size: 18),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                style: AppTextStyles.labelMedium.copyWith(
+                  color: titleCol,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12.5,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ),
       ),
     );
