@@ -88,7 +88,7 @@ class _NearbyIssuesScreenState extends State<NearbyIssuesScreen> {
       if (mounted) {
         setState(() {
           _loadingLocation = false;
-          _locationError = e.toString().replaceFirst('Exception: ', '');
+          _locationError = ApiService.sanitizeErrorMessage(e, 'Could not determine your location.');
         });
       }
     }
@@ -387,7 +387,10 @@ class _NearbyIssuesScreenState extends State<NearbyIssuesScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              snapshot.error.toString().replaceFirst('Exception: ', ''),
+                              ApiService.sanitizeErrorMessage(
+                                snapshot.error!,
+                                'Could not load nearby issues. Please check your connection.',
+                              ),
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 12, color: subColor),
                             ),
@@ -1707,7 +1710,10 @@ class _MyComplaintsScreenState extends State<MyComplaintsScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Please check your connection and try again.\n($errorMsg)',
+              ApiService.sanitizeErrorMessage(
+                errorMsg,
+                'Please check your internet connection and try again.',
+              ),
               textAlign: TextAlign.center,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
@@ -1837,7 +1843,10 @@ class _CivicImpactScreenState extends State<CivicImpactScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        snapshot.error.toString().replaceFirst('Exception: ', ''),
+                        ApiService.sanitizeErrorMessage(
+                          snapshot.error!,
+                          'Could not load civic statistics. Please check your connection.',
+                        ),
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 12, color: subColor),
                       ),

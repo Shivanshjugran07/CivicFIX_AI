@@ -34,6 +34,7 @@ class CivicCard extends StatelessWidget {
     this.onTap,
     this.width,
     this.height,
+    this.semanticsLabel,
   });
 
   /// Widget content placed inside the card.
@@ -68,6 +69,9 @@ class CivicCard extends StatelessWidget {
 
   /// Optional fixed height.
   final double? height;
+
+  /// Optional accessibility semantic label.
+  final String? semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -121,7 +125,7 @@ class CivicCard extends StatelessWidget {
       );
     }
 
-    return Container(
+    Widget cardWidget = Container(
       width: width,
       height: height,
       margin: margin,
@@ -136,5 +140,15 @@ class CivicCard extends StatelessWidget {
         child: content,
       ),
     );
+
+    if (semanticsLabel != null) {
+      return Semantics(
+        label: semanticsLabel,
+        button: onTap != null,
+        child: cardWidget,
+      );
+    }
+
+    return cardWidget;
   }
 }

@@ -314,99 +314,147 @@ class ApiService {
     );
   }
 
-static Future<Map<String, dynamic>> validateRoadLocation({
-  required double latitude,
-  required double longitude,
-}) async {
-  final uri = Uri.parse('$baseUrl/validate-road-location').replace(
-    queryParameters: {
-      'latitude': latitude.toString(),
-      'longitude': longitude.toString(),
-    },
-  );
+  static const Duration defaultTimeout = Duration(seconds: 20);
+  static const Duration quickTimeout = Duration(seconds: 15);
+  static const Duration submitTimeout = Duration(seconds: 30);
 
-  final response = await http.get(uri);
-
-  final data = jsonDecode(response.body);
-
-  if (response.statusCode == 200) {
-    return data as Map<String, dynamic>;
+  /// Sanitizes raw network/client exceptions into clean, user-friendly messages
+  /// without exposing stack traces, internal URLs, SQL errors, or sensitive data.
+  static String sanitizeErrorMessage(Object error, [String fallback = 'An unexpected error occurred. Please try again.']) {
+    if (error is TimeoutException) {
+      return 'The connection timed out. Please check your internet connection and try again.';
+    }
+    if (error is http.ClientException) {
+      return "Couldn't connect to CivicFix. Please check your internet connection and try again.";
+    }
+    if (error is FormatException) {
+      return 'Received an invalid response from the server. Please try again.';
+    }
+    final msg = error.toString().replaceFirst('Exception: ', '').trim();
+    final lower = msg.toLowerCase();
+    if (lower.contains('socketexception') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('connection refused') ||
+        lower.contains('clientexception') ||
+        lower.contains('os error') ||
+        lower.contains('handshake') ||
+        lower.contains('errno')) {
+      return "Couldn't connect to CivicFix. Please check your internet connection and try again.";
+    }
+    if (msg.isEmpty || msg.contains('http://') || msg.contains('https://')) {
+      return fallback;
+    }
+    return msg;
   }
 
-  if (response.statusCode == 422) {
-    return {
-      'valid': false,
-      'near_road': false,
-      'distance_meters': data['detail'] is String
-          ? null
-          : data['detail']?['distance_meters'],
-      'road_name': null,
-      'message': data['detail'] is String
-          ? data['detail']
-          : 'This location is not close enough to a mapped road.',
-    };
+  static Future<Map<String, dynamic>> validateRoadLocation({
+    required double latitude,
+    required double longitude,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/validate-road-location').replace(
+        queryParameters: {
+          'latitude': latitude.toString(),
+          'longitude': longitude.toString(),
+        },
+      );
+
+      final response = await http.get(uri).timeout(quickTimeout);
+      final data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        return data as Map<String, dynamic>;
+      }
+
+      if (response.statusCode == 422) {
+        return {
+          'valid': false,
+          'near_road': false,
+          'distance_meters': data['detail'] is String
+              ? null
+              : data['detail']?['distance_meters'],
+          'road_name': null,
+          'message': data['detail'] is String
+              ? data['detail']
+              : 'This location is not close enough to a mapped road.',
+        };
+      }
+
+      throw Exception(
+        data is Map<String, dynamic> && data['detail'] != null
+            ? data['detail']
+            : 'Could not verify road location.',
+      );
+    } catch (e) {
+      debugPrint('[ApiService][validateRoadLocation] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not verify road location.'));
+    }
   }
 
-  throw Exception(
-    data is Map<String, dynamic> && data['detail'] != null
-        ? data['detail']
-        : 'Could not verify road location.',
-  );
-}
+  // NEW: Fetches multiple nearby road candidates around a GPS point so
+  // the user can pick which one the complaint actually belongs to,
+  // instead of trusting a single auto-verified location. Now also returns
+  // the real nearby places (landmark-naming feature) the backend used to
+  // label unnamed roads — same single request, no extra API call.
+  static Future<NearbyRoadsResult> getNearbyRoads({
+    required double latitude,
+    required double longitude,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/nearby-roads').replace(
+        queryParameters: {
+          'latitude': latitude.toString(),
+          'longitude': longitude.toString(),
+        },
+      );
 
-// NEW: Fetches multiple nearby road candidates around a GPS point so
-// the user can pick which one the complaint actually belongs to,
-// instead of trusting a single auto-verified location. Now also returns
-// the real nearby places (landmark-naming feature) the backend used to
-// label unnamed roads — same single request, no extra API call.
-static Future<NearbyRoadsResult> getNearbyRoads({
-  required double latitude,
-  required double longitude,
-}) async {
-  final uri = Uri.parse('$baseUrl/nearby-roads').replace(
-    queryParameters: {
-      'latitude': latitude.toString(),
-      'longitude': longitude.toString(),
-    },
-  );
+      final response = await http.get(uri).timeout(quickTimeout);
+      final data = jsonDecode(response.body);
 
-  final response = await http.get(uri);
-  final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        final List roadsJson = (data is Map<String, dynamic> ? data['roads'] as List? : null) ?? [];
+        final List placesJson = (data is Map<String, dynamic> ? data['nearby_places'] as List? : null) ?? [];
+        return NearbyRoadsResult(
+          roads: roadsJson
+              .map((r) => NearbyRoad.fromJson(r as Map<String, dynamic>))
+              .toList(),
+          places: placesJson
+              .map((p) => NearbyPlace.fromJson(p as Map<String, dynamic>))
+              .toList(),
+        );
+      }
 
-  if (response.statusCode == 200) {
-    final List roadsJson = (data is Map<String, dynamic> ? data['roads'] as List? : null) ?? [];
-    final List placesJson = (data is Map<String, dynamic> ? data['nearby_places'] as List? : null) ?? [];
-    return NearbyRoadsResult(
-      roads: roadsJson
-          .map((r) => NearbyRoad.fromJson(r as Map<String, dynamic>))
-          .toList(),
-      places: placesJson
-          .map((p) => NearbyPlace.fromJson(p as Map<String, dynamic>))
-          .toList(),
-    );
+      throw Exception(
+        data is Map<String, dynamic> && data['detail'] != null
+            ? data['detail'].toString()
+            : 'Could not load nearby roads.',
+      );
+    } catch (e) {
+      debugPrint('[ApiService][getNearbyRoads] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not load nearby roads.'));
+    }
   }
 
-  throw Exception(
-    data is Map<String, dynamic> && data['detail'] != null
-        ? data['detail'].toString()
-        : 'Could not load nearby roads.',
-  );
-}
   static Future<String> register({
     required String name,
     required String email,
     required String password,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/register'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'name': name, 'email': email, 'password': password}),
-    );
-    final data = jsonDecode(response.body);
-    if (response.statusCode == 200) {
-      return data['message'] as String;
-    } else {
-      throw Exception(data['detail'] ?? 'Registration failed');
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/register'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'name': name, 'email': email, 'password': password}),
+      ).timeout(defaultTimeout);
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return data['message'] as String;
+      } else {
+        throw Exception(data['detail'] ?? 'Registration failed');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][register] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Registration failed. Please try again.'));
     }
   }
 
@@ -414,32 +462,42 @@ static Future<NearbyRoadsResult> getNearbyRoads({
     required String email,
     required String otp,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/verify-otp'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'otp': otp}),
-    );
-    final data = jsonDecode(response.body);
-    if (response.statusCode == 200) {
-      authToken = data['access_token'];
-      currentUser = AppUser.fromJson(data['user']);
-      return currentUser!;
-    } else {
-      throw Exception(data['detail'] ?? 'OTP verification failed');
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/verify-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'otp': otp}),
+      ).timeout(defaultTimeout);
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        authToken = data['access_token'];
+        currentUser = AppUser.fromJson(data['user']);
+        return currentUser!;
+      } else {
+        throw Exception(data['detail'] ?? 'OTP verification failed');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][verifyOtp] $e');
+      throw Exception(sanitizeErrorMessage(e, 'OTP verification failed. Please try again.'));
     }
   }
 
   static Future<String> resendOtp({required String email}) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/resend-otp'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email}),
-    );
-    final data = jsonDecode(response.body);
-    if (response.statusCode == 200) {
-      return data['message'] as String;
-    } else {
-      throw Exception(data['detail'] ?? 'Could not resend OTP');
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/resend-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email}),
+      ).timeout(defaultTimeout);
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return data['message'] as String;
+      } else {
+        throw Exception(data['detail'] ?? 'Could not resend OTP');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][resendOtp] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not resend OTP. Please try again.'));
     }
   }
 
@@ -447,9 +505,6 @@ static Future<NearbyRoadsResult> getNearbyRoads({
     required String email,
     required String password,
   }) async {
-    // ================= TEMPORARY DIAGNOSTIC (remove after root-cause
-    // is confirmed) — logs exact timing/response for the login request
-    // only. Nothing else in this method's behavior is changed. =================
     final stopwatch = Stopwatch()..start();
     debugPrint(
       '[ApiService][login_send] POST /auth/login — starting at '
@@ -462,7 +517,7 @@ static Future<NearbyRoadsResult> getNearbyRoads({
         Uri.parse('$baseUrl/auth/login'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'password': password}),
-      );
+      ).timeout(defaultTimeout);
       debugPrint(
         '[ApiService][login_response] status=${response.statusCode} '
         'elapsed=${stopwatch.elapsedMilliseconds}ms body=${response.body}',
@@ -472,11 +527,10 @@ static Future<NearbyRoadsResult> getNearbyRoads({
         '[ApiService][login_error] ${e.runtimeType}: $e '
         'elapsed=${stopwatch.elapsedMilliseconds}ms\n$stackTrace',
       );
-      rethrow;
+      throw Exception(sanitizeErrorMessage(e, 'Login failed. Please check your credentials and connection.'));
     } finally {
       stopwatch.stop();
     }
-    // ================= END TEMPORARY DIAGNOSTIC =================
 
     final data = jsonDecode(response.body);
     if (response.statusCode == 200) {
@@ -487,32 +541,42 @@ static Future<NearbyRoadsResult> getNearbyRoads({
   }
 
   static Future<String> forgotPassword({required String email}) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/forgot-password'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email}),
-    );
-    final data = jsonDecode(response.body);
-    if (response.statusCode == 200) {
-      return data['message'] as String;
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/forgot-password'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email}),
+      ).timeout(defaultTimeout);
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return data['message'] as String;
+      }
+      throw Exception(data['detail'] ?? 'Could not send password reset code');
+    } catch (e) {
+      debugPrint('[ApiService][forgotPassword] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not send password reset code. Please try again.'));
     }
-    throw Exception(data['detail'] ?? 'Could not send password reset code');
   }
 
   static Future<String> verifyPasswordResetOtp({
     required String email,
     required String otp,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/verify-password-reset-otp'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'email': email, 'otp': otp}),
-    );
-    final data = jsonDecode(response.body);
-    if (response.statusCode == 200) {
-      return data['reset_token'] as String;
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/verify-password-reset-otp'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'otp': otp}),
+      ).timeout(defaultTimeout);
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return data['reset_token'] as String;
+      }
+      throw Exception(data['detail'] ?? 'Could not verify password reset code');
+    } catch (e) {
+      debugPrint('[ApiService][verifyPasswordResetOtp] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not verify password reset code. Please try again.'));
     }
-    throw Exception(data['detail'] ?? 'Could not verify password reset code');
   }
 
   static Future<String> resetPassword({
@@ -520,20 +584,25 @@ static Future<NearbyRoadsResult> getNearbyRoads({
     required String resetToken,
     required String newPassword,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/auth/reset-password'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'email': email,
-        'reset_token': resetToken,
-        'new_password': newPassword,
-      }),
-    );
-    final data = jsonDecode(response.body);
-    if (response.statusCode == 200) {
-      return data['message'] as String;
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/auth/reset-password'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'reset_token': resetToken,
+          'new_password': newPassword,
+        }),
+      ).timeout(defaultTimeout);
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200) {
+        return data['message'] as String;
+      }
+      throw Exception(data['detail'] ?? 'Could not reset password');
+    } catch (e) {
+      debugPrint('[ApiService][resetPassword] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not reset password. Please try again.'));
     }
-    throw Exception(data['detail'] ?? 'Could not reset password');
   }
 
   static void logout() {
@@ -542,12 +611,17 @@ static Future<NearbyRoadsResult> getNearbyRoads({
   }
 
   static Future<List<Complaint>> getComplaints() async {
-    final response = await http.get(Uri.parse('$baseUrl/complaints'));
-    if (response.statusCode == 200) {
-      final List data = jsonDecode(response.body);
-      return data.map((json) => Complaint.fromJson(json)).toList();
-    } else {
-      throw Exception('Failed to load complaints');
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/complaints')).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final List data = jsonDecode(response.body);
+        return data.map((json) => Complaint.fromJson(json)).toList();
+      } else {
+        throw Exception('Failed to load complaints');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getComplaints] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Failed to load complaints. Please check your connection.'));
     }
   }
 
@@ -557,26 +631,36 @@ static Future<NearbyRoadsResult> getNearbyRoads({
   // either way — just flag it if you'd like a dedicated endpoint added.
   static Future<Complaint> getComplaintById(String id) async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/complaints/$id'));
-      if (response.statusCode == 200) {
-        return Complaint.fromJson(jsonDecode(response.body));
+      try {
+        final response = await http.get(Uri.parse('$baseUrl/complaints/$id')).timeout(defaultTimeout);
+        if (response.statusCode == 200) {
+          return Complaint.fromJson(jsonDecode(response.body));
+        }
+      } catch (_) {
+        // fall through to list-search fallback below
       }
-    } catch (_) {
-      // fall through to list-search fallback below
+      final all = await getComplaints();
+      return all.firstWhere(
+        (c) => c.id == id,
+        orElse: () => throw Exception('Complaint not found'),
+      );
+    } catch (e) {
+      debugPrint('[ApiService][getComplaintById] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Could not load complaint details.'));
     }
-    final all = await getComplaints();
-    return all.firstWhere(
-      (c) => c.id == id,
-      orElse: () => throw Exception('Complaint not found'),
-    );
   }
 
   static Future<Map<String, dynamic>> getStats() async {
-    final response = await http.get(Uri.parse('$baseUrl/stats'));
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body);
-    } else {
-      throw Exception('Failed to load stats');
+    try {
+      final response = await http.get(Uri.parse('$baseUrl/stats')).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        throw Exception('Failed to load stats');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getStats] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Failed to load statistics.'));
     }
   }
 
@@ -586,20 +670,25 @@ static Future<NearbyRoadsResult> getNearbyRoads({
     required double longitude,
     required String location,
   }) async {
-    final response = await http.post(
-      Uri.parse('$baseUrl/complaints'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'category': category,
-        'latitude': latitude,
-        'longitude': longitude,
-        'location': location,
-      }),
-    );
-    if (response.statusCode == 200) {
-      return Complaint.fromJson(jsonDecode(response.body));
-    } else {
-      throw Exception('Failed to submit complaint');
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/complaints'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'category': category,
+          'latitude': latitude,
+          'longitude': longitude,
+          'location': location,
+        }),
+      ).timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        return Complaint.fromJson(jsonDecode(response.body));
+      } else {
+        throw Exception('Failed to submit complaint');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][createComplaint] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Failed to submit complaint.'));
     }
   }
 
@@ -976,48 +1065,66 @@ static Future<NearbyRoadsResult> getNearbyRoads({
   }
 
   static Future<List<AppNotification>> getNotifications() async {
-    final response = await http.get(
-      Uri.parse('$baseUrl/notifications'),
-      headers: {'Authorization': 'Bearer $authToken'},
-    );
-    if (response.statusCode == 200) {
-      final List data = jsonDecode(response.body);
-      return data.map((json) => AppNotification.fromJson(json)).toList();
-    } else {
-      throw Exception('Failed to load notifications');
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/notifications'),
+        headers: {'Authorization': 'Bearer $authToken'},
+      ).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final List data = jsonDecode(response.body);
+        return data.map((json) => AppNotification.fromJson(json)).toList();
+      } else {
+        throw Exception('Failed to load notifications');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getNotifications] $e');
+      throw Exception(sanitizeErrorMessage(e, 'Failed to load notifications. Please check your connection.'));
     }
   }
 
   static Future<int> getUnreadNotificationCount() async {
     if (authToken == null) return 0;
-    final response = await http.get(
-      Uri.parse('$baseUrl/notifications/unread-count'),
-      headers: {'Authorization': 'Bearer $authToken'},
-    );
-    if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      return data['unread_count'] as int;
-    } else {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/notifications/unread-count'),
+        headers: {'Authorization': 'Bearer $authToken'},
+      ).timeout(quickTimeout);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return data['unread_count'] as int;
+      } else {
+        return 0;
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getUnreadNotificationCount] $e');
       return 0;
     }
   }
 
   static Future<void> markAllNotificationsRead() async {
-    await http.patch(
-      Uri.parse('$baseUrl/notifications/mark-all-read'),
-      headers: {'Authorization': 'Bearer $authToken'},
-    );
+    try {
+      await http.patch(
+        Uri.parse('$baseUrl/notifications/mark-all-read'),
+        headers: {'Authorization': 'Bearer $authToken'},
+      ).timeout(quickTimeout);
+    } catch (e) {
+      debugPrint('[ApiService][markAllNotificationsRead] $e');
+    }
   }
 
   static Future<void> registerFcmToken(String fcmToken) async {
     if (authToken == null) return;
-    await http.post(
-      Uri.parse('$baseUrl/users/fcm-token'),
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer $authToken',
-      },
-      body: jsonEncode({'fcm_token': fcmToken}),
-    );
+    try {
+      await http.post(
+        Uri.parse('$baseUrl/users/fcm-token'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $authToken',
+        },
+        body: jsonEncode({'fcm_token': fcmToken}),
+      ).timeout(quickTimeout);
+    } catch (e) {
+      debugPrint('[ApiService][registerFcmToken] $e');
+    }
   }
 }

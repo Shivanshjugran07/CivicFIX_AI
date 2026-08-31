@@ -167,10 +167,13 @@ class CivicButton extends StatelessWidget {
             ),
             const SizedBox(width: AppSpacing.sm),
           ],
-          Text(
-            text,
-            style: _textStyle,
-            textAlign: TextAlign.center,
+          Flexible(
+            child: Text(
+              text,
+              style: _textStyle,
+              textAlign: TextAlign.center,
+              softWrap: true,
+            ),
           ),
         ],
       );
@@ -191,7 +194,7 @@ class CivicButton extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: effectiveBorderRadius,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
             minimumSize: Size(fullWidth ? double.infinity : 0, _height),
           ),
           child: content,
@@ -212,7 +215,7 @@ class CivicButton extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: effectiveBorderRadius,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
             minimumSize: Size(fullWidth ? double.infinity : 0, _height),
           ),
           child: content,
@@ -228,7 +231,7 @@ class CivicButton extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: effectiveBorderRadius,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
             minimumSize: Size(fullWidth ? double.infinity : 0, _height),
           ),
           child: content,
@@ -247,17 +250,24 @@ class CivicButton extends StatelessWidget {
             shape: RoundedRectangleBorder(
               borderRadius: effectiveBorderRadius,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
             minimumSize: Size(fullWidth ? double.infinity : 0, _height),
           ),
           child: content,
         );
     }
 
-    return SizedBox(
-      height: _height,
-      width: fullWidth ? double.infinity : null,
-      child: button,
+    return Semantics(
+      button: true,
+      enabled: _isEnabled,
+      label: text,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: _height,
+          minWidth: fullWidth ? double.infinity : 44.0,
+        ),
+        child: button,
+      ),
     );
   }
 }

@@ -2011,7 +2011,7 @@ class _LoginScreenState extends State<LoginScreen>
       );
     } catch (e) {
       setState(() {
-        _errorText = e.toString().replaceFirst('Exception: ', '');
+        _errorText = ApiService.sanitizeErrorMessage(e, 'Login failed. Please check your credentials and connection.');
       });
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -2573,7 +2573,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _step = 2;
       });
     } catch (e) {
-      setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => _errorText = ApiService.sanitizeErrorMessage(e, 'Could not verify password reset code.'));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -2609,7 +2609,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _infoText = message;
       });
     } catch (e) {
-      setState(() => _errorText = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => _errorText = ApiService.sanitizeErrorMessage(e, 'Could not reset password.'));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -2772,7 +2772,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       );
     } catch (e) {
       setState(() {
-        _errorText = e.toString().replaceFirst('Exception: ', '');
+        _errorText = ApiService.sanitizeErrorMessage(e, 'OTP verification failed. Please try again.');
       });
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -2790,7 +2790,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       setState(() => _infoText = message);
     } catch (e) {
       setState(() {
-        _errorText = e.toString().replaceFirst('Exception: ', '');
+        _errorText = ApiService.sanitizeErrorMessage(e, 'Could not resend OTP. Please try again.');
       });
     } finally {
       if (mounted) setState(() => _resending = false);
@@ -2993,36 +2993,40 @@ class _HomeScreenState extends State<HomeScreen>
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        elevation: 4,
-        highlightElevation: 8,
-        backgroundColor: isDark ? AppDarkColors.primary : AppColors.primary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        onPressed: () => _onTabTapped(2),
-        tooltip: 'Report Issue',
-        child: Container(
-          width: 56,
-          height: 56,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              colors: isDark
-                  ? const [AppDarkColors.primary, AppDarkColors.primaryDark]
-                  : const [AppColors.primary, AppColors.primaryDark],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+      floatingActionButton: Semantics(
+        button: true,
+        label: 'Report Issue',
+        child: FloatingActionButton(
+          elevation: 4,
+          highlightElevation: 8,
+          backgroundColor: isDark ? AppDarkColors.primary : AppColors.primary,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          onPressed: () => _onTabTapped(2),
+          tooltip: 'Report Issue',
+          child: Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                colors: isDark
+                    ? const [AppDarkColors.primary, AppDarkColors.primaryDark]
+                    : const [AppColors.primary, AppColors.primaryDark],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              boxShadow: isDark
+                  ? AppShadows.darkFabGlow
+                  : [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.35),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
             ),
-            boxShadow: isDark
-                ? AppShadows.darkFabGlow
-                : [
-                    BoxShadow(
-                      color: AppColors.primary.withValues(alpha: 0.35),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
+            child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
           ),
-          child: const Icon(Icons.add_rounded, color: Colors.white, size: 30),
         ),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
@@ -3069,41 +3073,46 @@ class _HomeScreenState extends State<HomeScreen>
     final unselectedColor = isDark ? AppDarkColors.textMuted : AppColors.textMuted;
     final selectedTint = isDark ? AppDarkColors.primaryTint : AppColors.primaryTint;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => _onTabTapped(index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? selectedTint : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedScale(
-              scale: selected ? 1.10 : 1.0,
-              duration: const Duration(milliseconds: 180),
-              child: Icon(
-                icon,
-                color: selected ? selectedColor : unselectedColor,
-                size: 23,
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label Tab',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _onTabTapped(index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected ? selectedTint : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedScale(
+                scale: selected ? 1.10 : 1.0,
+                duration: const Duration(milliseconds: 180),
+                child: Icon(
+                  icon,
+                  color: selected ? selectedColor : unselectedColor,
+                  size: 23,
+                ),
               ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.5,
-                color: selected ? selectedColor : unselectedColor,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                letterSpacing: 0.2,
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: selected ? selectedColor : unselectedColor,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  letterSpacing: 0.2,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -4046,6 +4055,9 @@ class _StaggerIn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.of(context).disableAnimations) {
+      return child;
+    }
     final animation = CurvedAnimation(parent: controller, curve: interval);
     return AnimatedBuilder(
       animation: animation,
@@ -4110,94 +4122,99 @@ class _QuickActionState extends State<_QuickAction> {
         ? (isDark ? const Color(0xFF708090) : Colors.grey.shade400)
         : (isDark && widget.iconColor == AppColors.primary ? AppDarkColors.primary : widget.iconColor);
 
-    return GestureDetector(
-      onTap: disabled ? null : widget.onTap,
-      onTapDown: disabled ? null : (_) => _setPressed(true),
-      onTapUp: disabled ? null : (_) => _setPressed(false),
-      onTapCancel: disabled ? null : () => _setPressed(false),
-      child: AnimatedScale(
-        scale: _pressed ? 0.94 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOutCubic,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Container(
-              decoration: BoxDecoration(
-                color: cardBg,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: cardShadow,
-                border: Border.all(
-                  color: cardBorder,
-                  width: 1.0,
-                ),
-              ),
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: iconBoxColor,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          widget.icon,
-                          color: iconColor,
-                          size: 22,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        widget.label,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: labelColor,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.1,
-                        ),
-                      ),
-                    ],
+    return Semantics(
+      button: true,
+      enabled: !disabled,
+      label: widget.comingSoon ? '${widget.label}, Coming soon' : widget.label,
+      child: GestureDetector(
+        onTap: disabled ? null : widget.onTap,
+        onTapDown: disabled ? null : (_) => _setPressed(true),
+        onTapUp: disabled ? null : (_) => _setPressed(false),
+        onTapCancel: disabled ? null : () => _setPressed(false),
+        child: AnimatedScale(
+          scale: _pressed ? 0.94 : 1.0,
+          duration: const Duration(milliseconds: 110),
+          curve: Curves.easeOutCubic,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                decoration: BoxDecoration(
+                  color: cardBg,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: cardShadow,
+                  border: Border.all(
+                    color: cardBorder,
+                    width: 1.0,
                   ),
                 ),
-              ),
-            ),
-            if (widget.comingSoon)
-              Positioned(
-                top: -5,
-                right: -5,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E334D) : Colors.grey.shade400,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.08),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    'Soon',
-                    style: TextStyle(
-                      fontSize: 9,
-                      color: isDark ? const Color(0xFF93C5FD) : Colors.white,
-                      fontWeight: FontWeight.w700,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: iconBoxColor,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            widget.icon,
+                            color: iconColor,
+                            size: 22,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          widget.label,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: labelColor,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 0.1,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-          ],
+              if (widget.comingSoon)
+                Positioned(
+                  top: -5,
+                  right: -5,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E334D) : Colors.grey.shade400,
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.08),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      'Soon',
+                      style: TextStyle(
+                        fontSize: 9,
+                        color: isDark ? const Color(0xFF93C5FD) : Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -4234,78 +4251,82 @@ class _ActivityTile extends StatelessWidget {
     final titleFg = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
     final subFg = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
 
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: cardBg,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: cardShadow,
-            border: Border.all(
-              color: cardBorder,
-              width: 1.0,
+    return Semantics(
+      button: true,
+      label: '$title, $subtitle, status $status',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: cardShadow,
+              border: Border.all(
+                color: cardBorder,
+                width: 1.0,
+              ),
             ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  borderRadius: BorderRadius.circular(12),
+            child: Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: iconBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: iconFg, size: 22),
                 ),
-                child: Icon(icon, color: iconFg, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.labelLarge.copyWith(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: titleFg,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.labelLarge.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: titleFg,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.caption.copyWith(
-                        fontSize: 11.5,
-                        color: subFg,
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.caption.copyWith(
+                          fontSize: 11.5,
+                          color: subFg,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: statusBgColor,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  status,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: statusColor,
-                    fontWeight: FontWeight.w700,
+                    ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: statusBgColor,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: statusColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -4362,7 +4383,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _errorMessage = e.toString();
+          _errorMessage = ApiService.sanitizeErrorMessage(
+            e,
+            "Couldn't load notifications. Please check your internet connection and try again.",
+          );
           _loading = false;
         });
       }
@@ -5339,7 +5363,10 @@ class _MapScreenState extends State<MapScreen> {
       if (mounted) {
         setState(() {
           _loadingComplaints = false;
-          _complaintsError = e.toString().replaceFirst('Exception: ', '');
+          _complaintsError = ApiService.sanitizeErrorMessage(
+            e,
+            'Failed to load complaints for map. Please check your connection.',
+          );
         });
       }
     }
@@ -5427,8 +5454,10 @@ class _MapScreenState extends State<MapScreen> {
       if (!mounted) return;
       setState(() {
         _loadingLocation = false;
-        _locationError =
-            e.toString().replaceFirst('Exception: ', '');
+        _locationError = ApiService.sanitizeErrorMessage(
+          e,
+          'Could not acquire GPS position. Please check GPS settings and try again.',
+        );
       });
     }
   }

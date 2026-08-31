@@ -1157,7 +1157,7 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ApiService.sanitizeErrorMessage(e, 'Could not determine your location.');
       });
     }
   }
@@ -1509,7 +1509,7 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = ApiService.sanitizeErrorMessage(e, 'Could not load nearby road candidates.');
       });
     }
   }
@@ -5757,7 +5757,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              error,
+              ApiService.sanitizeErrorMessage(error, 'Could not load complaint details.'),
               textAlign: TextAlign.center,
               style: TextStyle(color: subColor, fontSize: 12),
             ),
