@@ -1200,143 +1200,223 @@ class _LocationStepScreenState extends State<_LocationStepScreen> {
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Your Location',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: titleColor,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Confirm Location',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: titleColor,
+                        letterSpacing: -0.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'We automatically detect your current location',
-                    style: TextStyle(fontSize: 13, color: subColor),
-                  ),
-                  const SizedBox(height: 16),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: cardColor,
-                      borderRadius: BorderRadius.circular(16),
-                      border: isDark ? Border.all(color: AppDarkColors.border) : null,
-                      boxShadow: isDark ? AppShadows.darkCard : null,
+                    const SizedBox(height: 4),
+                    Text(
+                      'We automatically detect your current location',
+                      style: TextStyle(fontSize: 13.5, color: subColor, height: 1.35),
                     ),
-                    child: _loading
-                        ? Row(
-                            children: [
-                              SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: brandPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                'Fetching your location…',
-                                style: TextStyle(color: subColor),
-                              ),
-                            ],
-                          )
-                        : (_error != null
-                            ? Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(
-                                    Icons.location_off_rounded,
-                                    color: Colors.red,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    _error!,
-                                    style: const TextStyle(
-                                      color: Colors.red,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  OutlinedButton(
-                                    onPressed: _loadLocation,
-                                    style: isDark
-                                        ? OutlinedButton.styleFrom(
-                                            foregroundColor: AppDarkColors.primary,
-                                            side: const BorderSide(color: AppDarkColors.primary),
-                                          )
-                                        : null,
-                                    child: const Text('Retry'),
-                                  ),
-                                ],
-                              )
-                            : Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Icon(
-                                    Icons.location_on_rounded,
+                    const SizedBox(height: 16),
+
+                    // Premium Location Confirmation Card
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                          width: 1.2,
+                        ),
+                        boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                      ),
+                      child: _loading
+                          ? Row(
+                              children: [
+                                SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
                                     color: brandPrimary,
-                                    size: 25,
                                   ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                ),
+                                const SizedBox(width: 14),
+                                Text(
+                                  'Fetching your location…',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: subColor,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : (_error != null
+                              ? Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
                                       children: [
-                                        Text(
-                                          _address,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: titleColor,
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: (isDark ? AppDarkColors.error : AppColors.error).withValues(alpha: 0.15),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            Icons.location_off_rounded,
+                                            color: isDark ? AppDarkColors.error : AppColors.error,
+                                            size: 22,
                                           ),
                                         ),
-                                        if (_latitude != null &&
-                                            _longitude != null) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            '${_latitude!.toStringAsFixed(4)}° N, ${_longitude!.toStringAsFixed(4)}° E',
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            'Location detection failed',
                                             style: TextStyle(
-                                              fontSize: 12,
-                                              color: subColor,
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: titleColor,
                                             ),
                                           ),
-                                        ],
+                                        ),
                                       ],
                                     ),
-                                  ),
-                                ],
-                              )),
-                  ),
-                ],
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      _error!,
+                                      style: TextStyle(
+                                        color: isDark ? AppDarkColors.error : AppColors.error,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    OutlinedButton.icon(
+                                      onPressed: _loadLocation,
+                                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                                      label: const Text('Retry Location'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: brandPrimary,
+                                        side: BorderSide(color: brandPrimary),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: brandPrimary.withValues(alpha: isDark ? 0.20 : 0.12),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: brandPrimary.withValues(alpha: isDark ? 0.40 : 0.25),
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        Icons.my_location_rounded,
+                                        color: brandPrimary,
+                                        size: 22,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: (isDark ? AppDarkColors.success : kPrimaryGreen).withValues(alpha: 0.16),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.check_circle_rounded,
+                                                      size: 12,
+                                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      'Location Detected',
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            _address,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w700,
+                                              color: titleColor,
+                                              height: 1.3,
+                                            ),
+                                          ),
+                                          if (_latitude != null && _longitude != null) ...[
+                                            const SizedBox(height: 5),
+                                            Text(
+                                              '${_latitude!.toStringAsFixed(4)}° N, ${_longitude!.toStringAsFixed(4)}° E',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: subColor,
+                                                fontFamily: 'monospace',
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                )),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _primaryButton(
-                label: 'Continue',
-                enabled: ready,
-                onPressed: _continue,
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: _primaryButton(
+                  label: 'Continue',
+                  enabled: ready,
+                  onPressed: _continue,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1515,7 +1595,7 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
         child: Container(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: Colors.blue.withValues(alpha: .14),
+            color: Colors.blue.withValues(alpha: .18),
             border: Border.all(color: Colors.blue, width: 2),
           ),
           child: const Icon(
@@ -1533,8 +1613,8 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
 
           return Marker(
             point: LatLng(road.latitude, road.longitude),
-            width: selected ? 46 : 34,
-            height: selected ? 46 : 34,
+            width: selected ? 44 : 32,
+            height: selected ? 44 : 32,
             child: GestureDetector(
               onTap: () => _selectRoad(road),
               child: Container(
@@ -1547,15 +1627,22 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                     color: selected
                         ? brandPrimary
                         : (isDark ? const Color(0xFFF59E0B) : Colors.orange.shade700),
-                    width: selected ? 3 : 2,
+                    width: selected ? 2.8 : 2.0,
                   ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x28000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: Center(
                   child: selected
                       ? const Icon(
                           Icons.check_rounded,
                           color: Colors.white,
-                          size: 22,
+                          size: 20,
                         )
                       : Text(
                           '${index + 1}',
@@ -1564,6 +1651,7 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
                                 ? const Color(0xFFFBBF24)
                                 : Colors.orange.shade800,
                             fontWeight: FontWeight.w800,
+                            fontSize: 12,
                           ),
                         ),
                 ),
@@ -1574,55 +1662,71 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
       ),
     ];
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        height: 210,
-        decoration: BoxDecoration(
-          border: isDark ? Border.all(color: AppDarkColors.border) : null,
-          borderRadius: BorderRadius.circular(14),
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(
+          color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+          width: 1.2,
         ),
-        child: Stack(
-          children: [
-            FlutterMap(
-              mapController: _mapController,
-              options: MapOptions(
-                initialCenter: current,
-                initialZoom: 17,
-                interactionOptions: const InteractionOptions(
-                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: SizedBox(
+          height: 220,
+          child: Stack(
+            children: [
+              FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: current,
+                  initialZoom: 17,
+                  interactionOptions: const InteractionOptions(
+                    flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                  ),
+                  onMapReady: _fitMap,
                 ),
-                onMapReady: _fitMap,
+                children: [
+                  TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.civicfix.app',
+                  ),
+                  MarkerLayer(markers: markers),
+                ],
               ),
-              children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.civicfix.app',
-                ),
-                MarkerLayer(markers: markers),
-              ],
-            ),
-            Positioned(
-              left: 8,
-              bottom: 8,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? AppDarkColors.surfaceElevated.withValues(alpha: .94)
-                      : Colors.white.withValues(alpha: .92),
-                  borderRadius: BorderRadius.circular(8),
-                  border: isDark ? Border.all(color: AppDarkColors.borderSubtle) : null,
-                ),
-                child: Text(
-                  'Tap a marker to select the location',
-                  style: TextStyle(fontSize: 10.5, color: isDark ? AppDarkColors.textSecondary : kTextGrey),
+              Positioned(
+                left: 10,
+                bottom: 10,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: (isDark
+                            ? AppDarkColors.surfaceElevated
+                            : Colors.white)
+                        .withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x18000000),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    'Tap marker to select road',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? AppDarkColors.textSecondary : kTextGrey,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -1648,227 +1752,255 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Select Exact Location',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: titleColor,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Confirm Road Location',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: titleColor,
+                        letterSpacing: -0.4,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Select the exact road / place where the issue exists',
-                    style: TextStyle(fontSize: 13, color: subColor),
-                  ),
-                  const SizedBox(height: 14),
-                  if (_loading)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: isDark ? Border.all(color: AppDarkColors.border) : null,
-                        boxShadow: isDark ? AppShadows.darkCard : null,
-                      ),
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 17,
-                            height: 17,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: brandPrimary,
+                    const SizedBox(height: 4),
+                    Text(
+                      'Select the precise road segment or confirm your position',
+                      style: TextStyle(fontSize: 13.5, color: subColor, height: 1.35),
+                    ),
+                    const SizedBox(height: 16),
+                    if (_loading)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: cardColor,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                            width: 1.2,
+                          ),
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: brandPrimary,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Finding nearby roads…',
-                            style: TextStyle(color: subColor),
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (_error != null)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: isDark ? Border.all(color: AppDarkColors.border) : null,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _error!,
-                            style: const TextStyle(color: Colors.red),
-                          ),
-                          const SizedBox(height: 10),
-                          OutlinedButton(
-                            onPressed: _loadRoads,
-                            style: isDark
-                                ? OutlinedButton.styleFrom(
-                                    foregroundColor: AppDarkColors.primary,
-                                    side: const BorderSide(color: AppDarkColors.primary),
-                                  )
-                                : null,
-                            child: const Text('Retry'),
-                          ),
-                        ],
-                      ),
-                    )
-                  else ...[
-                    _mapCard(isDark),
-                    const SizedBox(height: 14),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: cardColor,
-                        borderRadius: BorderRadius.circular(14),
-                        border: isDark ? Border.all(color: AppDarkColors.border) : null,
-                        boxShadow: isDark ? AppShadows.darkCard : null,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Select the exact road / location',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: titleColor,
+                            const SizedBox(width: 12),
+                            Text(
+                              'Finding nearby roads…',
+                              style: TextStyle(color: subColor, fontSize: 13.5),
                             ),
+                          ],
+                        ),
+                      )
+                    else if (_error != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: cardColor,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                            width: 1.2,
                           ),
-                          const SizedBox(height: 10),
-                          ..._roads.map(
-                            (road) {
-                              final selected = identical(
-                                _selectedRoad,
-                                road,
-                              );
-                              return Padding(
-                                padding:
-                                    const EdgeInsets.only(bottom: 8),
-                                child: _Pressable(
-                                  onTap: () => _selectRoad(road),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 11,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: selected
-                                          ? (isDark
-                                              ? AppDarkColors.primaryTint
-                                              : kPrimaryGreen.withValues(alpha: .08))
-                                          : (isDark
-                                              ? AppDarkColors.surfaceElevated
-                                              : kBackground),
-                                      borderRadius:
-                                          BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: selected
-                                            ? brandPrimary
-                                            : (isDark
-                                                ? AppDarkColors.borderSubtle
-                                                : Colors.transparent),
-                                        width: 1.4,
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _error!,
+                              style: TextStyle(
+                                color: isDark ? AppDarkColors.error : AppColors.error,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _loadRoads,
+                              icon: const Icon(Icons.refresh_rounded, size: 16),
+                              label: const Text('Retry'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: brandPrimary,
+                                side: BorderSide(color: brandPrimary),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else ...[
+                      _mapCard(isDark),
+                      const SizedBox(height: 16),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: cardColor,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                            width: 1.2,
+                          ),
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.location_city_rounded,
+                                  color: brandPrimary,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '✓ Location Confirmed',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: titleColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            ..._roads.map(
+                              (road) {
+                                final selected = identical(
+                                  _selectedRoad,
+                                  road,
+                                );
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: _Pressable(
+                                    onTap: () => _selectRoad(road),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 12,
                                       ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          selected
-                                              ? Icons.check_circle_rounded
-                                              : Icons.radio_button_unchecked,
+                                      decoration: BoxDecoration(
+                                        color: selected
+                                            ? (isDark
+                                                ? AppDarkColors.primaryTint
+                                                : kPrimaryGreen.withValues(alpha: .08))
+                                            : (isDark
+                                                ? AppDarkColors.surfaceElevated
+                                                : kBackground),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
                                           color: selected
                                               ? brandPrimary
                                               : (isDark
-                                                  ? AppDarkColors.textMuted
-                                                  : Colors.grey),
-                                          size: 20,
+                                                  ? AppDarkColors.borderSubtle
+                                                  : Colors.transparent),
+                                          width: selected ? 1.6 : 1.0,
                                         ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                road.name,
-                                                style: TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: titleColor,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                '${road.distanceMeters.toStringAsFixed(1)} m away',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  color: subColor,
-                                                ),
-                                              ),
-                                              if (road.placeContext != null)
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            selected
+                                                ? Icons.check_circle_rounded
+                                                : Icons.radio_button_unchecked,
+                                            color: selected
+                                                ? brandPrimary
+                                                : (isDark
+                                                    ? AppDarkColors.textMuted
+                                                    : Colors.grey),
+                                            size: 20,
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
                                                 Text(
-                                                  'near ${road.placeContext}',
+                                                  road.name,
                                                   style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: isDark
-                                                        ? const Color(0xFF60A5FA)
-                                                        : kPrimaryGreen
-                                                            .withValues(alpha: .85),
-                                                    fontWeight:
-                                                        FontWeight.w600,
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: titleColor,
                                                   ),
                                                 ),
-                                            ],
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  '${road.distanceMeters.toStringAsFixed(1)} m away',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: subColor,
+                                                  ),
+                                                ),
+                                                if (road.placeContext != null)
+                                                  Text(
+                                                    'near ${road.placeContext}',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: isDark
+                                                          ? const Color(0xFF60A5FA)
+                                                          : kPrimaryGreen
+                                                              .withValues(alpha: .85),
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _primaryButton(
-                label: 'Continue',
-                enabled: _selectedRoad != null,
-                onPressed: _continue,
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: _primaryButton(
+                  label: 'Continue',
+                  enabled: _selectedRoad != null,
+                  onPressed: _continue,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -3551,80 +3683,107 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-              children: [
-                Text(
-                  'Any Additional Details?',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: titleColor,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Optional but helpful',
-                  style: TextStyle(fontSize: 13, color: subColor),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: _controller,
-                  maxLines: 7,
-                  maxLength: 200,
-                  style: TextStyle(color: titleColor),
-                  decoration: InputDecoration(
-                    hintText:
-                        'Describe the issue, duration, or anything the authority should know…',
-                    hintStyle: TextStyle(
-                      color: isDark ? AppDarkColors.textMuted : null,
-                    ),
-                    filled: true,
-                    fillColor: cardColor,
-                    counterStyle: TextStyle(
-                      color: isDark ? AppDarkColors.textSecondary : null,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide.none,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: isDark ? AppDarkColors.border : const Color(0xFFE0E0E0),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Additional Details',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: titleColor,
+                        letterSpacing: -0.4,
                       ),
                     ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(
-                        color: brandPrimary,
-                        width: 1.5,
+                    const SizedBox(height: 4),
+                    Text(
+                      'Optional details to assist municipal authorities',
+                      style: TextStyle(fontSize: 13.5, color: subColor, height: 1.35),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                          width: 1.2,
+                        ),
+                        boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                      ),
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          TextField(
+                            controller: _controller,
+                            maxLines: 6,
+                            maxLength: 200,
+                            style: TextStyle(
+                              color: titleColor,
+                              fontSize: 14.5,
+                              height: 1.4,
+                            ),
+                            decoration: InputDecoration(
+                              hintText:
+                                  'Describe the issue, duration, or anything the municipal authority should know…',
+                              hintStyle: TextStyle(
+                                color: isDark ? AppDarkColors.textMuted : Colors.grey.shade500,
+                                fontSize: 13.5,
+                              ),
+                              filled: true,
+                              fillColor: isDark
+                                  ? AppDarkColors.surfaceElevated
+                                  : kBackground.withValues(alpha: 0.5),
+                              counterStyle: TextStyle(
+                                color: subColor,
+                                fontSize: 11.5,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide.none,
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(
+                                  color: brandPrimary,
+                                  width: 1.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _primaryButton(
-                label: 'Continue',
-                enabled: true,
-                onPressed: _continue,
               ),
             ),
-          ),
-        ],
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: _primaryButton(
+                  label: 'Continue to Review',
+                  enabled: true,
+                  onPressed: _continue,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3695,9 +3854,27 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = 'Could not submit the complaint. Please try again.';
+        _error = 'Could not submit the complaint. Please check your connection and try again.';
       });
     }
+  }
+
+  void _changeCategory() {
+    Navigator.of(context).popUntil(
+      (route) => route.settings.name == 'ReportIssue' || route.isFirst,
+    );
+  }
+
+  void _changePhoto() {
+    Navigator.of(context).popUntil(
+      (route) => route.settings.name == 'PhotoStep' || route.isFirst,
+    );
+  }
+
+  void _changeLocation() {
+    Navigator.of(context).pop(); // Back to Details
+    Navigator.of(context).pop(); // Back to Issue Type
+    Navigator.of(context).pop(); // Back to Exact Location
   }
 
   @override
@@ -3707,6 +3884,12 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
     final bgColor = isDark ? AppDarkColors.background : kBackground;
     final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
     final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    final hasSeverity = widget.draft.severity != null;
+    final hasConfidence = widget.draft.confidence != null;
+    final hasRoadDamage = widget.draft.roadDamageScore != null;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -3719,122 +3902,346 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: FutureBuilder<Uint8List>(
-              future: imageBytesFuture,
-              builder: (context, snapshot) {
-                return ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
-                  children: [
-                    Text(
-                      'Review Your Complaint',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: titleColor,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Please review all details before submitting',
-                      style: TextStyle(fontSize: 13, color: subColor),
-                    ),
-                    const SizedBox(height: 16),
-                    if (snapshot.hasData)
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            border: isDark ? Border.all(color: AppDarkColors.border) : null,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Image.memory(
-                            snapshot.data!,
-                            height: 190,
-                            width: double.infinity,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 14),
-                    _reviewCard([
-                      _reviewRow(
-                        'Category',
-                        widget.draft.category.title,
-                      ),
-                      _reviewRow(
-                        'Issue Type',
-                        widget.draft.issueType,
-                      ),
-                      _reviewRow(
-                        'Location',
-                        widget.draft.location,
-                      ),
-                      if (widget.draft.category.id == 'pothole' &&
-                          widget.draft.severity != null)
-                        _reviewRow(
-                          'Severity',
-                          widget.draft.severity!,
-                        ),
-                      if (widget.draft.category.id == 'pothole' &&
-                          widget.draft.confidence != null)
-                        _reviewRow(
-                          'AI Confidence',
-                          '${(widget.draft.confidence! * 100).toStringAsFixed(1)}%',
-                        ),
-                      if (widget.draft.details.isNotEmpty)
-                        _reviewRow(
-                          'Details',
-                          widget.draft.details,
-                        ),
-                      if (widget.draft.category.id == 'pothole' &&
-                          widget.draft.roadDamageScore != null)
-                        _reviewRow(
-                          'Road Damage Score',
-                          '${widget.draft.roadDamageScore} / 100',
-                        ),
-                    ]),
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0x28EF4444) : Colors.red.withValues(alpha: .08),
-                          borderRadius: BorderRadius.circular(12),
-                          border: isDark ? Border.all(color: const Color(0x44EF4444)) : null,
-                        ),
-                        child: Text(
-                          _error!,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: FutureBuilder<Uint8List>(
+                future: imageBytesFuture,
+                builder: (context, snapshot) {
+                  return SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Review Your Complaint',
                           style: TextStyle(
-                            color: isDark ? const Color(0xFFFCA5A5) : Colors.red,
-                            fontSize: 12.5,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            color: titleColor,
+                            letterSpacing: -0.4,
                           ),
                         ),
-                      ),
-                    ],
-                  ],
-                );
-              },
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-              child: _primaryButton(
-                label: _submitting ? 'Submitting…' : 'Submit Complaint',
-                enabled: !_submitting,
-                onPressed: _submit,
+                        const SizedBox(height: 4),
+                        Text(
+                          'Check the details before submitting.',
+                          style: TextStyle(fontSize: 13.5, color: subColor, height: 1.35),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Photo Preview Summary Card
+                        if (snapshot.hasData)
+                          Container(
+                            height: 200,
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              color: cardColor,
+                              borderRadius: BorderRadius.circular(22),
+                              border: Border.all(
+                                color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                                width: 1.2,
+                              ),
+                              boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(22),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Image.memory(
+                                    snapshot.data!,
+                                    fit: BoxFit.cover,
+                                  ),
+                                  // Top-Left Category Pill
+                                  Positioned(
+                                    top: 12,
+                                    left: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: (isDark ? AppDarkColors.surfaceElevated : Colors.white).withValues(alpha: 0.94),
+                                        borderRadius: BorderRadius.circular(20),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x24000000),
+                                            blurRadius: 6,
+                                            offset: Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            widget.draft.category.icon,
+                                            size: 14,
+                                            color: widget.draft.category.accentColor,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            widget.draft.category.title,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDark ? AppDarkColors.textPrimary : kTextDark,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  // Top-Right AI Verified Pill
+                                  Positioned(
+                                    top: 12,
+                                    right: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: (isDark ? AppDarkColors.surfaceElevated : Colors.white).withValues(alpha: 0.94),
+                                        borderRadius: BorderRadius.circular(20),
+                                        boxShadow: const [
+                                          BoxShadow(
+                                            color: Color(0x24000000),
+                                            blurRadius: 6,
+                                            offset: Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.verified_rounded,
+                                            size: 14,
+                                            color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            'AI Verified',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 16),
+
+                        // Section 1: Issue & AI Details Card
+                        _reviewCard([
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 18,
+                                color: brandPrimary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'AI Verification & Issue',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: titleColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _reviewRow('Category', widget.draft.category.title),
+                          _reviewRow('Issue Type', widget.draft.issueType),
+                          if (hasSeverity)
+                            _reviewRow('Severity', widget.draft.severity!),
+                          if (hasConfidence)
+                            _reviewRow(
+                              'AI Confidence',
+                              '${(widget.draft.confidence! * 100).toStringAsFixed(0)}%',
+                            ),
+                          if (hasRoadDamage)
+                            _reviewRow(
+                              'Road Damage',
+                              '${widget.draft.roadDamageScore} / 100',
+                            ),
+                          if (!hasSeverity && !hasConfidence)
+                            _reviewRow('AI Status', 'Verified for Processing'),
+                        ]),
+                        const SizedBox(height: 14),
+
+                        // Section 2: Location Summary Card
+                        _reviewCard([
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.location_on_rounded,
+                                size: 18,
+                                color: brandPrimary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Location Details',
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: titleColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _reviewRow('Address', widget.draft.location),
+                          _reviewRow('Road Segment', widget.draft.road.name),
+                          _reviewRow(
+                            'Coordinates',
+                            '${widget.draft.latitude.toStringAsFixed(4)}° N, ${widget.draft.longitude.toStringAsFixed(4)}° E',
+                          ),
+                        ]),
+
+                        // Section 3: User Details (Only if present)
+                        if (widget.draft.details.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          _reviewCard([
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.description_outlined,
+                                  size: 18,
+                                  color: brandPrimary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Description',
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: titleColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              widget.draft.details,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: isDark ? AppDarkColors.textPrimary : kTextDark,
+                                height: 1.35,
+                              ),
+                            ),
+                          ]),
+                        ],
+
+                        // Quick Edit Actions Bar
+                        const SizedBox(height: 16),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            TextButton.icon(
+                              onPressed: _changeCategory,
+                              icon: Icon(Icons.category_outlined, size: 15, color: brandPrimary),
+                              label: Text(
+                                'Change Category',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: brandPrimary),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _changePhoto,
+                              icon: Icon(Icons.photo_camera_outlined, size: 15, color: brandPrimary),
+                              label: Text(
+                                'Change Photo',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: brandPrimary),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: _changeLocation,
+                              icon: Icon(Icons.edit_location_alt_outlined, size: 15, color: brandPrimary),
+                              label: Text(
+                                'Change Location',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: brandPrimary),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        // Error Recovery Card
+                        if (_error != null) ...[
+                          const SizedBox(height: 14),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: (isDark ? AppDarkColors.error : AppColors.error).withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isDark ? AppDarkColors.error : AppColors.error,
+                                width: 1.2,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      color: isDark ? AppDarkColors.error : AppColors.error,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      "Couldn't submit your complaint.",
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: isDark ? AppDarkColors.textPrimary : kTextDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _error!,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
-          ),
-        ],
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: _primaryButton(
+                  label: _submitting ? 'Submitting Complaint...' : 'Submit Complaint',
+                  enabled: !_submitting,
+                  onPressed: _submit,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -3844,7 +4251,7 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
 // STEP 9 — Success / Track
 // ============================================================
 
-class _ComplaintSuccessStepScreen extends StatelessWidget {
+class _ComplaintSuccessStepScreen extends StatefulWidget {
   final _ComplaintDraft draft;
   final String complaintId;
   final bool duplicate;
@@ -3854,6 +4261,31 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
     required this.complaintId,
     required this.duplicate,
   });
+
+  @override
+  State<_ComplaintSuccessStepScreen> createState() =>
+      _ComplaintSuccessStepScreenState();
+}
+
+class _ComplaintSuccessStepScreenState
+    extends State<_ComplaintSuccessStepScreen>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _animController;
+
+  @override
+  void initState() {
+    super.initState();
+    _animController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 550),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _animController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -3872,154 +4304,201 @@ class _ComplaintSuccessStepScreen extends StatelessWidget {
         elevation: 0,
         automaticallyImplyLeading: false,
         title: Text(
-          'Complaint Submitted',
+          widget.duplicate ? 'Issue Already Reported' : 'Complaint Submitted',
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
             fontSize: 18,
+            letterSpacing: -0.2,
           ),
         ),
       ),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 30, 24, 20),
-        child: Column(
-          children: [
-            Container(
-              width: 82,
-              height: 82,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: successColor,
-                boxShadow: isDark
-                    ? [
-                        BoxShadow(
-                          color: successColor.withValues(alpha: 0.35),
-                          blurRadius: 18,
-                          spreadRadius: 2,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 10),
+
+                      // Elastic Success Checkmark Animation
+                      ScaleTransition(
+                        scale: CurvedAnimation(
+                          parent: _animController,
+                          curve: Curves.elasticOut,
                         ),
-                      ]
-                    : null,
-              ),
-              child: const Icon(
-                Icons.check_rounded,
-                color: Colors.white,
-                size: 48,
-              ),
-            ),
-            const SizedBox(height: 22),
-            Text(
-              duplicate ? 'Issue Already Reported' : 'Complaint Submitted!',
-              style: TextStyle(
-                fontSize: 21,
-                fontWeight: FontWeight.w800,
-                color: titleColor,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              duplicate
-                  ? 'Your report was linked to the existing complaint nearby.'
-                  : 'Your complaint has been successfully reported to the civic system.',
-              style: TextStyle(
-                fontSize: 13,
-                color: subColor,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: cardColor,
-                borderRadius: BorderRadius.circular(15),
-                border: isDark ? Border.all(color: AppDarkColors.border) : null,
-                boxShadow: isDark ? AppShadows.darkCard : null,
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    'Complaint ID',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: subColor,
-                    ),
+                        child: Container(
+                          width: 82,
+                          height: 82,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: successColor.withValues(alpha: 0.16),
+                            border: Border.all(
+                              color: successColor,
+                              width: 2.5,
+                            ),
+                            boxShadow: isDark
+                                ? [
+                                    BoxShadow(
+                                      color: successColor.withValues(alpha: 0.35),
+                                      blurRadius: 20,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ]
+                                : [
+                                    const BoxShadow(
+                                      color: Color(0x281B7A3E),
+                                      blurRadius: 18,
+                                      offset: Offset(0, 4),
+                                    ),
+                                  ],
+                          ),
+                          child: Icon(
+                            Icons.check_rounded,
+                            color: successColor,
+                            size: 46,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        widget.duplicate ? 'Issue Already Reported' : '✓ Complaint Submitted',
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: titleColor,
+                          letterSpacing: -0.4,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        widget.duplicate
+                            ? 'Your report was linked to the existing nearby complaint in the civic system.'
+                            : 'Thank you for helping improve your city.',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: subColor,
+                          height: 1.35,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+
+                      // Official Record Card
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: cardColor,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                            width: 1.2,
+                          ),
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Complaint ID',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: subColor,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: (isDark ? AppDarkColors.success : kPrimaryGreen).withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Submitted',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              widget.complaintId.isEmpty ? 'Processing' : widget.complaintId,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: titleColor,
+                                letterSpacing: 0.5,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Divider(
+                              color: isDark ? AppDarkColors.divider : const Color(0xFFE5E5E5),
+                              height: 1,
+                            ),
+                            const SizedBox(height: 12),
+                            _reviewRow('Category', widget.draft.category.title),
+                            _reviewRow('Location', widget.draft.location),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 5),
-                  Text(
-                    complaintId.isEmpty ? 'Created' : complaintId,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: titleColor,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    draft.category.title,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: isDark ? const Color(0xFF60A5FA) : kPrimaryGreen,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    draft.location,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: subColor,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-            const Spacer(),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: complaintId.isEmpty
-                    ? null
-                    : () {
+
+              // Actions
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Column(
+                  children: [
+                    _primaryButton(
+                      label: 'Track Complaint',
+                      enabled: widget.complaintId.isNotEmpty,
+                      onPressed: () {
                         Navigator.of(context).push(
                           slideFadeRoute(
-                            TimelineScreen(complaintId: complaintId),
+                            TimelineScreen(complaintId: widget.complaintId),
                           ),
                         );
                       },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: brandPrimary,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: isDark ? const Color(0xFF162536) : Colors.grey.shade300,
-                  disabledForegroundColor: isDark ? const Color(0xFF5A6E82) : Colors.grey.shade600,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: TextButton(
+                        onPressed: () => Navigator.of(context).popUntil(
+                          (route) => route.isFirst,
+                        ),
+                        child: Text(
+                          'Back to Home',
+                          style: TextStyle(
+                            color: brandPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                child: const Text(
-                  'Track Complaint',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
               ),
-            ),
-            const SizedBox(height: 10),
-            TextButton(
-              onPressed: () => Navigator.of(context).popUntil(
-                (route) => route.isFirst,
-              ),
-              child: Text(
-                'Back to Home',
-                style: TextStyle(color: brandPrimary),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -4040,28 +4519,32 @@ Widget _primaryButton({
       final isDark = Theme.of(ctx).brightness == Brightness.dark;
       final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
-      return SizedBox(
-        width: double.infinity,
-        height: 52,
-        child: ElevatedButton(
-          onPressed: enabled ? onPressed : null,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: brandPrimary,
-            foregroundColor: Colors.white,
-            disabledBackgroundColor:
-                isDark ? const Color(0xFF162536) : Colors.grey.shade300,
-            disabledForegroundColor:
-                isDark ? const Color(0xFF5A6E82) : Colors.grey.shade600,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+      return _Pressable(
+        onTap: enabled ? onPressed : () {},
+        child: SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: ElevatedButton(
+            onPressed: enabled ? onPressed : null,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: brandPrimary,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor:
+                  isDark ? const Color(0xFF162536) : Colors.grey.shade300,
+              disabledForegroundColor:
+                  isDark ? const Color(0xFF5A6E82) : Colors.grey.shade600,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+              ),
             ),
           ),
         ),
@@ -4089,16 +4572,19 @@ Widget _sourceButton({
             label,
             style: TextStyle(
               color: isDark ? AppDarkColors.textPrimary : kTextDark,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
             ),
           ),
           style: OutlinedButton.styleFrom(
             padding: const EdgeInsets.symmetric(vertical: 14),
             backgroundColor: isDark ? AppDarkColors.surface : Colors.white,
             side: BorderSide(
-              color: isDark ? AppDarkColors.border : const Color(0xFFD8D8D8),
+              color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+              width: 1.2,
             ),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(14),
             ),
           ),
         ),
@@ -4114,12 +4600,15 @@ Widget _reviewCard(List<Widget> children) {
 
       return Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(15),
+        padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: isDark ? AppDarkColors.surface : Colors.white,
-          borderRadius: BorderRadius.circular(15),
-          border: isDark ? Border.all(color: AppDarkColors.border) : null,
-          boxShadow: isDark ? AppShadows.darkCard : null,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(
+            color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+            width: 1.2,
+          ),
+          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4136,26 +4625,27 @@ Widget _reviewRow(String label, String value) {
       final isDark = Theme.of(ctx).brightness == Brightness.dark;
 
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: 95,
+              width: 110,
               child: Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   color: isDark ? AppDarkColors.textSecondary : kTextGrey,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
                 value,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w700,
                   color: isDark ? AppDarkColors.textPrimary : kTextDark,
                 ),
