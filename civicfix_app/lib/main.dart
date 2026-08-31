@@ -3223,9 +3223,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final displayName = ApiService.currentUser?.name ?? 'Guest';
-
-    // Calculate real stats from _stats or fallback to parsed complaints
+    final displayName = ApiService.currentUser?.name ?? 'Guest';    // Calculate real stats from _stats or fallback to parsed complaints
     final resolvedCount = _stats?['resolved'] ??
         (_recentComplaints?.where((c) => c.status == 'Resolved').length ?? 0);
     final inProgressCount = _stats?['in_progress'] ??
@@ -3233,12 +3231,45 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     final pendingCount = _stats?['pending'] ??
         (_recentComplaints?.where((c) => c.status != 'Resolved' && c.status != 'In Progress').length ?? 0);
     final activeCount = inProgressCount + pendingCount;
+    final totalCount = _stats?['total'] ?? (_recentComplaints?.length ?? 0);
 
     final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
     final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
     final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
     final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
     final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    // Phase 6A.1: Dynamic AI City Insight derived strictly from real loaded data
+    String dynamicInsight;
+    if (_statsLoading && _complaintsLoading) {
+      dynamicInsight = 'Analyzing local civic intelligence...';
+    } else if (totalCount == 0 && (_recentComplaints == null || _recentComplaints!.isEmpty)) {
+      dynamicInsight = 'All monitored civic zones are currently clear & operating smoothly.';
+    } else if (activeCount == 0 && totalCount > 0) {
+      dynamicInsight = 'All $totalCount reported civic issues have been successfully resolved.';
+    } else {
+      final activeComplaints = _recentComplaints?.where((c) => c.status != 'Resolved').toList() ?? [];
+      final targetList = activeComplaints.isNotEmpty ? activeComplaints : (_recentComplaints ?? []);
+      String? dominantCat;
+      int dominantMax = 0;
+      if (targetList.isNotEmpty) {
+        final Map<String, int> counts = {};
+        for (final c in targetList) {
+          counts[c.category] = (counts[c.category] ?? 0) + 1;
+        }
+        for (final entry in counts.entries) {
+          if (entry.value > dominantMax) {
+            dominantMax = entry.value;
+            dominantCat = entry.key;
+          }
+        }
+      }
+      if (dominantCat != null && (dominantMax >= 2 || targetList.length <= 2)) {
+        dynamicInsight = 'Civic activity is currently highest in $dominantCat reports ($dominantMax active).';
+      } else {
+        dynamicInsight = '$activeCount reported issue${activeCount == 1 ? '' : 's'} in your city currently need attention.';
+      }
+    }
 
     return RefreshIndicator(
       color: brandPrimary,
@@ -3380,136 +3411,146 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
             ),
             const SizedBox(height: 18),
 
-            // 2. CIVIC IMPACT / CITY HEALTH CARD
+            // 2. CIVIC IMPACT / CITY HEALTH CARD (Phase 6A.2)
             _StaggerIn(
               controller: _entranceController,
               interval: const Interval(0.12, 0.65, curve: Curves.easeOutCubic),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: isDark
-                      ? const LinearGradient(
-                          colors: [Color(0xFF102A4A), Color(0xFF09172A)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        )
-                      : const LinearGradient(
-                          colors: [AppColors.primary, AppColors.primaryDark],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                  borderRadius: AppRadius.allXxl,
-                  border: isDark ? Border.all(color: const Color(0x331687FF), width: 1.0) : null,
-                  boxShadow: isDark ? AppShadows.darkPrimaryGlow : AppShadows.primaryGlow,
+              child: InkWell(
+                borderRadius: AppRadius.allXxl,
+                onTap: () => Navigator.of(context).push(
+                  slideFadeRoute(const CivicImpactScreen()),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0x281687FF)
-                                    : Colors.white.withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Icon(
-                                Icons.eco_rounded,
-                                color: isDark ? const Color(0xFF60A5FA) : Colors.white,
-                                size: 16,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'Civic Impact',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.3,
-                              ),
-                            ),
-                          ],
-                        ),
-                        TextButton(
-                          onPressed: () => Navigator.of(context).push(
-                            slideFadeRoute(const MyComplaintsScreen()),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(20),
+                  decoration: BoxDecoration(
+                    gradient: isDark
+                        ? const LinearGradient(
+                            colors: [Color(0xFF102A4A), Color(0xFF09172A)],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          )
+                        : const LinearGradient(
+                            colors: [AppColors.primary, AppColors.primaryDark],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
                           ),
-                          style: TextButton.styleFrom(
-                            backgroundColor: isDark
-                                ? const Color(0x281687FF)
-                                : Colors.white.withValues(alpha: 0.18),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                    borderRadius: AppRadius.allXxl,
+                    border: isDark ? Border.all(color: const Color(0x331687FF), width: 1.0) : null,
+                    boxShadow: isDark ? AppShadows.darkPrimaryGlow : AppShadows.primaryGlow,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0x281687FF)
+                                      : Colors.white.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(
+                                  Icons.eco_rounded,
+                                  color: isDark ? const Color(0xFF60A5FA) : Colors.white,
+                                  size: 16,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Civic Impact',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                          Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
+                              horizontal: 10,
+                              vertical: 4,
                             ),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: const Text(
-                            'View All',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0x281687FF)
+                                  : Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Details',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                SizedBox(width: 2),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: Colors.white,
+                                  size: 14,
+                                ),
+                              ],
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
 
-                    // Metrics Row (Real counts with subtle count-up)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _buildStatColumn(
-                          label: 'Active',
-                          count: activeCount,
-                          isLoading: _statsLoading && _complaintsLoading,
-                        ),
-                        Container(
-                          width: 1,
-                          height: 36,
-                          color: isDark
-                              ? const Color(0x331687FF)
-                              : Colors.white.withValues(alpha: 0.20),
-                        ),
-                        _buildStatColumn(
-                          label: 'In Progress',
-                          count: inProgressCount,
-                          isLoading: _statsLoading && _complaintsLoading,
-                        ),
-                        Container(
-                          width: 1,
-                          height: 36,
-                          color: isDark
-                              ? const Color(0x331687FF)
-                              : Colors.white.withValues(alpha: 0.20),
-                        ),
-                        _buildStatColumn(
-                          label: 'Resolved',
-                          count: resolvedCount,
-                          isLoading: _statsLoading && _complaintsLoading,
-                        ),
-                      ],
-                    ),
-                  ],
+                      // Metrics Row (Real counts with subtle count-up)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          _buildStatColumn(
+                            label: 'Active',
+                            count: activeCount,
+                            isLoading: _statsLoading && _complaintsLoading,
+                          ),
+                          Container(
+                            width: 1,
+                            height: 36,
+                            color: isDark
+                                ? const Color(0x331687FF)
+                                : Colors.white.withValues(alpha: 0.20),
+                          ),
+                          _buildStatColumn(
+                            label: 'In Progress',
+                            count: inProgressCount,
+                            isLoading: _statsLoading && _complaintsLoading,
+                          ),
+                          Container(
+                            width: 1,
+                            height: 36,
+                            color: isDark
+                                ? const Color(0x331687FF)
+                                : Colors.white.withValues(alpha: 0.20),
+                          ),
+                          _buildStatColumn(
+                            label: 'Resolved',
+                            count: resolvedCount,
+                            isLoading: _statsLoading && _complaintsLoading,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
             const SizedBox(height: 16),
 
-            // 3. CIVICFIX AI INSIGHT
+            // 3. CIVICFIX AI INSIGHT (Phase 6A.1)
             _StaggerIn(
               controller: _entranceController,
               interval: const Interval(0.20, 0.72, curve: Curves.easeOutCubic),
@@ -3580,13 +3621,9 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                               ),
                             ],
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: 3),
                           Text(
-                            activeCount > 0
-                                ? '$activeCount reported issue${activeCount == 1 ? '' : 's'} in your city currently need attention.'
-                                : (_statsLoading && _complaintsLoading)
-                                    ? 'Analyzing local civic intelligence...'
-                                    : 'All reported areas are clear & operating smoothly.',
+                            dynamicInsight,
                             style: AppTextStyles.bodyMedium.copyWith(
                               fontSize: 12.5,
                               color: titleColor,
@@ -3600,9 +3637,13 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                 ),
               ),
             ),
-            const SizedBox(height: 22),
+            const SizedBox(height: 18),
 
-            // 4. QUICK ACTIONS GRID
+            // 4. CATEGORY DISTRIBUTION SECTION (Phase 6A.3)
+            if ((_recentComplaints?.isNotEmpty ?? false))
+              _buildCategoryDistribution(isDark),
+
+            // 5. QUICK ACTIONS GRID
             _StaggerIn(
               controller: _entranceController,
               interval: const Interval(0.26, 0.82, curve: Curves.easeOutCubic),
@@ -3674,8 +3715,10 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                       _QuickAction(
                         icon: Icons.person_rounded,
                         label: 'Profile',
-                        iconColor: const Color(0xFF00897B),
-                        containerColor: const Color(0xFFE0F2F1),
+                        iconColor: brandPrimary,
+                        containerColor: isDark
+                            ? AppDarkColors.primaryLight
+                            : AppColors.primaryLight,
                         onTap: () => Navigator.of(context)
                             .push(slideFadeRoute(const ProfileScreen())),
                       ),
@@ -3686,7 +3729,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
             ),
             const SizedBox(height: 24),
 
-            // 5. RECENT ACTIVITY
+            // 6. RECENT ACTIVITY (Phase 6A.4)
             _StaggerIn(
               controller: _entranceController,
               interval: const Interval(0.36, 1.0, curve: Curves.easeOutCubic),
@@ -3729,6 +3772,108 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                 ],
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryDistribution(bool isDark) {
+    final complaints = _recentComplaints ?? [];
+    final Map<String, int> counts = {};
+    for (final c in complaints) {
+      counts[c.category] = (counts[c.category] ?? 0) + 1;
+    }
+    final sorted = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final topCategories = sorted.take(3).toList();
+
+    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
+    final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
+
+    return _StaggerIn(
+      controller: _entranceController,
+      interval: const Interval(0.24, 0.78, curve: Curves.easeOutCubic),
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 20),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: surfaceColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor),
+          boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Category Distribution',
+                  style: AppTextStyles.labelLarge.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: titleColor,
+                  ),
+                ),
+                Text(
+                  '${complaints.length} Total',
+                  style: AppTextStyles.caption.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: brandPrimary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ...topCategories.map((entry) {
+              final pct = complaints.isNotEmpty ? (entry.value / complaints.length) : 0.0;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          entry.key,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: titleColor,
+                          ),
+                        ),
+                        Text(
+                          '${entry.value} (${(pct * 100).round()}%)',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: brandPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: pct.clamp(0.0, 1.0),
+                        minHeight: 6,
+                        backgroundColor: isDark
+                            ? const Color(0xFF162536)
+                            : const Color(0xFFE8EEEC),
+                        valueColor: AlwaysStoppedAnimation<Color>(brandPrimary),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
           ],
         ),
       ),
@@ -3879,7 +4024,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
             statusColor: statusFg,
             statusBgColor: statusBg,
             onTap: () => Navigator.of(context).push(
-              slideFadeRoute(const MyComplaintsScreen()),
+              slideFadeRoute(TimelineScreen(complaintId: c.id)),
             ),
           ),
         );
@@ -5128,10 +5273,15 @@ class _NotificationStyle {
     required this.title,
   });
 }
-// ================= MAP SCREEN =================
+// ================= MAP SCREEN (Phase 6B: Real Markers, Filters & Navigation) =================
 
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key});
+  final Future<List<Complaint>> Function()? customComplaintsLoader;
+
+  const MapScreen({
+    super.key,
+    this.customComplaintsLoader,
+  });
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -5147,11 +5297,20 @@ class _MapScreenState extends State<MapScreen> {
   bool _loadingLocation = true;
   String? _locationError;
 
+  List<Complaint> _complaints = [];
+  bool _loadingComplaints = true;
+  String? _complaintsError;
+
+  String _selectedCategory = 'All';
+  String _selectedStatus = 'All';
+  Complaint? _selectedComplaint;
+
   @override
   void initState() {
     super.initState();
     _loadCurrentLocation();
     _startLocationStream();
+    _loadComplaints();
   }
 
   @override
@@ -5159,6 +5318,31 @@ class _MapScreenState extends State<MapScreen> {
     _positionStreamSub?.cancel();
     _mapController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadComplaints() async {
+    setState(() {
+      _loadingComplaints = true;
+      _complaintsError = null;
+    });
+    try {
+      final list = widget.customComplaintsLoader != null
+          ? await widget.customComplaintsLoader!()
+          : await ApiService.getComplaints();
+      if (mounted) {
+        setState(() {
+          _complaints = list;
+          _loadingComplaints = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingComplaints = false;
+          _complaintsError = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
   }
 
   void _startLocationStream() {
@@ -5263,55 +5447,117 @@ class _MapScreenState extends State<MapScreen> {
     } catch (_) {}
   }
 
+  IconData _getCategoryIcon(String category) {
+    final cat = category.toLowerCase();
+    if (cat.contains('pothole') || cat.contains('road')) {
+      return Icons.warning_amber_rounded;
+    } else if (cat.contains('garbage') || cat.contains('waste')) {
+      return Icons.delete_outline_rounded;
+    } else if (cat.contains('light') || cat.contains('street')) {
+      return Icons.lightbulb_outline_rounded;
+    } else if (cat.contains('water') || cat.contains('leak')) {
+      return Icons.water_drop_outlined;
+    } else if (cat.contains('traffic') || cat.contains('sign')) {
+      return Icons.traffic_rounded;
+    }
+    return Icons.report_problem_outlined;
+  }
+
+  Color _getStatusColor(String status, bool isDark) {
+    if (status == 'Resolved') {
+      return isDark ? AppDarkColors.success : kPrimaryGreen;
+    } else if (status == 'In Progress') {
+      return isDark ? AppDarkColors.warning : const Color(0xFFE08E1D);
+    }
+    return isDark ? AppDarkColors.error : AppColors.error;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final hasLocation =
-        _latitude != null && _longitude != null;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasLocation = _latitude != null && _longitude != null;
+
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    // Filter complaints locally for markers
+    final filteredComplaints = _complaints.where((c) {
+      if (c.latitude == null || c.longitude == null) return false;
+      if (c.latitude == 0.0 && c.longitude == 0.0) return false;
+
+      // Category filter
+      if (_selectedCategory != 'All') {
+        final cCat = c.category.toLowerCase();
+        final filterCat = _selectedCategory.toLowerCase();
+        if (!cCat.contains(filterCat) && !filterCat.contains(cCat)) {
+          return false;
+        }
+      }
+
+      // Status filter
+      if (_selectedStatus != 'All') {
+        if (_selectedStatus == 'Active') {
+          if (c.status == 'Resolved') return false;
+        } else if (_selectedStatus == 'In Progress') {
+          if (c.status != 'In Progress') return false;
+        } else if (_selectedStatus == 'Resolved') {
+          if (c.status != 'Resolved') return false;
+        }
+      }
+
+      return true;
+    }).toList();
 
     return Scaffold(
-      backgroundColor: kBackground,
-
+      backgroundColor: bgColor,
       appBar: AppBar(
-        backgroundColor: kBackground,
+        backgroundColor: bgColor,
         elevation: 0,
-        title: const Text(
-          'Map',
+        title: Text(
+          'Civic Issues Map',
           style: TextStyle(
-            color: kTextDark,
+            color: titleColor,
             fontWeight: FontWeight.w700,
-            fontSize: 20,
+            fontSize: 18,
           ),
         ),
         actions: [
           IconButton(
-            onPressed: _loadCurrentLocation,
-            icon: const Icon(
+            tooltip: 'Refresh Map & Issues',
+            onPressed: () {
+              _loadCurrentLocation();
+              _loadComplaints();
+            },
+            icon: Icon(
               Icons.refresh_rounded,
-              color: kTextDark,
+              color: titleColor,
             ),
           ),
         ],
       ),
-
       body: Stack(
         children: [
-
-          // ================= REAL MAP =================
-
+          // ================= REAL OPENSTREETMAP =================
           FlutterMap(
             mapController: _mapController,
-
             options: MapOptions(
               initialCenter: hasLocation
                   ? LatLng(_latitude!, _longitude!)
                   : const LatLng(30.3165, 78.0322),
               initialZoom: hasLocation ? 15 : 12,
-              minZoom: 5,
+              minZoom: 4,
               maxZoom: 19,
+              onTap: (tapPosition, point) {
+                if (_selectedComplaint != null) {
+                  setState(() => _selectedComplaint = null);
+                }
+              },
             ),
-
             children: [
-
               TileLayer(
                 urlTemplate:
                     'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -5319,28 +5565,26 @@ class _MapScreenState extends State<MapScreen> {
                     'com.civicfix.civicfix_app',
               ),
 
-              // Current GPS location
-              if (hasLocation)
-                MarkerLayer(
-                  markers: [
+              // Marker Layer for GPS and Real Complaints
+              MarkerLayer(
+                markers: [
+                  // 1. Current GPS Location Marker
+                  if (hasLocation)
                     Marker(
-                      point: LatLng(
-                        _latitude!,
-                        _longitude!,
-                      ),
-                      width: 54,
-                      height: 54,
+                      point: LatLng(_latitude!, _longitude!),
+                      width: 50,
+                      height: 50,
                       child: Container(
                         decoration: BoxDecoration(
-                          color: kPrimaryGreen,
+                          color: brandPrimary,
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: Colors.white,
-                            width: 4,
+                            width: 3.5,
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withOpacity(0.20),
+                              color: Colors.black.withValues(alpha: 0.25),
                               blurRadius: 8,
                             ),
                           ],
@@ -5348,87 +5592,241 @@ class _MapScreenState extends State<MapScreen> {
                         child: const Icon(
                           Icons.my_location_rounded,
                           color: Colors.white,
-                          size: 25,
+                          size: 24,
                         ),
                       ),
                     ),
-                  ],
-                ),
+
+                  // 2. Real Complaint Issue Markers
+                  ...filteredComplaints.map((c) {
+                    final isSelected = _selectedComplaint?.id == c.id;
+                    final icon = _getCategoryIcon(c.category);
+                    final statusCol = _getStatusColor(c.status, isDark);
+
+                    return Marker(
+                      point: LatLng(c.latitude!, c.longitude!),
+                      width: isSelected ? 48 : 40,
+                      height: isSelected ? 48 : 40,
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _selectedComplaint = c);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          decoration: BoxDecoration(
+                            color: surfaceColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isSelected ? brandPrimary : statusCol,
+                              width: isSelected ? 3.5 : 2.5,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: isSelected
+                                    ? brandPrimary.withValues(alpha: 0.45)
+                                    : Colors.black.withValues(alpha: 0.20),
+                                blurRadius: isSelected ? 10 : 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Icon(
+                            icon,
+                            color: isSelected ? brandPrimary : statusCol,
+                            size: isSelected ? 24 : 20,
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
             ],
           ),
 
-          // ================= LOADING =================
+          // ================= FILTER BAR AT TOP =================
+          Positioned(
+            top: 10,
+            left: 0,
+            right: 0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Category Filter Chips
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    children: [
+                      'All',
+                      'Pothole',
+                      'Garbage Overflow',
+                      'Water Leakage',
+                      'Street Light',
+                      'Traffic / Signage',
+                    ].map((cat) {
+                      final isSelected = _selectedCategory == cat;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8.0),
+                        child: FilterChip(
+                          label: Text(cat),
+                          selected: isSelected,
+                          onSelected: (selected) {
+                            setState(() => _selectedCategory = selected ? cat : 'All');
+                          },
+                          backgroundColor: surfaceColor.withValues(alpha: 0.95),
+                          selectedColor: isDark ? AppDarkColors.primaryLight : AppColors.primaryLight,
+                          labelStyle: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                            color: isSelected
+                                ? (isDark ? Colors.white : brandPrimary)
+                                : (isDark ? AppDarkColors.textSecondary : kTextDark),
+                          ),
+                          side: BorderSide(
+                            color: isSelected ? brandPrimary : borderColor,
+                            width: 1,
+                          ),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                          showCheckmark: false,
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 6),
 
-          if (_loadingLocation)
+                // Status Filter Chips
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    children: [
+                      'All',
+                      'Active',
+                      'In Progress',
+                      'Resolved',
+                    ].map((status) {
+                      final isSelected = _selectedStatus == status;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 8.0),
+                        child: ChoiceChip(
+                          label: Text(status),
+                          selected: isSelected,
+                          onSelected: (selected) {
+                            setState(() => _selectedStatus = selected ? status : 'All');
+                          },
+                          backgroundColor: surfaceColor.withValues(alpha: 0.95),
+                          selectedColor: isDark ? const Color(0x331687FF) : const Color(0xFFE8F0FE),
+                          labelStyle: TextStyle(
+                            fontSize: 11,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                            color: isSelected
+                                ? (isDark ? AppDarkColors.primary : const Color(0xFF1A73E8))
+                                : (isDark ? AppDarkColors.textMuted : AppColors.textSecondary),
+                          ),
+                          side: BorderSide(
+                            color: isSelected
+                                ? (isDark ? AppDarkColors.primary : const Color(0xFF1A73E8))
+                                : borderColor,
+                            width: 1,
+                          ),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          showCheckmark: false,
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // ================= LOCATION / LOADING NOTICES =================
+          if (_loadingLocation || _loadingComplaints)
             Positioned(
-              top: 16,
+              top: 86,
               left: 16,
               right: 16,
               child: Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
+                  horizontal: 14,
+                  vertical: 10,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.08),
-                      blurRadius: 10,
-                    ),
-                  ],
+                  color: surfaceColor.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                  border: Border.all(color: borderColor),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
                     SizedBox(
-                      width: 18,
-                      height: 18,
+                      width: 16,
+                      height: 16,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: kPrimaryGreen,
+                        color: brandPrimary,
                       ),
                     ),
-                    SizedBox(width: 12),
+                    const SizedBox(width: 12),
                     Text(
-                      'Finding your location...',
+                      _loadingLocation ? 'Finding your GPS location...' : 'Loading civic issues...',
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
-                        color: kTextDark,
+                        color: titleColor,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-
-          // ================= ERROR =================
-
-          if (_locationError != null)
+            )
+          else if (_locationError != null || _complaintsError != null)
             Positioned(
-              top: 16,
+              top: 86,
               left: 16,
               right: 16,
               child: Container(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
+                  color: surfaceColor.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                  border: Border.all(color: borderColor),
                 ),
                 child: Row(
                   children: [
-                    const Icon(
-                      Icons.location_off_outlined,
-                      color: Colors.red,
+                    Icon(
+                      Icons.location_off_rounded,
+                      color: isDark ? AppDarkColors.warning : Colors.orange,
+                      size: 18,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        _locationError!,
-                        style: const TextStyle(
+                        _locationError ?? _complaintsError ?? 'Showing city map',
+                        style: TextStyle(
                           fontSize: 12,
-                          color: kTextGrey,
+                          color: subColor,
+                        ),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: () {
+                        _loadCurrentLocation();
+                        _loadComplaints();
+                      },
+                      child: Text(
+                        'Retry',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: brandPrimary,
                         ),
                       ),
                     ),
@@ -5437,64 +5835,202 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-          // ================= CURRENT LOCATION BUTTON =================
-
+          // ================= CURRENT LOCATION FAB =================
           Positioned(
             right: 16,
-            bottom: 24,
+            bottom: _selectedComplaint != null ? 220 : 24,
             child: FloatingActionButton(
               heroTag: 'map_location_button',
-              backgroundColor: Colors.white,
+              backgroundColor: surfaceColor,
               elevation: 4,
               onPressed: _goToCurrentLocation,
-              child: const Icon(
+              child: Icon(
                 Icons.my_location_rounded,
-                color: kPrimaryGreen,
+                color: brandPrimary,
               ),
             ),
           ),
 
-          // ================= LEGEND =================
-
-          Positioned(
-            left: 16,
-            bottom: 24,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.08),
-                    blurRadius: 8,
-                  ),
-                ],
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.location_on_rounded,
-                    color: kPrimaryGreen,
-                    size: 20,
-                  ),
-                  SizedBox(width: 6),
-                  Text(
-                    'Your Location',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: kTextDark,
+          // ================= LEGEND / COUNT CHIP =================
+          if (_selectedComplaint == null)
+            Positioned(
+              left: 16,
+              bottom: 24,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: surfaceColor.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                  border: Border.all(color: borderColor),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: brandPrimary,
+                        shape: BoxShape.circle,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Text(
+                      '${filteredComplaints.length} issue${filteredComplaints.length == 1 ? '' : 's'} on map',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: titleColor,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+
+          // ================= COMPLAINT BOTTOM SHEET PREVIEW =================
+          if (_selectedComplaint != null)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 20,
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: surfaceColor,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: isDark ? AppShadows.darkBottomSheet : AppShadows.bottomSheet,
+                  border: Border.all(color: borderColor, width: 1.2),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppDarkColors.primaryTint
+                                    : AppColors.primaryLight,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(
+                                _getCategoryIcon(_selectedComplaint!.category),
+                                color: brandPrimary,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _selectedComplaint!.category,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: titleColor,
+                                  ),
+                                ),
+                                Text(
+                                  'ID: ${_selectedComplaint!.id}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: isDark ? AppDarkColors.textMuted : AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          color: subColor,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () {
+                            setState(() => _selectedComplaint = null);
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Icon(Icons.location_on_rounded, size: 14, color: Color(0xFF1A73E8)),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            _selectedComplaint!.location,
+                            style: TextStyle(fontSize: 12.5, color: subColor),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: _getStatusColor(_selectedComplaint!.status, isDark).withValues(alpha: isDark ? 0.22 : 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            _selectedComplaint!.status,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _getStatusColor(_selectedComplaint!.status, isDark),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0x281687FF) : const Color(0xFFE8F0FE),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '${_selectedComplaint!.severity} Priority',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? AppDarkColors.primary : const Color(0xFF1A73E8),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    CivicButton(
+                      text: 'View Timeline & Tracking',
+                      icon: Icons.timeline_rounded,
+                      size: CivicButtonSize.small,
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          slideFadeRoute(
+                            TimelineScreen(complaintId: _selectedComplaint!.id),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'api_service.dart';
 import 'main.dart';
 import 'report_flow.dart';
@@ -7,6 +8,7 @@ import 'core/theme/app_colors.dart';
 import 'core/theme/app_text_styles.dart';
 import 'core/theme/app_shadows.dart';
 import 'core/theme/app_icons.dart';
+import 'core/theme/app_radius.dart';
 import 'widgets/civic_button.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
@@ -15,27 +17,124 @@ const kTextDark = Color(0xFF1B1B1B);
 const kTextGrey = Color(0xFF5A5A5A);
 
 // ============================================================
-// NEARBY ISSUES SCREEN
+// NEARBY ISSUES SCREEN (Phase 6B: Real GPS, Distance & Filters)
 // ============================================================
-class NearbyIssuesScreen extends StatelessWidget {
-  const NearbyIssuesScreen({super.key});
+class NearbyIssuesScreen extends StatefulWidget {
+  final Future<List<Complaint>> Function()? customLoader;
+  final LocationResult? initialLocation;
+
+  const NearbyIssuesScreen({
+    super.key,
+    this.customLoader,
+    this.initialLocation,
+  });
+
+  @override
+  State<NearbyIssuesScreen> createState() => _NearbyIssuesScreenState();
+}
+
+class _NearbyIssuesScreenState extends State<NearbyIssuesScreen> {
+  late Future<List<Complaint>> _complaintsFuture;
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  String _selectedCategory = 'All';
+  String _selectedStatus = 'All';
+
+  LocationResult? _userLocation;
+  bool _loadingLocation = true;
+  String? _locationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _userLocation = widget.initialLocation;
+    _loadComplaints();
+    if (widget.initialLocation != null) {
+      _loadingLocation = false;
+    } else {
+      _loadLocation();
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadComplaints() async {
+    setState(() {
+      _complaintsFuture = widget.customLoader != null
+          ? widget.customLoader!()
+          : ApiService.getComplaints();
+    });
+  }
+
+  Future<void> _loadLocation() async {
+    setState(() {
+      _loadingLocation = true;
+      _locationError = null;
+    });
+    try {
+      final loc = await ApiService.getCurrentLocation();
+      if (mounted) {
+        setState(() {
+          _userLocation = loc;
+          _loadingLocation = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingLocation = false;
+          _locationError = e.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  double? _calculateDistanceKm(Complaint complaint) {
+    if (_userLocation == null ||
+        complaint.latitude == null ||
+        complaint.longitude == null) {
+      return null;
+    }
+    final meters = Geolocator.distanceBetween(
+      _userLocation!.latitude,
+      _userLocation!.longitude,
+      complaint.latitude!,
+      complaint.longitude!,
+    );
+    return meters / 1000.0;
+  }
+
+  IconData _getCategoryIcon(String category) {
+    final cat = category.toLowerCase();
+    if (cat.contains('pothole') || cat.contains('road')) {
+      return Icons.warning_amber_rounded;
+    } else if (cat.contains('garbage') || cat.contains('waste')) {
+      return Icons.delete_outline_rounded;
+    } else if (cat.contains('light') || cat.contains('street')) {
+      return Icons.lightbulb_outline_rounded;
+    } else if (cat.contains('water') || cat.contains('leak')) {
+      return Icons.water_drop_outlined;
+    } else if (cat.contains('traffic') || cat.contains('sign')) {
+      return Icons.traffic_rounded;
+    } else if (cat.contains('drain') || cat.contains('flood')) {
+      return Icons.waves_rounded;
+    }
+    return Icons.report_problem_outlined;
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final issues = [
-      {'title': 'Pothole', 'loc': 'MG Road, 0.4 km away', 'severity': 'High', 'color': isDark ? AppDarkColors.error : Colors.red},
-      {'title': 'Garbage Overflow', 'loc': 'Park Street, 0.8 km away', 'severity': 'Medium', 'color': isDark ? AppDarkColors.warning : const Color(0xFFE08E1D)},
-      {'title': 'Broken Street Light', 'loc': 'Sector 12, 1.2 km away', 'severity': 'Low', 'color': isDark ? AppDarkColors.primary : kPrimaryGreen},
-      {'title': 'Water Leakage', 'loc': 'Sector 21, 1.5 km away', 'severity': 'High', 'color': isDark ? AppDarkColors.error : Colors.red},
-    ];
-
     final bgColor = isDark ? AppDarkColors.background : kBackground;
-    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
     final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
     final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
-    final iconBgColor = isDark ? AppDarkColors.primaryTint : kBackground;
-    final iconFgColor = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -44,63 +143,548 @@ class NearbyIssuesScreen extends StatelessWidget {
         elevation: 0,
         title: Text(
           'Nearby Issues',
-          style: TextStyle(color: titleColor, fontWeight: FontWeight.w700, fontSize: 18),
+          style: TextStyle(
+            color: titleColor,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
         ),
         iconTheme: IconThemeData(color: titleColor),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: Icon(Icons.refresh_rounded, color: titleColor),
+            onPressed: () {
+              _loadComplaints();
+              _loadLocation();
+            },
+          ),
+        ],
       ),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(20),
-        itemCount: issues.length,
-        itemBuilder: (context, index) {
-          final issue = issues[index];
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: cardColor,
-              borderRadius: BorderRadius.circular(14),
-              border: isDark ? Border.all(color: AppDarkColors.border, width: 1) : null,
-              boxShadow: isDark
-                  ? AppShadows.darkCard
-                  : [
-                      BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 2)),
-                    ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(color: iconBgColor, borderRadius: BorderRadius.circular(10)),
-                  child: Icon(Icons.location_on_rounded, color: iconFgColor, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(issue['title'] as String,
-                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: titleColor)),
-                      const SizedBox(height: 2),
-                      Text(issue['loc'] as String, style: TextStyle(fontSize: 12, color: subColor)),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: (issue['color'] as Color).withOpacity(isDark ? 0.22 : 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    issue['severity'] as String,
-                    style: TextStyle(fontSize: 11, color: issue['color'] as Color, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ],
-            ),
-          );
+      body: RefreshIndicator(
+        color: brandPrimary,
+        backgroundColor: surfaceColor,
+        onRefresh: () async {
+          await Future.wait([_loadComplaints(), _loadLocation()]);
         },
+        child: Column(
+          children: [
+            // Search and Filter Bar Header
+            Container(
+              color: bgColor,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Column(
+                children: [
+                  // Search Bar
+                  Container(
+                    decoration: BoxDecoration(
+                      color: surfaceColor,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: borderColor),
+                      boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                    ),
+                    child: TextField(
+                      controller: _searchController,
+                      style: TextStyle(color: titleColor, fontSize: 13.5),
+                      decoration: InputDecoration(
+                        hintText: 'Search nearby issues or locations...',
+                        hintStyle: TextStyle(color: isDark ? AppDarkColors.textMuted : AppColors.textHint, fontSize: 13),
+                        prefixIcon: Icon(Icons.search_rounded, color: isDark ? AppDarkColors.textMuted : AppColors.textMuted, size: 20),
+                        suffixIcon: _searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 18),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              )
+                            : null,
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      ),
+                      onChanged: (val) => setState(() => _searchQuery = val.trim().toLowerCase()),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // Category Filter Chips
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        'All',
+                        'Pothole',
+                        'Garbage Overflow',
+                        'Water Leakage',
+                        'Street Light',
+                        'Traffic / Signage',
+                      ].map((cat) {
+                        final isSelected = _selectedCategory == cat;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8.0),
+                          child: FilterChip(
+                            label: Text(cat),
+                            selected: isSelected,
+                            onSelected: (selected) {
+                              setState(() => _selectedCategory = selected ? cat : 'All');
+                            },
+                            backgroundColor: surfaceColor,
+                            selectedColor: isDark ? AppDarkColors.primaryLight : AppColors.primaryLight,
+                            labelStyle: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                              color: isSelected
+                                  ? (isDark ? Colors.white : brandPrimary)
+                                  : (isDark ? AppDarkColors.textSecondary : kTextDark),
+                            ),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? brandPrimary
+                                  : borderColor,
+                              width: 1,
+                            ),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            showCheckmark: false,
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+
+                  // Status Filter Chips
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        'All',
+                        'Active',
+                        'In Progress',
+                        'Resolved',
+                      ].map((status) {
+                        final isSelected = _selectedStatus == status;
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8.0),
+                          child: ChoiceChip(
+                            label: Text(status),
+                            selected: isSelected,
+                            onSelected: (selected) {
+                              setState(() => _selectedStatus = selected ? status : 'All');
+                            },
+                            backgroundColor: surfaceColor,
+                            selectedColor: isDark ? const Color(0x331687FF) : const Color(0xFFE8F0FE),
+                            labelStyle: TextStyle(
+                              fontSize: 11,
+                              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                              color: isSelected
+                                  ? (isDark ? AppDarkColors.primary : const Color(0xFF1A73E8))
+                                  : (isDark ? AppDarkColors.textMuted : AppColors.textSecondary),
+                            ),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? (isDark ? AppDarkColors.primary : const Color(0xFF1A73E8))
+                                  : borderColor,
+                              width: 1,
+                            ),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            showCheckmark: false,
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Location Notice Banner (if loading or unavailable)
+            if (_loadingLocation)
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceSubdued : Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: brandPrimary),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Acquiring current GPS location...',
+                      style: TextStyle(fontSize: 11.5, color: subColor),
+                    ),
+                  ],
+                ),
+              )
+            else if (_locationError != null)
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceSubdued : Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.location_off_rounded, color: isDark ? AppDarkColors.warning : Colors.orange, size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Location unavailable • Showing city reports',
+                        style: TextStyle(fontSize: 11.5, color: subColor),
+                      ),
+                    ),
+                    InkWell(
+                      onTap: _loadLocation,
+                      child: Text(
+                        'Retry',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: brandPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+            // List of Complaints
+            Expanded(
+              child: FutureBuilder<List<Complaint>>(
+                future: _complaintsFuture,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return Center(
+                      child: CircularProgressIndicator(color: brandPrimary),
+                    );
+                  }
+
+                  if (snapshot.hasError) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24.0),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.error_outline_rounded, size: 48, color: isDark ? AppDarkColors.error : Colors.red),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Could not load nearby issues',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: titleColor),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              snapshot.error.toString().replaceFirst('Exception: ', ''),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: subColor),
+                            ),
+                            const SizedBox(height: 16),
+                            CivicButton(
+                              text: 'Try Again',
+                              icon: Icons.refresh_rounded,
+                              onPressed: _loadComplaints,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  final allComplaints = snapshot.data ?? [];
+
+                  // Filter complaints locally
+                  final filtered = allComplaints.where((c) {
+                    // Category filter
+                    if (_selectedCategory != 'All') {
+                      final cCat = c.category.toLowerCase();
+                      final filterCat = _selectedCategory.toLowerCase();
+                      if (!cCat.contains(filterCat) && !filterCat.contains(cCat)) {
+                        return false;
+                      }
+                    }
+
+                    // Status filter
+                    if (_selectedStatus != 'All') {
+                      if (_selectedStatus == 'Active') {
+                        if (c.status == 'Resolved') return false;
+                      } else if (_selectedStatus == 'In Progress') {
+                        if (c.status != 'In Progress') return false;
+                      } else if (_selectedStatus == 'Resolved') {
+                        if (c.status != 'Resolved') return false;
+                      }
+                    }
+
+                    // Search query
+                    if (_searchQuery.isNotEmpty) {
+                      final matchCat = c.category.toLowerCase().contains(_searchQuery);
+                      final matchLoc = c.location.toLowerCase().contains(_searchQuery);
+                      final matchId = c.id.toLowerCase().contains(_searchQuery);
+                      if (!matchCat && !matchLoc && !matchId) return false;
+                    }
+
+                    return true;
+                  }).toList();
+
+                  // Sort by distance if GPS available
+                  if (_userLocation != null) {
+                    filtered.sort((a, b) {
+                      final distA = _calculateDistanceKm(a) ?? double.infinity;
+                      final distB = _calculateDistanceKm(b) ?? double.infinity;
+                      return distA.compareTo(distB);
+                    });
+                  }
+
+                  if (filtered.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32.0),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.location_searching_rounded,
+                              size: 54,
+                              color: isDark ? AppDarkColors.textMuted : Colors.grey.shade400,
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              'No Nearby Issues Found',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _searchQuery.isNotEmpty || _selectedCategory != 'All' || _selectedStatus != 'All'
+                                  ? 'Try adjusting your filters or search keywords.'
+                                  : 'No complaints reported in your vicinity yet.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12.5, color: subColor),
+                            ),
+                            if (_searchQuery.isNotEmpty || _selectedCategory != 'All' || _selectedStatus != 'All') ...[
+                              const SizedBox(height: 16),
+                              TextButton.icon(
+                                icon: const Icon(Icons.clear_all_rounded, size: 18),
+                                label: const Text('Reset Filters'),
+                                onPressed: () {
+                                  setState(() {
+                                    _searchQuery = '';
+                                    _searchController.clear();
+                                    _selectedCategory = 'All';
+                                    _selectedStatus = 'All';
+                                  });
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  return ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final c = filtered[index];
+                      final distKm = _calculateDistanceKm(c);
+                      final icon = _getCategoryIcon(c.category);
+
+                      // Semantic colors
+                      Color statusBg;
+                      Color statusFg;
+                      if (c.status == 'Resolved') {
+                        statusBg = isDark ? AppDarkColors.successContainer : AppColors.successContainer;
+                        statusFg = isDark ? AppDarkColors.textOnSuccess : AppColors.textOnSuccess;
+                      } else if (c.status == 'In Progress') {
+                        statusBg = isDark ? AppDarkColors.warningContainer : AppColors.warningContainer;
+                        statusFg = isDark ? AppDarkColors.textOnWarning : AppColors.textOnWarning;
+                      } else {
+                        statusBg = isDark ? AppDarkColors.infoContainer : AppColors.infoContainer;
+                        statusFg = isDark ? AppDarkColors.textOnInfo : AppColors.textOnInfo;
+                      }
+
+                      Color severityColor;
+                      final sevLower = c.severity.toLowerCase();
+                      if (sevLower.contains('high') || sevLower.contains('critical') || sevLower.contains('urgent')) {
+                        severityColor = isDark ? AppDarkColors.error : AppColors.error;
+                      } else if (sevLower.contains('medium')) {
+                        severityColor = isDark ? AppDarkColors.warning : AppColors.warning;
+                      } else {
+                        severityColor = isDark ? AppDarkColors.primary : kPrimaryGreen;
+                      }
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: surfaceColor,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: borderColor, width: 1),
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                slideFadeRoute(TimelineScreen(complaintId: c.id)),
+                              );
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 44,
+                                    height: 44,
+                                    decoration: BoxDecoration(
+                                      color: isDark ? AppDarkColors.primaryTint : AppColors.primaryLight,
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(icon, color: brandPrimary, size: 22),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                c.category,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: titleColor,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                              decoration: BoxDecoration(
+                                                color: statusBg,
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                c.status,
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: statusFg,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Row(
+                                          children: [
+                                            if (distKm != null) ...[
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: isDark ? const Color(0x281687FF) : const Color(0xFFE8F0FE),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.near_me_rounded,
+                                                      size: 11,
+                                                      color: isDark ? AppDarkColors.primary : const Color(0xFF1A73E8),
+                                                    ),
+                                                    const SizedBox(width: 3),
+                                                    Text(
+                                                      '${distKm.toStringAsFixed(1)} km',
+                                                      style: TextStyle(
+                                                        fontSize: 10.5,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: isDark ? AppDarkColors.primary : const Color(0xFF1A73E8),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            Expanded(
+                                              child: Text(
+                                                c.location,
+                                                style: TextStyle(fontSize: 12, color: subColor),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              'ID: ${c.id}',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w500,
+                                                color: isDark ? AppDarkColors.textMuted : AppColors.textMuted,
+                                              ),
+                                            ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: severityColor.withValues(alpha: isDark ? 0.22 : 0.12),
+                                                borderRadius: BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                '${c.severity} Priority',
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: severityColor,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1144,7 +1728,575 @@ class _MyComplaintsScreenState extends State<MyComplaintsScreen> {
 }
 
 // ============================================================
-// REWARDS SCREEN
+// CIVIC IMPACT & STATISTICS SCREEN (Phase 6C: Real Data & Metrics)
+// ============================================================
+class CivicImpactScreen extends StatefulWidget {
+  final Future<Map<String, dynamic>> Function()? customStatsLoader;
+  final Future<List<Complaint>> Function()? customComplaintsLoader;
+
+  const CivicImpactScreen({
+    super.key,
+    this.customStatsLoader,
+    this.customComplaintsLoader,
+  });
+
+  @override
+  State<CivicImpactScreen> createState() => _CivicImpactScreenState();
+}
+
+class _CivicImpactScreenState extends State<CivicImpactScreen> {
+  late Future<Map<String, dynamic>> _statsFuture;
+  late Future<List<Complaint>> _complaintsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  void _loadData() {
+    setState(() {
+      _statsFuture = widget.customStatsLoader != null
+          ? widget.customStatsLoader!()
+          : ApiService.getStats();
+      _complaintsFuture = widget.customComplaintsLoader != null
+          ? widget.customComplaintsLoader!()
+          : ApiService.getComplaints();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    return Scaffold(
+      backgroundColor: bgColor,
+      appBar: AppBar(
+        backgroundColor: bgColor,
+        elevation: 0,
+        title: Text(
+          'Civic Impact & Statistics',
+          style: TextStyle(
+            color: titleColor,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
+        ),
+        iconTheme: IconThemeData(color: titleColor),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: Icon(Icons.refresh_rounded, color: titleColor),
+            onPressed: _loadData,
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        color: brandPrimary,
+        backgroundColor: surfaceColor,
+        onRefresh: () async {
+          _loadData();
+          await Future.wait([_statsFuture, _complaintsFuture]);
+        },
+        child: FutureBuilder<List<dynamic>>(
+          future: Future.wait([_statsFuture, _complaintsFuture]),
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return Center(
+                child: CircularProgressIndicator(color: brandPrimary),
+              );
+            }
+
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 48,
+                        color: isDark ? AppDarkColors.error : Colors.red,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Could not load civic statistics',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: titleColor,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        snapshot.error.toString().replaceFirst('Exception: ', ''),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: subColor),
+                      ),
+                      const SizedBox(height: 16),
+                      CivicButton(
+                        text: 'Try Again',
+                        icon: Icons.refresh_rounded,
+                        onPressed: _loadData,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final stats = (snapshot.data?[0] as Map<String, dynamic>?) ?? {};
+            final complaints = (snapshot.data?[1] as List<Complaint>?) ?? [];
+
+            // Calculate Community Stats
+            final totalReports = stats['total'] ?? complaints.length;
+            final resolvedCount = stats['resolved'] ??
+                complaints.where((c) => c.status == 'Resolved').length;
+            final inProgressCount = stats['in_progress'] ??
+                complaints.where((c) => c.status == 'In Progress').length;
+            final pendingCount = stats['pending'] ??
+                complaints
+                    .where((c) =>
+                        c.status != 'Resolved' && c.status != 'In Progress')
+                    .length;
+            final activeCount = inProgressCount + pendingCount;
+            final resolutionRate = totalReports > 0
+                ? ((resolvedCount / totalReports) * 100).round()
+                : 0;
+
+            // Calculate Category Distribution
+            final Map<String, int> categoryCounts = {};
+            for (final c in complaints) {
+              categoryCounts[c.category] =
+                  (categoryCounts[c.category] ?? 0) + 1;
+            }
+            final sortedCategories = categoryCounts.entries.toList()
+              ..sort((a, b) => b.value.compareTo(a.value));
+
+            // User Info
+            final user = ApiService.currentUser;
+            final userName = user?.name ?? 'Citizen';
+
+            return SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1. Community Resolution Gauge Card
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      gradient: isDark
+                          ? const LinearGradient(
+                              colors: [Color(0xFF102A4A), Color(0xFF09172A)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            )
+                          : const LinearGradient(
+                              colors: [AppColors.primary, AppColors.primaryDark],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                            ),
+                      borderRadius: AppRadius.allXxl,
+                      border: isDark
+                          ? Border.all(color: const Color(0x331687FF), width: 1.0)
+                          : null,
+                      boxShadow: isDark
+                          ? AppShadows.darkPrimaryGlow
+                          : AppShadows.primaryGlow,
+                    ),
+                    child: Row(
+                      children: [
+                        // Circular Gauge
+                        SizedBox(
+                          width: 84,
+                          height: 84,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              SizedBox(
+                                width: 84,
+                                height: 84,
+                                child: CircularProgressIndicator(
+                                  value: totalReports > 0
+                                      ? (resolvedCount / totalReports)
+                                          .clamp(0.0, 1.0)
+                                      : 0.0,
+                                  strokeWidth: 8,
+                                  backgroundColor:
+                                      Colors.white.withValues(alpha: 0.20),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    isDark
+                                        ? const Color(0xFF60A5FA)
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '$resolutionRate%',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Resolved',
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.8),
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 20),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.insights_rounded,
+                                    color: isDark
+                                        ? const Color(0xFF60A5FA)
+                                        : Colors.white,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Text(
+                                    'City Resolution Pace',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                totalReports > 0
+                                    ? '$resolvedCount of $totalReports reported issues resolved across municipal zones.'
+                                    : 'No civic issues currently recorded in the system.',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                  fontSize: 12,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // 2. Community Key Metrics
+                  Text(
+                    'Community Overview',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _kpiCard(
+                          context,
+                          title: 'Total Reports',
+                          value: totalReports.toString(),
+                          icon: Icons.assignment_rounded,
+                          color: isDark ? AppDarkColors.primary : const Color(0xFF1A73E8),
+                          isDark: isDark,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _kpiCard(
+                          context,
+                          title: 'Active Issues',
+                          value: activeCount.toString(),
+                          icon: Icons.error_outline_rounded,
+                          color: isDark ? AppDarkColors.error : AppColors.error,
+                          isDark: isDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _kpiCard(
+                          context,
+                          title: 'In Progress',
+                          value: inProgressCount.toString(),
+                          icon: Icons.pending_actions_rounded,
+                          color: isDark ? AppDarkColors.warning : const Color(0xFFE08E1D),
+                          isDark: isDark,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _kpiCard(
+                          context,
+                          title: 'Resolved',
+                          value: resolvedCount.toString(),
+                          icon: Icons.check_circle_outline_rounded,
+                          color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                          isDark: isDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+
+                  // 3. Category Distribution & Proportions
+                  Text(
+                    'Category Breakdown',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (sortedCategories.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: surfaceColor,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: borderColor),
+                      ),
+                      child: Center(
+                        child: Text(
+                          'No category data available yet.',
+                          style: TextStyle(fontSize: 13, color: subColor),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: surfaceColor,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: borderColor),
+                        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                      ),
+                      child: Column(
+                        children: sortedCategories.map((entry) {
+                          final pct = complaints.isNotEmpty
+                              ? (entry.value / complaints.length)
+                              : 0.0;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 14.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      entry.key,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: titleColor,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${entry.value} (${(pct * 100).round()}%)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: brandPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: LinearProgressIndicator(
+                                    value: pct.clamp(0.0, 1.0),
+                                    minHeight: 7,
+                                    backgroundColor: isDark
+                                        ? const Color(0xFF162536)
+                                        : const Color(0xFFE8EEEC),
+                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                      brandPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  const SizedBox(height: 24),
+
+                  // 4. Personal Activity Footprint
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: surfaceColor,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: borderColor),
+                      boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.person_pin_rounded,
+                                color: brandPrimary, size: 22),
+                            const SizedBox(width: 10),
+                            Text(
+                              '$userName\'s Civic Activity',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'You are actively helping keep your city safe and responsive by tracking live civic issues.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: subColor,
+                            height: 1.35,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.list_alt_rounded, size: 18),
+                            label: const Text('View My Submitted Complaints'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: brandPrimary,
+                              side: BorderSide(color: brandPrimary),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                slideFadeRoute(const MyComplaintsScreen()),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _kpiCard(
+    BuildContext context, {
+    required String title,
+    required String value,
+    required IconData icon,
+    required Color color,
+    required bool isDark,
+  }) {
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final titleColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final valueColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: titleColor,
+                ),
+              ),
+              Icon(icon, color: color, size: 18),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(
+              begin: 0,
+              end: double.tryParse(value) ?? 0.0,
+            ),
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.easeOutCubic,
+            builder: (context, val, _) {
+              return Text(
+                val.round().toString(),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: valueColor,
+                  letterSpacing: -0.5,
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// REWARDS SCREEN (Phase 6D: Honest Civic Recognition & CTA)
 // ============================================================
 class RewardsScreen extends StatelessWidget {
   const RewardsScreen({super.key});
@@ -1153,8 +2305,10 @@ class RewardsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor = isDark ? AppDarkColors.background : kBackground;
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
     final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
-    final cardBannerColor = isDark ? const Color(0xFF102A4A) : kPrimaryGreen;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -1162,55 +2316,216 @@ class RewardsScreen extends StatelessWidget {
         backgroundColor: bgColor,
         elevation: 0,
         title: Text(
-          'Rewards & Reputation',
-          style: TextStyle(color: titleColor, fontWeight: FontWeight.w700, fontSize: 18),
+          'Civic Rewards & Recognition',
+          style: TextStyle(
+            color: titleColor,
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+          ),
         ),
         iconTheme: IconThemeData(color: titleColor),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // 1. Top Banner Card (Honest Coming Soon state)
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(24),
+              padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
-                color: cardBannerColor,
-                borderRadius: BorderRadius.circular(20),
-                border: isDark ? Border.all(color: AppDarkColors.border, width: 1) : null,
-                boxShadow: isDark ? AppShadows.darkPrimaryGlow : null,
+                gradient: isDark
+                    ? const LinearGradient(
+                        colors: [Color(0xFF102A4A), Color(0xFF09172A)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      )
+                    : const LinearGradient(
+                        colors: [AppColors.primary, AppColors.primaryDark],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                borderRadius: AppRadius.allXxl,
+                border: isDark
+                    ? Border.all(color: const Color(0x331687FF), width: 1.0)
+                    : null,
+                boxShadow: isDark
+                    ? AppShadows.darkPrimaryGlow
+                    : AppShadows.primaryGlow,
               ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.emoji_events_rounded, color: Colors.white, size: 44),
-                  const SizedBox(height: 10),
-                  const Text('Civic Guardian', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 4),
-                  const Text('Reputation Score: 92/100', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                  const SizedBox(height: 16),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _statColumn('34', 'Valid'),
-                      _statColumn('0', 'False'),
-                      _statColumn('120', 'Points'),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0x331687FF)
+                              : Colors.white.withValues(alpha: 0.20),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Coming Soon',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.emoji_events_rounded,
+                        color: Colors.white,
+                        size: 28,
+                      ),
                     ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Civic Recognition Program',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Earn verified community badges and civic recognition for reporting real neighborhood issues and participating in municipal improvements.',
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      fontSize: 12.5,
+                      height: 1.35,
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: 24),
-            Text('Badges', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: titleColor)),
+
+            // 2. Upcoming Recognition Tiers
+            Text(
+              'Upcoming Milestone Badges',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: titleColor,
+              ),
+            ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                _badge(context, '🥉', 'Civic Helper', true, isDark),
-                const SizedBox(width: 12),
-                _badge(context, '🥈', 'Civic Guardian', true, isDark),
-                const SizedBox(width: 12),
-                _badge(context, '🥇', 'Civic Champion', false, isDark),
-              ],
+            _badgeTierCard(
+              context,
+              emoji: '🥉',
+              title: 'Civic Contributor',
+              description: 'Awarded for submitting your first verified civic issue report.',
+              isDark: isDark,
+            ),
+            const SizedBox(height: 10),
+            _badgeTierCard(
+              context,
+              emoji: '🥈',
+              title: 'Neighborhood Guardian',
+              description: 'Awarded for contributing 5+ verified reports in your local area.',
+              isDark: isDark,
+            ),
+            const SizedBox(height: 10),
+            _badgeTierCard(
+              context,
+              emoji: '🥇',
+              title: 'Civic Champion',
+              description: 'Awarded for community leadership and resolving critical safety hazards.',
+              isDark: isDark,
+            ),
+            const SizedBox(height: 26),
+
+            // 3. Engagement CTA Card (Report Issue)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: surfaceColor,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: isDark ? const Color(0x331687FF) : AppColors.primaryLight,
+                  width: 1.2,
+                ),
+                boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppDarkColors.primaryTint
+                              : AppColors.primaryLight,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.campaign_rounded,
+                          color: brandPrimary,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Make a Real Impact Today',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Help improve your city.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: subColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Every verified report directly alerts the municipal authority, enabling faster repairs for roads, waste management, and lighting.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: subColor,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  CivicButton(
+                    text: 'Report an Issue Now',
+                    icon: Icons.add_a_photo_rounded,
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        slideFadeRoute(
+                          const ReportIssueScreen(),
+                          settings: const RouteSettings(name: 'ReportIssue'),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1218,51 +2533,56 @@ class RewardsScreen extends StatelessWidget {
     );
   }
 
-  Widget _statColumn(String value, String label) {
-    return Column(
-      children: [
-        Text(value, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800)),
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-      ],
-    );
-  }
+  Widget _badgeTierCard(
+    BuildContext context, {
+    required String emoji,
+    required String title,
+    required String description,
+    required bool isDark,
+  }) {
+    final surfaceColor = isDark ? AppDarkColors.surface : Colors.white;
+    final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
 
-  Widget _badge(BuildContext context, String emoji, String label, bool earned, bool isDark) {
-    final borderCol = earned
-        ? (isDark ? AppDarkColors.primary : kPrimaryGreen)
-        : (isDark ? const Color(0xFF1E334D) : Colors.grey.shade300);
-    final cardCol = isDark ? AppDarkColors.surface : Colors.white;
-    final textCol = earned
-        ? (isDark ? AppDarkColors.textPrimary : kTextDark)
-        : (isDark ? AppDarkColors.textMuted : Colors.grey);
-
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        decoration: BoxDecoration(
-          color: cardCol,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: borderCol, width: 1.4),
-          boxShadow: isDark ? AppShadows.darkCard : null,
-        ),
-        child: Column(
-          children: [
-            Opacity(
-              opacity: earned ? 1.0 : 0.3,
-              child: Text(emoji, style: const TextStyle(fontSize: 28)),
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(emoji, style: const TextStyle(fontSize: 26)),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: titleColor,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  description,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: subColor,
+                    height: 1.3,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                color: textCol,
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -1345,8 +2665,17 @@ class ProfileScreen extends StatelessWidget {
               ),
               _profileTile(
                 context,
+                Icons.insights_rounded,
+                'Civic Impact & Statistics',
+                isDark: isDark,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const CivicImpactScreen()),
+                ),
+              ),
+              _profileTile(
+                context,
                 Icons.emoji_events_outlined,
-                'Rewards & Badges',
+                'Rewards & Recognition',
                 isDark: isDark,
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const RewardsScreen()),

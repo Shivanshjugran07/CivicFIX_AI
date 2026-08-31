@@ -105,6 +105,9 @@ class Complaint {
   final String? createdAt;
   final String? assignedOfficerName;
   final String? assignedDepartmentName;
+  final double? latitude;
+  final double? longitude;
+  final int? roadDamageScore;
 
   Complaint({
     required this.id,
@@ -115,18 +118,24 @@ class Complaint {
     this.createdAt,
     this.assignedOfficerName,
     this.assignedDepartmentName,
+    this.latitude,
+    this.longitude,
+    this.roadDamageScore,
   });
 
   factory Complaint.fromJson(Map<String, dynamic> json) {
     return Complaint(
-      id: json['id'],
-      category: json['category'],
-      severity: json['severity'],
-      status: json['status'],
-      location: json['location'],
-      createdAt: json['created_at'] as String?,
+      id: json['id'] as String? ?? '',
+      category: json['category'] as String? ?? 'General',
+      severity: json['severity'] as String? ?? 'Medium',
+      status: json['status'] as String? ?? 'Submitted',
+      location: json['location'] as String? ?? '',
+      createdAt: (json['created_at'] ?? json['reported_at']) as String?,
       assignedOfficerName: json['assigned_officer_name'] as String?,
       assignedDepartmentName: json['assigned_department_name'] as String?,
+      latitude: (json['latitude'] as num?)?.toDouble(),
+      longitude: (json['longitude'] as num?)?.toDouble(),
+      roadDamageScore: (json['road_damage_score'] as num?)?.toInt(),
     );
   }
 }
