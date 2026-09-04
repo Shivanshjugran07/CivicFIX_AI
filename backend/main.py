@@ -1,4 +1,5 @@
 import os
+import time
 import uuid
 import random
 import secrets
@@ -2109,6 +2110,9 @@ async def detect_pothole(file: UploadFile = File(...)):
     """
     image_bytes = await file.read()
 
+    logger.info("YOLO START")
+    t_yolo = time.time()
+
     def _infer():
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         w, h = image.size
@@ -2116,6 +2120,7 @@ async def detect_pothole(file: UploadFile = File(...)):
         return res[0], w, h
 
     result, img_w, img_h = await asyncio.to_thread(_infer)
+    logger.info("YOLO END: %.3f sec", time.time() - t_yolo)
 
     if len(result.boxes) == 0:
         return {
@@ -2135,14 +2140,14 @@ async def detect_pothole(file: UploadFile = File(...)):
     class_id = int(best_box.cls[0])
     class_name = yolo_model.names[class_id]
 
-    img_w, img_h = image.size
     pothole_count = len(result.boxes)
+    safe_area = max(float(img_w * img_h), 1.0)
 
     total_area_ratio = 0.0
     confidence_sum = 0.0
     for box in result.boxes:
         x1, y1, x2, y2 = box.xyxy[0].tolist()
-        total_area_ratio += ((x2 - x1) * (y2 - y1)) / (img_w * img_h)
+        total_area_ratio += ((x2 - x1) * (y2 - y1)) / safe_area
         confidence_sum += float(box.conf[0])
     avg_confidence = confidence_sum / pothole_count
 
@@ -2362,7 +2367,7 @@ def _call_gemini_category_validation_raw(
     model: str,
 ) -> dict:
     """
-    Raw call to Gemini Multimodal API with 38s timeout.
+    Raw call to Gemini Multimodal API with 22s timeout.
     Raises AIProviderError on failure.
     """
     clean_model = model.replace("models/", "").strip() or "gemini-2.5-flash"
@@ -2415,12 +2420,12 @@ def _call_gemini_category_validation_raw(
                 "Content-Type": "application/json",
                 "x-goog-api-key": api_key,
             },
-            timeout=38,
+            timeout=22,
         )
     except requests.Timeout as exc:
         raise AIProviderError(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Gemini request timed out after 38s",
+            detail="Gemini request timed out after 22s",
             is_timeout=True,
         ) from exc
     except requests.RequestException as exc:
@@ -2470,7 +2475,7 @@ def _call_groq_category_validation_raw(
     model: str,
 ) -> dict:
     """
-    Raw call to Groq Chat Completions API with 25s timeout and Qwen vision model.
+    Raw call to Groq Chat Completions API with 15s timeout and Qwen vision model.
     Raises AIProviderError on failure.
     """
     groq_url = "https://api.groq.com/openai/v1/chat/completions"
@@ -2515,12 +2520,12 @@ def _call_groq_category_validation_raw(
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
             },
-            timeout=25,
+            timeout=15,
         )
     except requests.Timeout as exc:
         raise AIProviderError(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Groq request timed out after 25s",
+            detail="Groq request timed out after 15s",
             is_timeout=True,
         ) from exc
     except requests.RequestException as exc:
@@ -2589,8 +2594,11 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
     # Process and downscale image in memory with PIL
     base64_data, actual_mime = preprocess_image_for_ai(image_bytes, mime_type)
 
+    t_total = time.time()
     gemini_failure = None
     if gemini_key:
+        logger.info("GEMINI START")
+        t_gemini = time.time()
         try:
             raw_result = _call_gemini_category_validation_raw(
                 base64_data=base64_data,
@@ -2599,12 +2607,17 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
                 api_key=gemini_key,
                 model=gemini_model,
             )
+            elapsed_gemini = time.time() - t_gemini
+            logger.info("GEMINI SUCCESS: %.3f sec", elapsed_gemini)
+            logger.info("TOTAL: %.3f sec", time.time() - t_total)
             # Gemini primary succeeded -> return immediately; NEVER call Groq
             return sanitize_and_validate_ai_response(raw_result, normalized_selected)
         except Exception as exc:
+            elapsed_gemini = time.time() - t_gemini
             gemini_failure = exc
             logger.warning(
-                "Gemini category validation failed (%s: %s). Falling back to Groq...",
+                "GEMINI ERROR: %.3f sec (%s: %s). Falling back to Groq...",
+                elapsed_gemini,
                 type(exc).__name__,
                 str(exc)[:200],
             )
@@ -2618,6 +2631,8 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
     # Groq fallback
     groq_failure = None
     if groq_key:
+        logger.info("GROQ FALLBACK START")
+        t_groq = time.time()
         try:
             logger.info("Invoking Groq (%s) category validation fallback...", groq_model)
             raw_result = _call_groq_category_validation_raw(
@@ -2627,11 +2642,16 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
                 api_key=groq_key,
                 model=groq_model,
             )
+            elapsed_groq = time.time() - t_groq
+            logger.info("GROQ SUCCESS: %.3f sec", elapsed_groq)
+            logger.info("TOTAL: %.3f sec", time.time() - t_total)
             return sanitize_and_validate_ai_response(raw_result, normalized_selected)
         except Exception as exc:
+            elapsed_groq = time.time() - t_groq
             groq_failure = exc
             logger.warning(
-                "Groq fallback category validation failed (%s: %s)",
+                "GROQ ERROR: %.3f sec (%s: %s)",
+                elapsed_groq,
                 type(exc).__name__,
                 str(exc)[:200],
             )
@@ -2641,6 +2661,8 @@ def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected
             detail="GROQ_API_KEY is not set in backend environment",
         )
         logger.warning("GROQ_API_KEY is not set.")
+
+    logger.info("TOTAL: %.3f sec (both providers failed)", time.time() - t_total)
 
     # Both providers failed — return existing clean user-facing error contract
     if (isinstance(gemini_failure, AIProviderError) and gemini_failure.is_timeout) or \

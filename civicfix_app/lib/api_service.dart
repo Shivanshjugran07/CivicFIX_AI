@@ -608,14 +608,43 @@ class ApiService {
   static void logout() {
     authToken = null;
     currentUser = null;
+    invalidateCache();
   }
 
-  static Future<List<Complaint>> getComplaints() async {
+  // --- In-Memory Caching for High Performance Dashboard Rendering ---
+  static List<Complaint>? _cachedComplaints;
+  static DateTime? _complaintsCacheTime;
+  static const Duration _cacheTtl = Duration(seconds: 30);
+
+  static Map<String, dynamic>? _cachedStats;
+  static DateTime? _statsCacheTime;
+
+  static List<Complaint>? get cachedComplaints => _cachedComplaints;
+  static Map<String, dynamic>? get cachedStats => _cachedStats;
+
+  static void invalidateCache() {
+    _cachedComplaints = null;
+    _complaintsCacheTime = null;
+    _cachedStats = null;
+    _statsCacheTime = null;
+  }
+
+  static Future<List<Complaint>> getComplaints({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedComplaints != null &&
+        _complaintsCacheTime != null &&
+        DateTime.now().difference(_complaintsCacheTime!) < _cacheTtl) {
+      return _cachedComplaints!;
+    }
+
     try {
       final response = await http.get(Uri.parse('$baseUrl/complaints')).timeout(defaultTimeout);
       if (response.statusCode == 200) {
         final List data = jsonDecode(response.body);
-        return data.map((json) => Complaint.fromJson(json)).toList();
+        final list = data.map((json) => Complaint.fromJson(json)).toList();
+        _cachedComplaints = list;
+        _complaintsCacheTime = DateTime.now();
+        return list;
       } else {
         throw Exception('Failed to load complaints');
       }
@@ -650,11 +679,21 @@ class ApiService {
     }
   }
 
-  static Future<Map<String, dynamic>> getStats() async {
+  static Future<Map<String, dynamic>> getStats({bool forceRefresh = false}) async {
+    if (!forceRefresh &&
+        _cachedStats != null &&
+        _statsCacheTime != null &&
+        DateTime.now().difference(_statsCacheTime!) < _cacheTtl) {
+      return _cachedStats!;
+    }
+
     try {
       final response = await http.get(Uri.parse('$baseUrl/stats')).timeout(defaultTimeout);
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        final stats = jsonDecode(response.body) as Map<String, dynamic>;
+        _cachedStats = stats;
+        _statsCacheTime = DateTime.now();
+        return stats;
       } else {
         throw Exception('Failed to load stats');
       }
@@ -682,6 +721,7 @@ class ApiService {
         }),
       ).timeout(submitTimeout);
       if (response.statusCode == 200) {
+        invalidateCache();
         return Complaint.fromJson(jsonDecode(response.body));
       } else {
         throw Exception('Failed to submit complaint');
@@ -693,6 +733,7 @@ class ApiService {
   }
 
   /// Optimizes image bytes before upload (downscales to <= 1024x1024) to reduce upload latency.
+  /// Preserves native JPEG efficiency without inflating to heavy PNGs.
   /// Falls back safely to original bytes on failure or in test environments.
   static Future<Uint8List> optimizeImageBytes(XFile imageFile, {int maxDimension = 1024, Uint8List? preLoadedBytes}) async {
     Uint8List bytes;
@@ -701,7 +742,16 @@ class ApiService {
     } catch (_) {
       bytes = Uint8List(0);
     }
-    if (bytes.isEmpty || bytes.lengthInBytes <= 350 * 1024) {
+    if (bytes.isEmpty) {
+      return bytes;
+    }
+
+    // Check if the image is already a JPEG (SOI magic bytes 0xFF, 0xD8)
+    final bool isJpeg = bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+
+    // Picked JPEGs are already constrained by ImagePicker (<= 1024x1024, quality 85).
+    // Preserve JPEG directly to avoid converting to heavy lossless PNG payloads.
+    if (isJpeg || bytes.lengthInBytes <= 500 * 1024) {
       return bytes;
     }
     try {
@@ -712,7 +762,8 @@ class ApiService {
       final frame = await codec.getNextFrame();
       final image = frame.image;
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData != null) {
+      // Only adopt the re-encoded bytes if they actually reduce payload size.
+      if (byteData != null && byteData.lengthInBytes < bytes.lengthInBytes) {
         return byteData.buffer.asUint8List();
       }
     } catch (_) {
@@ -831,7 +882,7 @@ class ApiService {
     }
   }
 
-  static const Duration validateCategoryTimeout = Duration(seconds: 45);
+  static const Duration validateCategoryTimeout = Duration(seconds: 90);
 
   static Future<Map<String, dynamic>> validateCategory({
     required XFile imageFile,
@@ -1062,7 +1113,9 @@ class ApiService {
     }
 
     try {
-      return jsonDecode(response.body) as Map<String, dynamic>;
+      final result = jsonDecode(response.body) as Map<String, dynamic>;
+      invalidateCache();
+      return result;
     } on FormatException catch (e) {
       debugPrint('[ApiService][complaint_response] JSON parse error: $e');
       throw ComplaintSubmissionException(

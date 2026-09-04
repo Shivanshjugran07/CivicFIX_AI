@@ -145,7 +145,7 @@ class TestCategoryValidation(unittest.TestCase):
         """Gemini timeout -> invokes Groq once and succeeds."""
         mock_gemini.side_effect = AIProviderError(
             status_code=504,
-            detail="Gemini request timed out after 38s",
+            detail="Gemini request timed out after 22s",
             is_timeout=True,
         )
         mock_groq.return_value = {
@@ -258,6 +258,56 @@ class TestCategoryValidation(unittest.TestCase):
                         selected_category="pothole",
                     )
         self.assertEqual(ctx.exception.status_code, 503)
+
+    def test_detect_pothole_with_boxes_variable_scope(self):
+        """Verify detect_pothole calculates scores without image scope NameError when potholes are detected."""
+        import asyncio
+        from starlette.datastructures import UploadFile
+
+        mock_box = MagicMock()
+        mock_box.conf = [0.88]
+        mock_box.cls = [0]
+        mock_xyxy = MagicMock()
+        mock_xyxy.tolist.return_value = [10.0, 10.0, 100.0, 100.0]
+        mock_box.xyxy = [mock_xyxy]
+
+        mock_result = MagicMock()
+        mock_result.boxes = [mock_box]
+
+        with patch.object(main.yolo_model, "predict", return_value=[mock_result]):
+            upload = UploadFile(
+                filename="test_pothole.jpg",
+                file=io.BytesIO(self.sample_image_bytes),
+                headers={"content-type": "image/jpeg"},
+            )
+            response = asyncio.run(main.detect_pothole(upload))
+
+        self.assertTrue(response["detected"])
+        self.assertEqual(response["confidence"], 0.88)
+        self.assertEqual(response["category"], "potholes")
+        self.assertIn("severity", response)
+        self.assertIn("road_damage_score", response)
+        self.assertEqual(response["pothole_count"], 1)
+
+    def test_detect_pothole_zero_boxes(self):
+        """Verify detect_pothole returns clean not-detected response when no boxes detected."""
+        import asyncio
+        from starlette.datastructures import UploadFile
+
+        mock_result = MagicMock()
+        mock_result.boxes = []
+
+        with patch.object(main.yolo_model, "predict", return_value=[mock_result]):
+            upload = UploadFile(
+                filename="test_clean.jpg",
+                file=io.BytesIO(self.sample_image_bytes),
+                headers={"content-type": "image/jpeg"},
+            )
+            response = asyncio.run(main.detect_pothole(upload))
+
+        self.assertFalse(response["detected"])
+        self.assertEqual(response["confidence"], 0.0)
+        self.assertEqual(response["category"], "No issue detected")
 
 
 if __name__ == "__main__":
