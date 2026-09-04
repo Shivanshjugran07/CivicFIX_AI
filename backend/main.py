@@ -7,11 +7,19 @@ import logging
 import base64
 import json
 from contextlib import asynccontextmanager
+import asyncio
+import torch
 from datetime import datetime, timedelta
 from typing import Optional
 
+# Prevent CPU thread oversubscription on containerized cloud runners
+try:
+    torch.set_num_threads(2)
+except Exception:
+    pass
+
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
@@ -39,6 +47,10 @@ logger = logging.getLogger("civicfix")
 DATABASE_URL = os.getenv("DATABASE_URL")
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY")
+RESEND_FROM_EMAIL = (
+    os.getenv("RESEND_FROM_EMAIL", "CivicFix AI <onboarding@resend.dev>").strip()
+    or "CivicFix AI <onboarding@resend.dev>"
+)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
@@ -49,6 +61,9 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "complaint-images")
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "false").lower() == "true"
+
+if not RESEND_API_KEY:
+    logger.warning("RESEND_API_KEY is not configured. Email OTP delivery will fail until configured.")
 
 if not DATABASE_URL:
     raise RuntimeError(
@@ -200,6 +215,7 @@ def generate_secure_otp() -> str:
 def send_resend_email(to_email: str, subject: str, body: str):
     """Send an email through Resend's HTTPS API."""
     if not RESEND_API_KEY:
+        logger.error("Email delivery skipped: RESEND_API_KEY is not configured")
         raise RuntimeError("RESEND_API_KEY is not configured")
 
     try:
@@ -210,7 +226,7 @@ def send_resend_email(to_email: str, subject: str, body: str):
                 "Content-Type": "application/json",
             },
             json={
-                "from": "CivicFix AI <onboarding@resend.dev>",
+                "from": RESEND_FROM_EMAIL,
                 "to": [to_email],
                 "subject": subject,
                 "text": body,
@@ -246,7 +262,12 @@ def send_otp_email(to_email: str, otp_code: str):
         f"you can safely ignore this email.\n\n"
         f"- CivicFix AI Team"
     )
-    send_resend_email(to_email, subject, body)
+    try:
+        send_resend_email(to_email, subject, body)
+        logger.info("Verification OTP email dispatched successfully.")
+    except Exception as exc:
+        logger.error("Verification OTP email dispatch failed: %s", exc)
+        raise
 
 
 def send_password_reset_otp_email(to_email: str, otp_code: str):
@@ -259,7 +280,12 @@ def send_password_reset_otp_email(to_email: str, otp_code: str):
         "reset, you can safely ignore this email.\n\n"
         "- CivicFix AI Team"
     )
-    send_resend_email(to_email, subject, body)
+    try:
+        send_resend_email(to_email, subject, body)
+        logger.info("Password reset OTP email dispatched successfully.")
+    except Exception as exc:
+        logger.error("Password reset OTP email dispatch failed: %s", exc)
+        raise
 
 
 def get_current_user(
@@ -352,8 +378,28 @@ def haversine_distance_meters(lat1, lon1, lat2, lon2) -> float:
     return R * c
 
 
+def normalize_category_name(cat: Optional[str]) -> str:
+    """Normalizes category variations (e.g. 'Pothole' vs 'pothole' vs 'Pothole / Road Damage') to a canonical string."""
+    if not cat:
+        return "Other Civic Issue"
+    c = cat.strip().lower()
+    if "pothole" in c or "road" in c:
+        return "Pothole / Road Damage"
+    if "garbage" in c or "waste" in c or "trash" in c:
+        return "Garbage / Waste"
+    if "street" in c and "light" in c:
+        return "Street Light"
+    if "leak" in c or "pipe" in c:
+        return "Water Leakage"
+    if "waterlog" in c or "flood" in c or "drain" in c:
+        return "Waterlogging / Drainage"
+    if "traffic" in c or "signal" in c:
+        return "Traffic Light / Signal"
+    return cat.strip()
+
+
 DUPLICATE_DISTANCE_METERS = 100  # how close two reports must be
-DUPLICATE_HASH_MAX_DIFFERENCE = 10  # how similar the images must be (lower = stricter)
+DUPLICATE_HASH_MAX_DIFFERENCE = 12  # how similar the images must be (lower = stricter)
 
 # ---------------- Road proximity validation ----------------
 
@@ -992,16 +1038,26 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
-def to_response(c: ComplaintDB, db: Session = None) -> dict:
+def to_response(
+    c: ComplaintDB,
+    db: Session = None,
+    dept_map: dict = None,
+    officer_map: dict = None,
+) -> dict:
     department_name = None
     officer_name = None
-    if db is not None:
-        if c.assigned_department_id:
-            dept = db.query(DepartmentDB).filter(DepartmentDB.id == c.assigned_department_id).first()
-            department_name = dept.name if dept else None
-        if c.assigned_officer_id:
-            officer = db.query(OfficerDB).filter(OfficerDB.id == c.assigned_officer_id).first()
-            officer_name = officer.name if officer else None
+
+    if dept_map is not None and c.assigned_department_id:
+        department_name = dept_map.get(c.assigned_department_id)
+    elif db is not None and c.assigned_department_id:
+        dept = db.query(DepartmentDB).filter(DepartmentDB.id == c.assigned_department_id).first()
+        department_name = dept.name if dept else None
+
+    if officer_map is not None and c.assigned_officer_id:
+        officer_name = officer_map.get(c.assigned_officer_id)
+    elif db is not None and c.assigned_officer_id:
+        officer = db.query(OfficerDB).filter(OfficerDB.id == c.assigned_officer_id).first()
+        officer_name = officer.name if officer else None
 
     return {
         "id": c.id,
@@ -1181,7 +1237,7 @@ def verify_otp(payload: OtpVerify, db: Session = Depends(get_db)):
 
 
 @app.post("/auth/resend-otp", response_model=RegisterResponse)
-def resend_otp(payload: ResendOtp, db: Session = Depends(get_db)):
+def resend_otp(payload: ResendOtp, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
     if not user:
         raise HTTPException(status_code=404, detail="No account found for this email")
@@ -1189,18 +1245,23 @@ def resend_otp(payload: ResendOtp, db: Session = Depends(get_db)):
     otp_code = generate_otp()
     user.otp_code = otp_code
     user.otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
-    db.commit()
-
     try:
-        send_otp_email(user.email, otp_code)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Could not send verification email: {e}")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.error("Failed to persist resent OTP: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate verification code. Please try again.",
+        )
+
+    background_tasks.add_task(send_otp_email, user.email, otp_code)
 
     return RegisterResponse(message="A new OTP has been sent to your email.", email=user.email)
 
 
 @app.post("/auth/login", response_model=RegisterResponse)
-def login(payload: UserLogin, db: Session = Depends(get_db)):
+def login(payload: UserLogin, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
@@ -1211,12 +1272,17 @@ def login(payload: UserLogin, db: Session = Depends(get_db)):
     otp_code = generate_otp()
     user.otp_code = otp_code
     user.otp_expires_at = datetime.utcnow() + timedelta(minutes=10)
-    db.commit()
-
     try:
-        send_otp_email(user.email, otp_code)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Could not send OTP email: {e}")
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.error("Failed to persist login OTP: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to initiate login verification. Please try again.",
+        )
+
+    background_tasks.add_task(send_otp_email, user.email, otp_code)
 
     return RegisterResponse(
         message="OTP sent to your email. Please verify to complete login.",
@@ -1321,11 +1387,12 @@ def update_fcm_token(
     return {"message": "Push notification token saved."}
 
 
-# -------- Complaint routes --------
 @app.get("/complaints", response_model=list[Complaint])
 def get_complaints(db: Session = Depends(get_db)):
+    dept_map = {d.id: d.name for d in db.query(DepartmentDB).all()}
+    officer_map = {o.id: o.name for o in db.query(OfficerDB).all()}
     complaints = db.query(ComplaintDB).all()
-    return [to_response(c, db) for c in complaints]
+    return [to_response(c, dept_map=dept_map, officer_map=officer_map) for c in complaints]
 
 
 @app.get("/complaints/{complaint_id}", response_model=Complaint)
@@ -1705,28 +1772,36 @@ async def check_and_create_complaint(
         )
     image_bytes = await file.read()
     try:
-        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        raw_image = Image.open(io.BytesIO(image_bytes))
+        image = ImageOps.exif_transpose(raw_image).convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=422, detail="Uploaded file must be a valid image") from exc
     new_hash = imagehash.phash(image)
 
+    normalized_category = normalize_category_name(category)
+
     candidates = (
         db.query(ComplaintDB)
-        .filter(ComplaintDB.category == category)
         .filter(ComplaintDB.status != "Resolved")
         .filter(ComplaintDB.image_hash.isnot(None))
         .all()
     )
 
     for existing in candidates:
+        if normalize_category_name(existing.category) != normalized_category:
+            continue
+
         distance = haversine_distance_meters(
             latitude, longitude, existing.latitude, existing.longitude
         )
         if distance > DUPLICATE_DISTANCE_METERS:
             continue
 
-        existing_hash = imagehash.hex_to_hash(existing.image_hash)
-        hash_difference = new_hash - existing_hash  # lower = more similar
+        try:
+            existing_hash = imagehash.hex_to_hash(existing.image_hash)
+            hash_difference = new_hash - existing_hash  # lower = more similar
+        except Exception:
+            continue
 
         if hash_difference <= DUPLICATE_HASH_MAX_DIFFERENCE:
             # Keep one canonical complaint while retaining the fact that
@@ -1811,11 +1886,11 @@ def update_status(
 
 @app.get("/stats")
 def get_stats(db: Session = Depends(get_db)):
-    complaints = db.query(ComplaintDB).all()
-    total = len(complaints)
-    in_progress = len([c for c in complaints if c.status == "In Progress"])
-    resolved = len([c for c in complaints if c.status == "Resolved"])
-    pending = len([c for c in complaints if c.status in ("Submitted", "Pending")])
+    rows = db.query(ComplaintDB.status).all()
+    total = len(rows)
+    in_progress = sum(1 for (st,) in rows if st == "In Progress")
+    resolved = sum(1 for (st,) in rows if st == "Resolved")
+    pending = sum(1 for (st,) in rows if st in ("Submitted", "Pending"))
     return {
         "total": total,
         "in_progress": in_progress,
@@ -2033,10 +2108,14 @@ async def detect_pothole(file: UploadFile = File(...)):
     road damage score derived from the detection.
     """
     image_bytes = await file.read()
-    image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
 
-    results = yolo_model.predict(image, conf=0.45, verbose=False)
-    result = results[0]
+    def _infer():
+        image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+        w, h = image.size
+        res = yolo_model.predict(image, conf=0.45, verbose=False)
+        return res[0], w, h
+
+    result, img_w, img_h = await asyncio.to_thread(_infer)
 
     if len(result.boxes) == 0:
         return {
@@ -2607,7 +2686,8 @@ async def validate_category(
         raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
 
     mime_type = file.content_type or "image/jpeg"
-    return call_gemini_category_validation(
+    return await asyncio.to_thread(
+        call_gemini_category_validation,
         image_bytes=image_bytes,
         mime_type=mime_type,
         selected_category=selected_category,
