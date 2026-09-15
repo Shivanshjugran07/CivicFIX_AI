@@ -62,9 +62,9 @@ void main() {
     CategoryValidator.resetDetectors();
   });
 
-  group('7-Category Image Validation Tests (Gemini Free Tier & YOLO Integration)', () {
+  group('7-Category Image Validation Tests (Local AI Free Tier & YOLO Integration)', () {
     // ------------------------------------------------------------
-    // 1. Pothole + pothole image → accepted (Gemini + YOLO agree)
+    // 1. Pothole + pothole image → accepted (Local AI + YOLO agree)
     // ------------------------------------------------------------
     test('1. Pothole category + pothole image -> Accepted with YOLO metrics', () async {
       CategoryValidator.categoryValidatorOverride = ({
@@ -101,7 +101,7 @@ void main() {
     });
 
     // ------------------------------------------------------------
-    // 2. Pothole + garbage image → mismatch (Gemini detects Garbage / Waste)
+    // 2. Pothole + garbage image → mismatch (Local AI detects Garbage / Waste)
     // ------------------------------------------------------------
     test('2. Pothole category + garbage image -> Mismatch (Garbage / Waste detected)', () async {
       CategoryValidator.categoryValidatorOverride = ({
@@ -505,9 +505,9 @@ void main() {
     });
 
     // ------------------------------------------------------------
-    // 19. Gemini API failure does not create a successful validation
+    // 19. Local AI API failure does not create a successful validation
     // ------------------------------------------------------------
-    test('19. Gemini API failure throws CategoryValidationException and does not fabricate a match', () async {
+    test('19. Local AI API failure throws CategoryValidationException and does not fabricate a match', () async {
       CategoryValidator.categoryValidatorOverride = ({
         required XFile imageFile,
         required String selectedCategory,
@@ -525,9 +525,9 @@ void main() {
     });
 
     // ------------------------------------------------------------
-    // 20. Gemini malformed JSON does not create a successful validation
+    // 20. Local AI malformed JSON does not create a successful validation
     // ------------------------------------------------------------
-    test('20. Gemini malformed JSON response throws error and does not create a successful validation', () async {
+    test('20. Local AI malformed JSON response throws error and does not create a successful validation', () async {
       CategoryValidator.categoryValidatorOverride = ({
         required XFile imageFile,
         required String selectedCategory,

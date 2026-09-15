@@ -113,7 +113,7 @@ void main() {
       expect(progressStages, contains('Finalizing detection...'));
     });
 
-    test('CategoryValidator logs timing and outputs Gemini validation for Garbage without fake YOLO metrics', () async {
+    test('CategoryValidator logs timing and outputs Category validation for Garbage without fake YOLO metrics', () async {
       CategoryValidator.categoryValidatorOverride = ({
         required XFile imageFile,
         required String selectedCategory,

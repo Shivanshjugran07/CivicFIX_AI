@@ -1,2 +1,15 @@
 *.zip
 **/build/
+/datasets/
+/runs/
+/colab_transfer/
+/yolo26n.pt
+/yolov8n.pt
+/yolov8s.pt
+/civicfix_yolov8n_v1_best.pt
+/civicfix_yolov8s_v2_best.pt
+/civicfix_phase6_yolov8n_candidate1_best.pt
+/yolov8n-p2.yaml
+/.tempmediaStorage/
+
+

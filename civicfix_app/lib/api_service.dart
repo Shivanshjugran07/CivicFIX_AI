@@ -33,9 +33,8 @@ class CategoryValidationException implements Exception {
   String toString() => message;
 }
 
-// IMPORTANT: If testing on Chrome (web), keep this as-is.
-// If testing on a REAL Android phone later, replace with your computer's
 const String baseUrl = 'https://civicfix-ai-weos.onrender.com';
+
 
 class AppUser {
   final String id;

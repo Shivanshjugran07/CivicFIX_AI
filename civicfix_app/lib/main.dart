@@ -2757,14 +2757,18 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
 
     try {
       await ApiService.verifyOtp(email: widget.email, otp: otp);
-      try {
-        final messaging = FirebaseMessaging.instance;
-        await messaging.requestPermission();
-        final fcmToken = await messaging.getToken();
-        if (fcmToken != null) {
-          await ApiService.registerFcmToken(fcmToken);
-        }
-      } catch (_) {}
+
+      // Asynchronous background FCM registration without blocking user entry to HomeScreen
+      unawaited(() async {
+        try {
+          final messaging = FirebaseMessaging.instance;
+          await messaging.requestPermission();
+          final fcmToken = await messaging.getToken();
+          if (fcmToken != null) {
+            await ApiService.registerFcmToken(fcmToken);
+          }
+        } catch (_) {}
+      }());
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -3144,6 +3148,13 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
       vsync: this,
       duration: const Duration(milliseconds: 700),
     )..forward();
+
+    // Instant Render from in-memory cache if available (0ms first paint)
+    _recentComplaints = ApiService.cachedComplaints;
+    _stats = ApiService.cachedStats;
+    if (_recentComplaints != null) _complaintsLoading = false;
+    if (_stats != null) _statsLoading = false;
+
     _loadAllData();
   }
 
@@ -3153,10 +3164,41 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     super.dispose();
   }
 
-  Future<void> _loadAllData() async {
-    _loadUnreadCount();
-    _loadStats();
-    _loadRecentComplaints();
+  Future<void> _loadAllData({bool forceRefresh = false}) async {
+    final unreadFuture = ApiService.isLoggedIn
+        ? ApiService.getUnreadNotificationCount()
+        : Future.value(0);
+    final statsFuture = ApiService.getStats(forceRefresh: forceRefresh);
+    final complaintsFuture = ApiService.getComplaints(forceRefresh: forceRefresh);
+
+    try {
+      final results = await Future.wait([
+        unreadFuture.catchError((_) => _unreadCount),
+        statsFuture.catchError((_) => _stats ?? <String, dynamic>{}),
+        complaintsFuture.catchError((_) => _recentComplaints ?? <Complaint>[]),
+      ]);
+
+      if (!mounted) return;
+      setState(() {
+        _unreadCount = results[0] as int;
+        final rawStats = results[1] as Map<String, dynamic>;
+        if (rawStats.isNotEmpty) _stats = rawStats;
+        _statsLoading = false;
+
+        final rawComplaints = results[2] as List<Complaint>;
+        if (rawComplaints.isNotEmpty || _recentComplaints == null) {
+          _recentComplaints = rawComplaints;
+        }
+        _complaintsLoading = false;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _statsLoading = false;
+          _complaintsLoading = false;
+        });
+      }
+    }
   }
 
   Future<void> _loadUnreadCount() async {
@@ -3165,42 +3207,6 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
       final count = await ApiService.getUnreadNotificationCount();
       if (mounted) setState(() => _unreadCount = count);
     } catch (_) {}
-  }
-
-  Future<void> _loadStats() async {
-    try {
-      final stats = await ApiService.getStats();
-      if (mounted) {
-        setState(() {
-          _stats = stats;
-          _statsLoading = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _statsLoading = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _loadRecentComplaints() async {
-    try {
-      final list = await ApiService.getComplaints();
-      if (mounted) {
-        setState(() {
-          _recentComplaints = list;
-          _complaintsLoading = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _complaintsLoading = false;
-        });
-      }
-    }
   }
 
   Future<void> _openNotifications() async {
@@ -3283,7 +3289,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     return RefreshIndicator(
       color: brandPrimary,
       backgroundColor: surfaceColor,
-      onRefresh: _loadAllData,
+      onRefresh: () => _loadAllData(forceRefresh: true),
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),

@@ -3453,7 +3453,7 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
                     const SizedBox(height: 8),
                     _techPill('YOLOv8', 'Real-time On-Device & Edge Detection', isDark),
                     const SizedBox(height: 6),
-                    _techPill('Gemini Multimodal', 'Intelligent Cross-Category Validation', isDark),
+                    _techPill('CivicFix AI Vision', 'Local YOLOv8n Multi-Category Validation', isDark),
                     const SizedBox(height: 6),
                     _techPill('OSRM & OSM', 'Road Snapping & Map Intelligence', isDark),
                     const SizedBox(height: 6),

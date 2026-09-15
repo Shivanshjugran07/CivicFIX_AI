@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, sta
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
-from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, create_engine, text
+from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from ultralytics import YOLO
 from PIL import Image, ImageOps
@@ -52,16 +52,14 @@ RESEND_FROM_EMAIL = (
     os.getenv("RESEND_FROM_EMAIL", "CivicFix AI <onboarding@resend.dev>").strip()
     or "CivicFix AI <onboarding@resend.dev>"
 )
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b").strip()
 APP_ENV = os.getenv("APP_ENV", "development").lower()
 INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "complaint-images")
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "false").lower() == "true"
+from ai.rollout_manager import rollout_manager, ShadowRecord, RolloutState
+CIVICFIX_UNIFIED_VALIDATION_ENABLED = rollout_manager.is_unified_validation_enabled()
 
 if not RESEND_API_KEY:
     logger.warning("RESEND_API_KEY is not configured. Email OTP delivery will fail until configured.")
@@ -182,6 +180,35 @@ class UserDB(Base):
     password_reset_token_hash = Column(String, nullable=True)
     password_reset_token_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ComplaintAIReviewDB(Base):
+    __tablename__ = "complaint_ai_reviews"
+
+    id = Column(String, primary_key=True, index=True)
+    complaint_id = Column(String, index=True, nullable=False)
+    status = Column(String, default="PENDING", index=True, nullable=False)
+    reason = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    assigned_at = Column(DateTime, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    reviewer_id = Column(String, nullable=True, index=True)
+    reviewer_role = Column(String, nullable=True)
+    ai_category = Column(String, nullable=False)
+    final_category = Column(String, nullable=True)
+    ai_severity = Column(String, nullable=False)
+    final_severity = Column(String, nullable=True)
+    ai_confidence = Column(Float, default=0.0)
+    human_confidence = Column(Float, nullable=True)
+    ai_reasoning_decision = Column(String, nullable=True)
+    final_decision = Column(String, nullable=True)
+    ai_feature_snapshot = Column(Text, nullable=True)
+    model_version = Column(String, default="civicfix_yolov8n_candidate1")
+    validation_version = Column(String, default="unified_v1")
+    notes = Column(Text, nullable=True)
+    outcome = Column(String, nullable=True)
+    correction_source = Column(String, nullable=True)
+    audit_metadata = Column(Text, nullable=True)
 
 
 # ---------------- Password hashing & JWT helpers ----------------
@@ -1406,22 +1433,15 @@ def get_complaint(complaint_id: str, db: Session = Depends(get_db)):
 
 @app.post("/complaints", response_model=Complaint)
 def create_complaint(complaint: ComplaintCreate, db: Session = Depends(get_db)):
-    new_id = f"CFX-2026-{str(uuid.uuid4())[:6].upper()}"
-    new_complaint = ComplaintDB(
-        id=new_id,
-        category=complaint.category,
-        severity="High",  # Later: this will come from the real AI model
-        status="Submitted",
-        location=complaint.location,
-        latitude=complaint.latitude,
-        longitude=complaint.longitude,
-        road_damage_score=85,  # Placeholder until AI scoring is wired in
-        reported_at=datetime.utcnow(),
+    """
+    Guarded legacy complaint endpoint. Direct creation without image validation
+    is rejected in Phase 7C to prevent backend bypass.
+    """
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Direct complaint creation without visual evidence is disabled. Use /complaints/check-and-create with an image.",
     )
-    db.add(new_complaint)
-    db.commit()
-    db.refresh(new_complaint)
-    return to_response(new_complaint, db)
+
 
 
 @app.get("/nearby-roads")
@@ -1733,6 +1753,7 @@ async def check_and_create_complaint(
     latitude: float = Form(...),
     longitude: float = Form(...),
     location: str = Form(...),
+    user_description: Optional[str] = Form(None),
     db: Session = Depends(get_db),
     current_user: Optional[UserDB] = Depends(get_current_user_optional),
 ):
@@ -1816,18 +1837,148 @@ async def check_and_create_complaint(
                 "complaint": to_response(existing, db),
             }
 
+    # ------------------------------------------------------------
+    # PHASE 7G/7H/7I: ROLLOUT / CANARY / SHADOW VALIDATION ROUTER
+    # ------------------------------------------------------------
+    request_id = f"{file.filename or 'image'}_{str(new_hash)[:8]}_{int(time.time() * 1000)}"
+    route_to_unified = rollout_manager.should_route_to_unified(request_id)
+
+    if route_to_unified:
+        from ai.unified_validator import validate_civic_report, UnifiedDecisionState
+        val_result = await asyncio.to_thread(
+            validate_civic_report,
+            image_bytes=image_bytes,
+            selected_category=category,
+            user_description=user_description,
+        )
+        if not val_result.valid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Visual verification failed ({val_result.decision.value}): {val_result.reason}",
+            )
+        canonical_category = val_result.normalized_selected_category
+        authoritative_severity = val_result.severity
+        authoritative_damage_score = min(val_result.road_damage_score, max(20, road_damage_score)) if val_result.road_damage_score > 0 else 0
+    else:
+        # ------------------------------------------------------------
+        # PHASE 7C: SERVER-SIDE AI VISUAL VALIDATION ENFORCEMENT (LEGACY)
+        # ------------------------------------------------------------
+        from ai.validation_service import validate_civic_image, ValidationDecisionState
+
+        legacy_start = time.perf_counter()
+        val_result = await asyncio.to_thread(
+            validate_civic_image,
+            image_bytes=image_bytes,
+            selected_category=category,
+        )
+        legacy_latency_ms = (time.perf_counter() - legacy_start) * 1000.0
+
+        # Run non-blocking shadow evaluation if shadow mode is enabled
+        if rollout_manager.is_shadow_enabled():
+            def _run_shadow_worker():
+                try:
+                    from ai.unified_validator import validate_civic_report
+                    u_start = time.perf_counter()
+                    u_result = validate_civic_report(
+                        image_bytes=image_bytes,
+                        selected_category=category,
+                        user_text=user_description,
+                    )
+                    u_latency_ms = (time.perf_counter() - u_start) * 1000.0
+                    agreement = (val_result.valid == u_result.valid)
+                    disagreement_reason = None
+                    if not agreement:
+                        disagreement_reason = f"Legacy valid={val_result.valid} ({val_result.decision.value}) vs Unified valid={u_result.valid} ({u_result.decision.value})"
+                    rec = ShadowRecord(
+                        timestamp=time.time(),
+                        request_id=request_id,
+                        selected_category=category,
+                        legacy_valid=val_result.valid,
+                        legacy_decision=val_result.decision.value,
+                        legacy_detected_categories=val_result.detected_categories,
+                        unified_valid=u_result.valid,
+                        unified_decision=u_result.decision.value,
+                        unified_detected_categories=u_result.detected_categories,
+                        agreement=agreement,
+                        disagreement_reason=disagreement_reason,
+                        llm_used=u_result.reasoning_used,
+                        llm_decision=u_result.decision.value if u_result.reasoning_used else None,
+                        legacy_latency_ms=round(legacy_latency_ms, 2),
+                        unified_latency_ms=round(u_latency_ms, 2),
+                    )
+                    rollout_manager.record_shadow(rec)
+                except Exception as shadow_err:
+                    logger.warning(f"Shadow evaluation encountered an error: {shadow_err}")
+
+            import threading
+            t = threading.Thread(target=_run_shadow_worker, daemon=True)
+            t.start()
+
+        if val_result.decision == ValidationDecisionState.INVALID_IMAGE:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Uploaded file must be a valid image: {val_result.reason}",
+            )
+
+        if val_result.decision == ValidationDecisionState.CATEGORY_MISMATCH:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Visual verification failed: Image does not match selected category '{category}'. "
+                    f"Detected: {', '.join(val_result.detected_categories)}. {val_result.reason}"
+                ),
+            )
+
+        if val_result.decision in (
+            ValidationDecisionState.NO_DETECTION,
+            ValidationDecisionState.LOW_CONFIDENCE,
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Visual verification failed: {val_result.reason}. "
+                    "Please upload a clear photo showing the civic issue."
+                ),
+            )
+
+        # Server-authoritative category canonicalization
+        canonical_category = val_result.normalized_selected_category
+
+        # Server-authoritative severity and road damage score validation/bounding
+        # (Prevents direct API clients from claiming arbitrary severity / road_damage_score)
+        if val_result.best_detection is not None:
+            detection_conf = val_result.best_detection.confidence
+            # Provisional server-side damage score based on model confidence
+            server_calculated_score = int(min(100, max(20, round(detection_conf * 100))))
+            # Client-claimed score cannot arbitrarily exceed server-grounded score
+            authoritative_damage_score = min(server_calculated_score, max(20, road_damage_score))
+
+            # Authoritative severity derived from score
+            if authoritative_damage_score > 75:
+                authoritative_severity = "High"
+            elif authoritative_damage_score > 50:
+                authoritative_severity = "Medium"
+            else:
+                authoritative_severity = "Low"
+        else:
+            # For DEFERRED_TO_LANGUAGE_REASONING (Other Civic Issue)
+            authoritative_damage_score = 0
+            authoritative_severity = (
+                severity if severity in ["Low", "Medium", "High"] else "Not analyzed"
+            )
+
     # No duplicate found — create a fresh complaint
     new_id = f"CFX-2026-{str(uuid.uuid4())[:6].upper()}"
     image_storage_path = store_complaint_image(image_bytes, file.filename or "image.jpg", file.content_type)
     new_complaint = ComplaintDB(
         id=new_id,
-        category=category,
-        severity=severity,
+        category=canonical_category,
+        severity=authoritative_severity,
         status="Submitted",
         location=location,
         latitude=latitude,
         longitude=longitude,
-        road_damage_score=road_damage_score,
+        road_damage_score=authoritative_damage_score,
         image_hash=str(new_hash),
         image_storage_path=image_storage_path,
         corroboration_count=0,
@@ -1837,6 +1988,39 @@ async def check_and_create_complaint(
     db.add(new_complaint)
     db.commit()
     db.refresh(new_complaint)
+
+    # Phase 8A: Check if complaint qualifies for human review queue or audit sampling
+    try:
+        from ai.review_service import create_review_candidate, should_audit_sample
+        from ai.dataset_pipeline import extract_feature_vector
+        needs_review = getattr(val_result, "needs_human_review", False)
+        dec_val = getattr(val_result.decision, "value", str(val_result.decision)) if hasattr(val_result, "decision") else ""
+        is_ambiguous = (dec_val == "AMBIGUOUS")
+        if needs_review or is_ambiguous or should_audit_sample():
+            review_reason = "NEEDS_HUMAN_REVIEW" if needs_review else ("AMBIGUOUS_VISION" if is_ambiguous else "AUDIT_SAMPLE")
+            dets_list = getattr(val_result, "detections", None) or []
+            feat_dict = extract_feature_vector(
+                detections=dets_list,
+                complaint_dict={
+                    "description": user_description or "",
+                    "road_damage_score": authoritative_damage_score,
+                    "corroboration_count": 0,
+                    "category_match": getattr(val_result, "category_matches", True),
+                },
+                reported_at=new_complaint.reported_at,
+            )
+            create_review_candidate(
+                db=db,
+                complaint_id=new_complaint.id,
+                reason=review_reason,
+                ai_category=canonical_category,
+                ai_severity=authoritative_severity,
+                ai_confidence=getattr(val_result, "confidence", 0.0),
+                ai_reasoning_decision=dec_val,
+                ai_feature_snapshot=feat_dict,
+            )
+    except Exception as review_err:
+        logger.warning("Failed to create review candidate safely: %s", review_err)
 
     return {
         "duplicate": False,
@@ -2219,7 +2403,7 @@ async def detect_pothole(file: UploadFile = File(...)):
     }
 
 
-# ---------------- Gemini Multimodal Category Validation ----------------
+# ---------------- Local Category Validation (Candidate 1 YOLO) ----------------
 
 ALLOWED_CIVIC_CATEGORIES = [
     "Pothole / Road Damage",
@@ -2241,35 +2425,6 @@ CATEGORY_ID_TO_TITLE = {
     "traffic_signal": "Traffic Light / Signal",
     "other": "Other Civic Issue",
 }
-
-GEMINI_VALIDATION_SYSTEM_PROMPT = (
-    "You are a professional civic infrastructure inspection AI. "
-    "Your goal is to inspect the submitted image and accurately classify the primary civic issue "
-    "present in the photo into EXACTLY ONE of the allowed category strings.\n\n"
-    "Allowed Categories:\n"
-    "1. \"Pothole / Road Damage\": Accept genuine potholes, road cracks, damaged asphalt or pavement, broken road edges. "
-    "Reject garbage heaps, street lights, traffic signals, pure water leaks without road fracture.\n"
-    "2. \"Garbage / Waste\": Accept visible garbage dumps, overflowing trash bins, scattered plastic or roadside waste heaps. "
-    "Reject road damage, street lights, traffic signals, water leaks.\n"
-    "3. \"Street Light\": Accept street lights, lamp posts, street light illumination fixtures, or damaged street light poles. "
-    "Reject traffic signals, potholes, garbage.\n"
-    "4. \"Water Leakage\": Accept visible municipal pipe leaks, burst water pipelines, clean/potable water gushing from street pipes or infrastructure. "
-    "Reject rain puddles, drainage overflow, potholes, garbage.\n"
-    "5. \"Waterlogging / Drainage\": Accept flooded roads/streets from rain, blocked or overflowing storm drains/gutters, standing street floodwater. "
-    "Reject clean burst pipes without drainage failure, dry road potholes, garbage.\n"
-    "6. \"Traffic Light / Signal\": Accept vehicular traffic signals and intersection lights, broken or malfunctioning signal heads. "
-    "Reject street illumination lamps, street signs, potholes, garbage.\n"
-    "7. \"Other Civic Issue\": Accept other genuine public civic or municipal infrastructure problems (e.g. fallen tree blocking road, damaged public bench, open manhole, broken sidewalk). "
-    "Reject non-civic content (selfies, animals, private interiors, documents, food, random objects).\n"
-    "8. \"Unclear / Unsupported\": Return this if the image is too blurry, too dark, non-civic, or cannot be reliably identified as any civic issue.\n\n"
-    "Rules:\n"
-    "- Judge ONLY the visual evidence in the image.\n"
-    "- Set 'matched' to true if the image depicts the user's selected category (or if user selected 'Other Civic Issue' and a genuine civic issue is visible).\n"
-    "- Set 'matched' to false if the image shows a different category or is 'Unclear / Unsupported'.\n"
-    "- 'detected_category' MUST be strictly one of the 8 allowed category names verbatim.\n"
-    "- 'confidence' must be between 0.0 and 1.0 indicating visual classification certainty.\n"
-    "- 'reason' must be a concise, objective 1-2 sentence description of what is seen in the image."
-)
 
 
 class AIProviderError(Exception):
@@ -2359,330 +2514,55 @@ def sanitize_and_validate_ai_response(parsed_result: dict, normalized_selected: 
     }
 
 
-def _call_gemini_category_validation_raw(
-    base64_data: str,
-    actual_mime: str,
-    normalized_selected: str,
-    api_key: str,
-    model: str,
-) -> dict:
+def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
     """
-    Raw call to Gemini Multimodal API with 22s timeout.
-    Raises AIProviderError on failure.
+    Validates civic category deterministically using Phase 6B Candidate 1 YOLOv8n visual evidence.
+    Zero external AI calls (zero external network dependency).
+    Produces a 100% backward-compatible payload matching CategoryValidationResponse.
     """
-    clean_model = model.replace("models/", "").strip() or "gemini-2.5-flash"
-    gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+    from ai.validation_service import validate_civic_image, ValidationDecisionState
 
-    payload = {
-        "system_instruction": {
-            "parts": [{"text": GEMINI_VALIDATION_SYSTEM_PROMPT}]
-        },
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "text": f'User selected category: "{normalized_selected}".\nInspect the image and output the structured JSON category validation.'
-                    },
-                    {
-                        "inline_data": {
-                            "mime_type": actual_mime,
-                            "data": base64_data,
-                        }
-                    },
-                ],
-            }
-        ],
-        "generationConfig": {
-            "response_mime_type": "application/json",
-            "temperature": 0.1,
-            "response_schema": {
-                "type": "OBJECT",
-                "properties": {
-                    "matched": {"type": "BOOLEAN"},
-                    "detected_category": {
-                        "type": "STRING",
-                        "enum": ALLOWED_CIVIC_CATEGORIES,
-                    },
-                    "confidence": {"type": "NUMBER"},
-                    "reason": {"type": "STRING"},
-                },
-                "required": ["matched", "detected_category", "confidence", "reason"],
-            },
-        },
-    }
-
-    try:
-        response = requests.post(
-            gemini_url,
-            json=payload,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key,
-            },
-            timeout=22,
-        )
-    except requests.Timeout as exc:
-        raise AIProviderError(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Gemini request timed out after 22s",
-            is_timeout=True,
-        ) from exc
-    except requests.RequestException as exc:
-        raise AIProviderError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Gemini request failed: {type(exc).__name__}",
-            is_network=True,
-        ) from exc
-
-    if response.status_code != 200:
-        if response.status_code == 429:
-            raise AIProviderError(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Gemini rate limit exceeded",
-                is_rate_limit=True,
-            )
-        raise AIProviderError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Gemini returned HTTP {response.status_code}",
-        )
-
-    try:
-        resp_json = response.json()
-        candidates = resp_json.get("candidates") or []
-        if not candidates:
-            raise ValueError("No candidates returned from Gemini")
-
-        first_cand = candidates[0]
-        content_parts = first_cand.get("content", {}).get("parts", [])
-        if not content_parts:
-            raise ValueError("No content parts in Gemini response candidate")
-
-        text_content = content_parts[0].get("text", "").strip()
-        return _extract_json_from_text(text_content)
-    except Exception as exc:
-        raise AIProviderError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to parse Gemini response: {exc}",
-        ) from exc
-
-
-def _call_groq_category_validation_raw(
-    base64_data: str,
-    actual_mime: str,
-    normalized_selected: str,
-    api_key: str,
-    model: str,
-) -> dict:
-    """
-    Raw call to Groq Chat Completions API with 15s timeout and Qwen vision model.
-    Raises AIProviderError on failure.
-    """
-    groq_url = "https://api.groq.com/openai/v1/chat/completions"
-    clean_model = model.strip() or "qwen/qwen3.8-27b"
-
-    payload = {
-        "model": clean_model,
-        "messages": [
-            {
-                "role": "system",
-                "content": GEMINI_VALIDATION_SYSTEM_PROMPT,
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "text",
-                        "text": (
-                            f'User selected category: "{normalized_selected}".\n'
-                            "Inspect the image and output the structured JSON category validation with keys: "
-                            '"matched", "detected_category", "confidence", "reason".'
-                        ),
-                    },
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:{actual_mime};base64,{base64_data}",
-                        },
-                    },
-                ],
-            },
-        ],
-        "response_format": {"type": "json_object"},
-        "temperature": 0.1,
-    }
-
-    try:
-        response = requests.post(
-            groq_url,
-            json=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            timeout=15,
-        )
-    except requests.Timeout as exc:
-        raise AIProviderError(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Groq request timed out after 15s",
-            is_timeout=True,
-        ) from exc
-    except requests.RequestException as exc:
-        raise AIProviderError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Groq request failed: {type(exc).__name__}",
-            is_network=True,
-        ) from exc
-
-    if response.status_code != 200:
-        if response.status_code == 429:
-            raise AIProviderError(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Groq rate limit exceeded",
-                is_rate_limit=True,
-            )
-        raise AIProviderError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Groq returned HTTP {response.status_code}",
-        )
-
-    try:
-        resp_json = response.json()
-        choices = resp_json.get("choices") or []
-        if not choices:
-            raise ValueError("No choices returned from Groq")
-
-        msg_content = choices[0].get("message", {}).get("content", "").strip()
-        if not msg_content:
-            raise ValueError("Empty message content in Groq response")
-
-        return _extract_json_from_text(msg_content)
-    except Exception as exc:
-        raise AIProviderError(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to parse Groq response: {exc}",
-        ) from exc
-
-
-def call_gemini_category_validation(image_bytes: bytes, mime_type: str, selected_category: str) -> dict:
-    """
-    Validates civic category with Gemini Multimodal Vision API as primary,
-    and seamlessly falls back to Groq + Qwen if Gemini experiences 429 rate limit,
-    timeout, or temporary upstream error.
-    Does NOT leak API keys in logs or responses.
-    """
-    _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-    if os.path.exists(_env_path):
-        load_dotenv(dotenv_path=_env_path, override=False)
-
-    gemini_key = (os.getenv("GEMINI_API_KEY", "") or GEMINI_API_KEY).strip()
-    gemini_model = (os.getenv("GEMINI_MODEL", "") or GEMINI_MODEL).strip() or "gemini-2.5-flash"
-    groq_key = (os.getenv("GROQ_API_KEY", "") or GROQ_API_KEY).strip()
-    groq_model = (os.getenv("GROQ_MODEL", "") or GROQ_MODEL).strip() or "qwen/qwen3.8-27b"
-
-    if not gemini_key and not groq_key:
-        logger.error("Neither GEMINI_API_KEY nor GROQ_API_KEY is configured in backend environment")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Category validation service is not configured on the backend.",
-        )
-
-    # Normalize category title if an ID was sent
-    normalized_selected = CATEGORY_ID_TO_TITLE.get(selected_category.lower(), selected_category)
-
-    # Process and downscale image in memory with PIL
-    base64_data, actual_mime = preprocess_image_for_ai(image_bytes, mime_type)
-
-    t_total = time.time()
-    gemini_failure = None
-    if gemini_key:
-        logger.info("GEMINI START")
-        t_gemini = time.time()
-        try:
-            raw_result = _call_gemini_category_validation_raw(
-                base64_data=base64_data,
-                actual_mime=actual_mime,
-                normalized_selected=normalized_selected,
-                api_key=gemini_key,
-                model=gemini_model,
-            )
-            elapsed_gemini = time.time() - t_gemini
-            logger.info("GEMINI SUCCESS: %.3f sec", elapsed_gemini)
-            logger.info("TOTAL: %.3f sec", time.time() - t_total)
-            # Gemini primary succeeded -> return immediately; NEVER call Groq
-            return sanitize_and_validate_ai_response(raw_result, normalized_selected)
-        except Exception as exc:
-            elapsed_gemini = time.time() - t_gemini
-            gemini_failure = exc
-            logger.warning(
-                "GEMINI ERROR: %.3f sec (%s: %s). Falling back to Groq...",
-                elapsed_gemini,
-                type(exc).__name__,
-                str(exc)[:200],
-            )
-    else:
-        gemini_failure = AIProviderError(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GEMINI_API_KEY is not set in backend environment",
-        )
-        logger.warning("GEMINI_API_KEY is not set. Falling back to Groq...")
-
-    # Groq fallback
-    groq_failure = None
-    if groq_key:
-        logger.info("GROQ FALLBACK START")
-        t_groq = time.time()
-        try:
-            logger.info("Invoking Groq (%s) category validation fallback...", groq_model)
-            raw_result = _call_groq_category_validation_raw(
-                base64_data=base64_data,
-                actual_mime=actual_mime,
-                normalized_selected=normalized_selected,
-                api_key=groq_key,
-                model=groq_model,
-            )
-            elapsed_groq = time.time() - t_groq
-            logger.info("GROQ SUCCESS: %.3f sec", elapsed_groq)
-            logger.info("TOTAL: %.3f sec", time.time() - t_total)
-            return sanitize_and_validate_ai_response(raw_result, normalized_selected)
-        except Exception as exc:
-            elapsed_groq = time.time() - t_groq
-            groq_failure = exc
-            logger.warning(
-                "GROQ ERROR: %.3f sec (%s: %s)",
-                elapsed_groq,
-                type(exc).__name__,
-                str(exc)[:200],
-            )
-    else:
-        groq_failure = AIProviderError(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="GROQ_API_KEY is not set in backend environment",
-        )
-        logger.warning("GROQ_API_KEY is not set.")
-
-    logger.info("TOTAL: %.3f sec (both providers failed)", time.time() - t_total)
-
-    # Both providers failed — return existing clean user-facing error contract
-    if (isinstance(gemini_failure, AIProviderError) and gemini_failure.is_timeout) or \
-       (isinstance(groq_failure, AIProviderError) and groq_failure.is_timeout):
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Category validation service timed out. Please try again.",
-        )
-
-    if (isinstance(gemini_failure, AIProviderError) and gemini_failure.is_rate_limit) or \
-       (isinstance(groq_failure, AIProviderError) and groq_failure.is_rate_limit):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="AI validation rate limit exceeded. Please wait a moment and try again.",
-        )
-
-    raise HTTPException(
-        status_code=status.HTTP_502_BAD_GATEWAY,
-        detail="Category validation service is temporarily unavailable. Please try again.",
+    val_result = validate_civic_image(
+        image_bytes=image_bytes,
+        selected_category=selected_category,
     )
+
+    if val_result.decision == ValidationDecisionState.VALID:
+        return {
+            "matched": True,
+            "detected_category": val_result.normalized_selected_category,
+            "confidence": round(val_result.confidence, 3),
+            "reason": val_result.reason,
+        }
+    elif val_result.decision == ValidationDecisionState.CATEGORY_MISMATCH:
+        detected = (
+            val_result.detected_categories[0]
+            if val_result.detected_categories
+            else "Unclear / Unsupported"
+        )
+        return {
+            "matched": False,
+            "detected_category": detected,
+            "confidence": round(val_result.confidence, 3),
+            "reason": val_result.reason,
+        }
+    elif val_result.decision == ValidationDecisionState.DEFERRED_TO_LANGUAGE_REASONING:
+        # 'Other Civic Issue' or non-concrete category:
+        # Accepted as provisional Other Civic Issue for municipal review
+        return {
+            "matched": True,
+            "detected_category": "Other Civic Issue",
+            "confidence": 0.85,
+            "reason": "Accepted as Other Civic Issue for municipal review.",
+        }
+    else:
+        # NO_DETECTION, LOW_CONFIDENCE, INVALID_IMAGE
+        return {
+            "matched": False,
+            "detected_category": "Unclear / Unsupported",
+            "confidence": round(val_result.confidence, 3) if val_result.confidence else 0.0,
+            "reason": val_result.reason,
+        }
 
 
 class CategoryValidationResponse(BaseModel):
@@ -2698,19 +2578,47 @@ async def validate_category(
     selected_category: str = Form(...),
 ):
     """
-    Real Gemini Multimodal Vision API Category Validation endpoint.
-    Takes an uploaded image and the user's selected category, sends the image
-    to Gemini with strict prompt and JSON schema, and validates whether the
-    image matches the selected civic category.
+    Local Category Validation endpoint powered by CivicFix Candidate 1 YOLOv8n.
+    Validates whether the image matches the selected civic category locally with ZERO external AI dependencies.
     """
     image_bytes = await file.read()
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
 
-    mime_type = file.content_type or "image/jpeg"
     return await asyncio.to_thread(
-        call_gemini_category_validation,
+        validate_category_local,
         image_bytes=image_bytes,
-        mime_type=mime_type,
         selected_category=selected_category,
     )
+
+
+# ---------------- Phase 7B Isolated Candidate 1 Inference Router ----------------
+try:
+    from ai.candidate1_adapter import internal_ai_router
+    app.include_router(internal_ai_router)
+    logger.info("Mounted Phase 7B Candidate 1 isolated internal router at /ai/internal/candidate1")
+except Exception as exc:
+    logger.warning("Failed to mount Phase 7B Candidate 1 internal router: %s", exc)
+
+# ---------------- Phase 7E Isolated Language Reasoning Router ----------------
+try:
+    from ai.reasoning_router import reasoning_router
+    app.include_router(reasoning_router)
+    logger.info("Mounted Phase 7E isolated language reasoning router at /ai/internal/reason")
+except Exception as exc:
+    logger.warning("Failed to mount Phase 7E reasoning router: %s", exc)
+
+# ---------------- Phase 8A Human Review Router ----------------
+try:
+    from routers.review_router import review_router
+    app.include_router(review_router)
+    logger.info("Mounted Phase 8A Human Review router at /reviews")
+except Exception as exc:
+    logger.warning("Failed to mount Phase 8A review router: %s", exc)
+
+
+# ---------------- Phase 7G/7H/7I Rollout Diagnostic Endpoint ----------------
+@app.get("/ai/rollout/status")
+async def get_ai_rollout_status():
+    """Diagnostic endpoint returning current AI rollout state, canary parameters, and shadow metrics."""
+    return rollout_manager.get_status_dict()

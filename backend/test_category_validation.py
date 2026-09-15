@@ -4,6 +4,7 @@ import io
 import json
 from PIL import Image
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 # Set dummy DB url if needed for test environment import
 import os
@@ -12,13 +13,14 @@ os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-12345678901234567890")
 
 import main
 from main import (
-    call_gemini_category_validation,
+    app,
+    validate_category_local,
     preprocess_image_for_ai,
     _extract_json_from_text,
     sanitize_and_validate_ai_response,
-    AIProviderError,
     ALLOWED_CIVIC_CATEGORIES,
 )
+from ai.validation_service import ValidationDecisionState
 
 
 class TestCategoryValidation(unittest.TestCase):
@@ -29,6 +31,7 @@ class TestCategoryValidation(unittest.TestCase):
         img.save(buf, format="JPEG")
         self.sample_image_bytes = buf.getvalue()
         self.sample_mime = "image/jpeg"
+        self.client = TestClient(app)
 
     def test_image_preprocessing_downscales_to_1024(self):
         """Verify image preprocessing retains aspect ratio within 1024x1024."""
@@ -40,7 +43,7 @@ class TestCategoryValidation(unittest.TestCase):
         """Verify JSON parsing handles raw and markdown code blocks."""
         plain = '{"matched": true, "detected_category": "Pothole / Road Damage", "confidence": 0.95, "reason": "Road defect"}'
         fenced = '```json\n{"matched": true, "detected_category": "Pothole / Road Damage", "confidence": 0.95, "reason": "Road defect"}\n```'
-        
+
         parsed_plain = _extract_json_from_text(plain)
         parsed_fenced = _extract_json_from_text(fenced)
 
@@ -64,200 +67,132 @@ class TestCategoryValidation(unittest.TestCase):
         self.assertFalse(mismatch_result["matched"])
         self.assertEqual(mismatch_result["detected_category"], "Garbage / Waste")
 
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_gemini_success_matched_true_never_calls_groq(self, mock_gemini, mock_groq):
-        """Gemini success with match -> returns immediately, Groq is NEVER called."""
-        mock_gemini.return_value = {
-            "matched": True,
-            "detected_category": "Pothole / Road Damage",
-            "confidence": 0.96,
-            "reason": "Visible severe road pothole.",
-        }
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_match(self, mock_validate):
+        """Candidate 1 YOLO match -> matched=True with normalized category."""
+        mock_res = MagicMock()
+        mock_res.valid = True
+        mock_res.decision = ValidationDecisionState.VALID
+        mock_res.normalized_selected_category = "Pothole / Road Damage"
+        mock_res.detected_categories = ["Pothole / Road Damage"]
+        mock_res.confidence = 0.92
+        mock_res.reason = "Verified matching detection for Pothole / Road Damage"
+        mock_validate.return_value = mock_res
 
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            result = call_gemini_category_validation(
-                image_bytes=self.sample_image_bytes,
-                mime_type=self.sample_mime,
-                selected_category="pothole",
-            )
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="pothole",
+        )
 
         self.assertTrue(result["matched"])
         self.assertEqual(result["detected_category"], "Pothole / Road Damage")
-        self.assertEqual(result["confidence"], 0.96)
-        mock_gemini.assert_called_once()
-        mock_groq.assert_not_called()
+        self.assertEqual(result["confidence"], 0.92)
+        self.assertIn("Verified matching detection", result["reason"])
 
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_gemini_success_matched_false_never_calls_groq(self, mock_gemini, mock_groq):
-        """Gemini success with mismatch (matched=False) -> returns immediately, Groq is NEVER called."""
-        mock_gemini.return_value = {
-            "matched": False,
-            "detected_category": "Garbage / Waste",
-            "confidence": 0.92,
-            "reason": "Overflowing dumpster and trash.",
-        }
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_mismatch(self, mock_validate):
+        """Candidate 1 YOLO mismatch -> matched=False with detected category."""
+        mock_res = MagicMock()
+        mock_res.valid = False
+        mock_res.decision = ValidationDecisionState.CATEGORY_MISMATCH
+        mock_res.normalized_selected_category = "Pothole / Road Damage"
+        mock_res.detected_categories = ["Garbage / Waste"]
+        mock_res.confidence = 0.89
+        mock_res.reason = "Image depicts Garbage / Waste, not Pothole / Road Damage"
+        mock_validate.return_value = mock_res
 
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            result = call_gemini_category_validation(
-                image_bytes=self.sample_image_bytes,
-                mime_type=self.sample_mime,
-                selected_category="pothole",
-            )
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="pothole",
+        )
 
         self.assertFalse(result["matched"])
         self.assertEqual(result["detected_category"], "Garbage / Waste")
-        mock_gemini.assert_called_once()
-        mock_groq.assert_not_called()
+        self.assertEqual(result["confidence"], 0.89)
 
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_gemini_429_triggers_groq_fallback(self, mock_gemini, mock_groq):
-        """Gemini 429 rate limit -> invokes Groq once and succeeds."""
-        mock_gemini.side_effect = AIProviderError(
-            status_code=429,
-            detail="Gemini rate limit exceeded",
-            is_rate_limit=True,
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_other_civic_issue(self, mock_validate):
+        """Other Civic Issue -> matched=True, provisional category."""
+        mock_res = MagicMock()
+        mock_res.valid = True
+        mock_res.decision = ValidationDecisionState.DEFERRED_TO_LANGUAGE_REASONING
+        mock_res.normalized_selected_category = "Other Civic Issue"
+        mock_res.detected_categories = []
+        mock_res.confidence = 0.85
+        mock_res.reason = "Other Civic Issue accepted for municipal review"
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Other Civic Issue",
         )
-        mock_groq.return_value = {
-            "matched": True,
-            "detected_category": "Street Light",
-            "confidence": 0.89,
-            "reason": "Street lamp pole with damaged light head.",
-        }
-
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            result = call_gemini_category_validation(
-                image_bytes=self.sample_image_bytes,
-                mime_type=self.sample_mime,
-                selected_category="street_light",
-            )
 
         self.assertTrue(result["matched"])
-        self.assertEqual(result["detected_category"], "Street Light")
-        mock_gemini.assert_called_once()
-        mock_groq.assert_called_once()
+        self.assertEqual(result["detected_category"], "Other Civic Issue")
+        self.assertEqual(result["confidence"], 0.85)
 
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_gemini_timeout_triggers_groq_fallback(self, mock_gemini, mock_groq):
-        """Gemini timeout -> invokes Groq once and succeeds."""
-        mock_gemini.side_effect = AIProviderError(
-            status_code=504,
-            detail="Gemini request timed out after 22s",
-            is_timeout=True,
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_no_detection(self, mock_validate):
+        """No detection -> matched=False, Unclear / Unsupported."""
+        mock_res = MagicMock()
+        mock_res.valid = False
+        mock_res.decision = ValidationDecisionState.NO_DETECTION
+        mock_res.normalized_selected_category = "Pothole / Road Damage"
+        mock_res.detected_categories = []
+        mock_res.confidence = 0.0
+        mock_res.reason = "No qualifying civic issues detected"
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="pothole",
         )
-        mock_groq.return_value = {
+
+        self.assertFalse(result["matched"])
+        self.assertEqual(result["detected_category"], "Unclear / Unsupported")
+        self.assertEqual(result["confidence"], 0.0)
+
+    @patch("requests.post")
+    def test_zero_external_network_calls_during_validation(self, mock_post):
+        """Verify validation executes entirely locally with ZERO external requests.post calls."""
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Other Civic Issue",
+        )
+        self.assertTrue(result["matched"])
+        mock_post.assert_not_called()
+
+    def test_validate_category_endpoint_empty_file_returns_400(self):
+        """HTTP POST /validate-category returns 400 Bad Request when image file is empty."""
+        response = self.client.post(
+            "/validate-category",
+            data={"selected_category": "Pothole / Road Damage"},
+            files={"file": ("empty.jpg", b"", "image/jpeg")},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Uploaded image file is empty", response.json()["detail"])
+
+    @patch("main.validate_category_local")
+    def test_validate_category_endpoint_success(self, mock_validate):
+        """HTTP POST /validate-category returns 200 OK and conforms to CategoryValidationResponse."""
+        mock_validate.return_value = {
             "matched": True,
-            "detected_category": "Water Leakage",
-            "confidence": 0.93,
-            "reason": "Water pipeline burst gushing onto pavement.",
+            "detected_category": "Pothole / Road Damage",
+            "confidence": 0.94,
+            "reason": "Clear pothole detected",
         }
 
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            result = call_gemini_category_validation(
-                image_bytes=self.sample_image_bytes,
-                mime_type=self.sample_mime,
-                selected_category="water_leakage",
-            )
-
-        self.assertTrue(result["matched"])
-        self.assertEqual(result["detected_category"], "Water Leakage")
-        mock_gemini.assert_called_once()
-        mock_groq.assert_called_once()
-
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_gemini_upstream_failure_triggers_groq_fallback(self, mock_gemini, mock_groq):
-        """Gemini 502/500/network error -> invokes Groq once and succeeds."""
-        mock_gemini.side_effect = AIProviderError(
-            status_code=502,
-            detail="Gemini connection failed",
-            is_network=True,
+        response = self.client.post(
+            "/validate-category",
+            data={"selected_category": "Pothole / Road Damage"},
+            files={"file": ("road.jpg", self.sample_image_bytes, "image/jpeg")},
         )
-        mock_groq.return_value = {
-            "matched": True,
-            "detected_category": "Traffic Light / Signal",
-            "confidence": 0.97,
-            "reason": "Broken vehicular traffic signal.",
-        }
-
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            result = call_gemini_category_validation(
-                image_bytes=self.sample_image_bytes,
-                mime_type=self.sample_mime,
-                selected_category="traffic_signal",
-            )
-
-        self.assertTrue(result["matched"])
-        self.assertEqual(result["detected_category"], "Traffic Light / Signal")
-        mock_gemini.assert_called_once()
-        mock_groq.assert_called_once()
-
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_both_providers_fail_returns_clean_error(self, mock_gemini, mock_groq):
-        """Both providers encounter 429 rate limits -> returns clean 429 HTTPException."""
-        mock_gemini.side_effect = AIProviderError(
-            status_code=429,
-            detail="Gemini rate limit exceeded",
-            is_rate_limit=True,
-        )
-        mock_groq.side_effect = AIProviderError(
-            status_code=429,
-            detail="Groq rate limit exceeded",
-            is_rate_limit=True,
-        )
-
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            with self.assertRaises(HTTPException) as ctx:
-                call_gemini_category_validation(
-                    image_bytes=self.sample_image_bytes,
-                    mime_type=self.sample_mime,
-                    selected_category="pothole",
-                )
-
-        self.assertEqual(ctx.exception.status_code, 429)
-        self.assertIn("rate limit exceeded", ctx.exception.detail)
-
-    @patch("main._call_groq_category_validation_raw")
-    @patch("main._call_gemini_category_validation_raw")
-    def test_both_providers_timeout_returns_504(self, mock_gemini, mock_groq):
-        """Both providers time out -> returns clean 504 Gateway Timeout HTTPException."""
-        mock_gemini.side_effect = AIProviderError(
-            status_code=504,
-            detail="Gemini timed out",
-            is_timeout=True,
-        )
-        mock_groq.side_effect = AIProviderError(
-            status_code=504,
-            detail="Groq timed out",
-            is_timeout=True,
-        )
-
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-gemini-key", "GROQ_API_KEY": "dummy-groq-key"}):
-            with self.assertRaises(HTTPException) as ctx:
-                call_gemini_category_validation(
-                    image_bytes=self.sample_image_bytes,
-                    mime_type=self.sample_mime,
-                    selected_category="pothole",
-                )
-
-        self.assertEqual(ctx.exception.status_code, 504)
-        self.assertIn("timed out", ctx.exception.detail)
-
-    def test_no_keys_configured_returns_503(self):
-        """Neither API key is set -> returns clean 503 Service Unavailable HTTPException."""
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""}):
-            with patch.object(main, "GEMINI_API_KEY", ""), patch.object(main, "GROQ_API_KEY", ""):
-                with self.assertRaises(HTTPException) as ctx:
-                    call_gemini_category_validation(
-                        image_bytes=self.sample_image_bytes,
-                        mime_type=self.sample_mime,
-                        selected_category="pothole",
-                    )
-        self.assertEqual(ctx.exception.status_code, 503)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["matched"])
+        self.assertEqual(data["detected_category"], "Pothole / Road Damage")
+        self.assertEqual(data["confidence"], 0.94)
+        self.assertEqual(data["reason"], "Clear pothole detected")
 
     def test_detect_pothole_with_boxes_variable_scope(self):
         """Verify detect_pothole calculates scores without image scope NameError when potholes are detected."""

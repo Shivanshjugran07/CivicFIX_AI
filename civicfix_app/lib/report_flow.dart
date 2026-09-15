@@ -720,6 +720,8 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
       final picked = await ImagePicker().pickImage(
         source: source,
         imageQuality: 85,
+        maxWidth: 1024,
+        maxHeight: 1024,
       );
       if (picked == null) return;
 
@@ -836,6 +838,7 @@ class _PhotoStepScreenState extends State<_PhotoStepScreen> {
         _AIProcessingStepScreen(
           category: widget.category,
           imageFile: _imageFile!,
+          imageBytes: _imageBytes,
         ),
       ),
     );
@@ -2536,7 +2539,7 @@ class CategoryValidator {
     'pothole': PotholeCategoryDetector(),
   };
 
-  /// Optional delegate for Gemini category validation (allows unit/integration tests to mock/override API responses).
+  /// Optional delegate for category validation (allows unit/integration tests to mock/override API responses).
   static Future<Map<String, dynamic>> Function({
     required XFile imageFile,
     required String selectedCategory,
@@ -2554,29 +2557,33 @@ class CategoryValidator {
     categoryValidatorOverride = null;
   }
 
-  /// Validates the uploaded photo against the selected civic category using real Gemini category validation
+  /// Validates the uploaded photo against the selected civic category using local AI category validation
   /// and YOLO pothole detection for pothole metrics.
   static Future<CategoryValidationResult> validate({
     required CivicCategory selectedCategory,
     required XFile imageFile,
+    Uint8List? preLoadedBytes,
     void Function(String statusMessage)? onProgress,
   }) async {
     final totalStopwatch = Stopwatch()..start();
 
-    // Stage 1: Image preparation (Optimized downscale in memory once)
+    // Stage 1: Image preparation (Optimized in memory once)
     final prepStopwatch = Stopwatch()..start();
     onProgress?.call('Preparing image...');
-    final optimizedBytes = await ApiService.optimizeImageBytes(imageFile);
+    final optimizedBytes = await ApiService.optimizeImageBytes(
+      imageFile,
+      preLoadedBytes: preLoadedBytes,
+    );
     final prepMs = prepStopwatch.elapsedMilliseconds;
     debugPrint('[AI] image preparation: $prepMs ms');
 
     // 1. Other Civic Issue: Flexible category.
     if (selectedCategory.id == 'other') {
       onProgress?.call('Connecting to AI...');
-      final geminiStopwatch = Stopwatch()..start();
+      final validationStopwatch = Stopwatch()..start();
       try {
         onProgress?.call('Validating issue category...');
-        final geminiResult = categoryValidatorOverride != null
+        final validationResult = categoryValidatorOverride != null
             ? await categoryValidatorOverride!(
                 imageFile: imageFile,
                 selectedCategory: selectedCategory.title,
@@ -2587,16 +2594,16 @@ class CategoryValidator {
                 preOptimizedBytes: optimizedBytes,
               );
 
-        final geminiMs = geminiStopwatch.elapsedMilliseconds;
-        debugPrint('[AI] Gemini validation: $geminiMs ms');
+        final validationMs = validationStopwatch.elapsedMilliseconds;
+        debugPrint('[AI] Category validation: $validationMs ms');
 
         final processStopwatch = Stopwatch()..start();
         onProgress?.call('Finalizing result...');
 
-        final bool matched = geminiResult['matched'] as bool? ?? false;
+        final bool matched = validationResult['matched'] as bool? ?? false;
         final String detectedCat =
-            geminiResult['detected_category'] as String? ?? 'Other Civic Issue';
-        final String? reason = geminiResult['reason'] as String?;
+            validationResult['detected_category'] as String? ?? 'Other Civic Issue';
+        final String? reason = validationResult['reason'] as String?;
 
         final processMs = processStopwatch.elapsedMilliseconds;
         debugPrint('[AI] result processing: $processMs ms');
@@ -2620,7 +2627,7 @@ class CategoryValidator {
     }
 
     // 2. Pothole / Road Damage:
-    // Requires Gemini validation to verify that it is NOT garbage / street light / etc.
+    // Requires category validation to verify that it is NOT garbage / street light / etc.
     // AND YOLO for genuine severity, confidence, and Road Damage score.
     // Dispatched concurrently via Future.wait to remove sequential waiting.
     if (selectedCategory.id == 'pothole') {
@@ -2628,8 +2635,8 @@ class CategoryValidator {
       final potholeDetector =
           _detectors['pothole'] ?? PotholeCategoryDetector();
 
-      final geminiStopwatch = Stopwatch()..start();
-      final geminiFuture = (categoryValidatorOverride != null
+      final validationStopwatch = Stopwatch()..start();
+      final validationFuture = (categoryValidatorOverride != null
           ? categoryValidatorOverride!(
               imageFile: imageFile,
               selectedCategory: selectedCategory.title,
@@ -2647,15 +2654,15 @@ class CategoryValidator {
 
       onProgress?.call('Validating category & analyzing road damage...');
 
-      Map<String, dynamic> geminiResult;
+      Map<String, dynamic> validationResult;
       DetectionOutput? output;
 
       try {
-        final results = await Future.wait([geminiFuture, yoloFuture]);
-        geminiResult = results[0] as Map<String, dynamic>;
+        final results = await Future.wait([validationFuture, yoloFuture]);
+        validationResult = results[0] as Map<String, dynamic>;
         output = results[1] as DetectionOutput?;
 
-        debugPrint('[AI] Gemini validation: ${geminiStopwatch.elapsedMilliseconds} ms');
+        debugPrint('[AI] Category validation: ${validationStopwatch.elapsedMilliseconds} ms');
         debugPrint('[AI] YOLO detection: ${yoloStopwatch.elapsedMilliseconds} ms');
       } on CategoryValidationException {
         rethrow;
@@ -2670,19 +2677,19 @@ class CategoryValidator {
       final processStopwatch = Stopwatch()..start();
       onProgress?.call('Finalizing detection...');
 
-      final bool geminiMatched = geminiResult['matched'] as bool? ?? false;
-      final String geminiDetected =
-          geminiResult['detected_category'] as String? ?? 'Unclear / Unsupported';
-      final String? geminiReason = geminiResult['reason'] as String?;
+      final bool validationMatched = validationResult['matched'] as bool? ?? false;
+      final String validationDetected =
+          validationResult['detected_category'] as String? ?? 'Unclear / Unsupported';
+      final String? validationReason = validationResult['reason'] as String?;
 
       debugPrint('[AI] result processing: ${processStopwatch.elapsedMilliseconds} ms');
       debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
 
-      if (!geminiMatched || geminiDetected != 'Pothole / Road Damage') {
+      if (!validationMatched || validationDetected != 'Pothole / Road Damage') {
         return CategoryValidationResult.mismatch(
-          detectedCategoryTitle: geminiDetected,
-          message: geminiReason ??
-              'This image appears to show $geminiDetected, not ${selectedCategory.title}.',
+          detectedCategoryTitle: validationDetected,
+          message: validationReason ??
+              'This image appears to show $validationDetected, not ${selectedCategory.title}.',
         );
       }
 
@@ -2703,11 +2710,11 @@ class CategoryValidator {
 
     // 3. For other categories (Garbage / Waste, Street Light, Water Leakage, Waterlogging / Drainage, Traffic Light / Signal):
     onProgress?.call('Connecting to AI...');
-    final geminiStopwatch = Stopwatch()..start();
-    Map<String, dynamic> geminiResult;
+    final validationStopwatch = Stopwatch()..start();
+    Map<String, dynamic> validationResult;
     try {
       onProgress?.call('Validating ${selectedCategory.title}...');
-      geminiResult = categoryValidatorOverride != null
+      validationResult = categoryValidatorOverride != null
           ? await categoryValidatorOverride!(
               imageFile: imageFile,
               selectedCategory: selectedCategory.title,
@@ -2717,7 +2724,7 @@ class CategoryValidator {
               selectedCategory: selectedCategory.title,
               preOptimizedBytes: optimizedBytes,
             );
-      debugPrint('[AI] Gemini validation: ${geminiStopwatch.elapsedMilliseconds} ms');
+      debugPrint('[AI] Category validation: ${validationStopwatch.elapsedMilliseconds} ms');
       onProgress?.call('Finalizing verification...');
     } on CategoryValidationException {
       rethrow;
@@ -2728,19 +2735,19 @@ class CategoryValidator {
     }
 
     final processStopwatch = Stopwatch()..start();
-    final bool geminiMatched = geminiResult['matched'] as bool? ?? false;
-    final String geminiDetected =
-        geminiResult['detected_category'] as String? ?? 'Unclear / Unsupported';
-    final String? geminiReason = geminiResult['reason'] as String?;
+    final bool validationMatched = validationResult['matched'] as bool? ?? false;
+    final String validationDetected =
+        validationResult['detected_category'] as String? ?? 'Unclear / Unsupported';
+    final String? validationReason = validationResult['reason'] as String?;
 
     debugPrint('[AI] result processing: ${processStopwatch.elapsedMilliseconds} ms');
     debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
 
-    if (!geminiMatched) {
+    if (!validationMatched) {
       return CategoryValidationResult.mismatch(
-        detectedCategoryTitle: geminiDetected,
-        message: geminiReason ??
-            'This image appears to show $geminiDetected, not ${selectedCategory.title}.',
+        detectedCategoryTitle: validationDetected,
+        message: validationReason ??
+            'This image appears to show $validationDetected, not ${selectedCategory.title}.',
       );
     }
 
@@ -2751,10 +2758,12 @@ class CategoryValidator {
 class _AIProcessingStepScreen extends StatefulWidget {
   final CivicCategory category;
   final XFile imageFile;
+  final Uint8List? imageBytes;
 
   const _AIProcessingStepScreen({
     required this.category,
     required this.imageFile,
+    this.imageBytes,
   });
 
   @override
@@ -2795,7 +2804,10 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
       duration: const Duration(milliseconds: 500),
     );
 
-    _loadImageBytes();
+    _imageBytes = widget.imageBytes;
+    if (_imageBytes == null) {
+      _loadImageBytes();
+    }
     _run();
   }
 
@@ -2813,6 +2825,7 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
       final validation = await CategoryValidator.validate(
         selectedCategory: widget.category,
         imageFile: widget.imageFile,
+        preLoadedBytes: _imageBytes,
         onProgress: (status) {
           if (mounted) setState(() => _statusText = status);
         },
@@ -4364,8 +4377,10 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
 
                         // Quick Edit Actions Bar
                         const SizedBox(height: 16),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.center,
                           children: [
                             TextButton.icon(
                               onPressed: _changeCategory,
@@ -4513,7 +4528,9 @@ class _ComplaintSuccessStepScreenState
     final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
     final cardColor = isDark ? AppDarkColors.surface : Colors.white;
     final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
-    final successColor = isDark ? AppDarkColors.success : kPrimaryGreen;
+    final successColor = widget.duplicate
+        ? (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7))
+        : (isDark ? AppDarkColors.success : kPrimaryGreen);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -4543,7 +4560,7 @@ class _ComplaintSuccessStepScreenState
                     children: [
                       const SizedBox(height: 10),
 
-                      // Elastic Success Checkmark Animation
+                      // Elastic Success / Corroboration Icon Animation
                       ScaleTransition(
                         scale: CurvedAnimation(
                           parent: _animController,
@@ -4559,26 +4576,18 @@ class _ComplaintSuccessStepScreenState
                               color: successColor,
                               width: 2.5,
                             ),
-                            boxShadow: isDark
-                                ? [
-                                    BoxShadow(
-                                      color: successColor.withValues(alpha: 0.35),
-                                      blurRadius: 20,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ]
-                                : [
-                                    const BoxShadow(
-                                      color: Color(0x281B7A3E),
-                                      blurRadius: 18,
-                                      offset: Offset(0, 4),
-                                    ),
-                                  ],
+                            boxShadow: [
+                              BoxShadow(
+                                color: successColor.withValues(alpha: 0.35),
+                                blurRadius: 20,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
                           ),
                           child: Icon(
-                            Icons.check_rounded,
+                            widget.duplicate ? Icons.verified_outlined : Icons.check_rounded,
                             color: successColor,
-                            size: 46,
+                            size: 44,
                           ),
                         ),
                       ),
@@ -4596,7 +4605,7 @@ class _ComplaintSuccessStepScreenState
                       const SizedBox(height: 6),
                       Text(
                         widget.duplicate
-                            ? 'A similar report was already registered nearby. Your submission has corroborated this issue in the civic database.'
+                            ? 'A similar report was already registered nearby. Your submission has corroborated this issue in the civic database rather than creating a duplicate entry.'
                             : 'Thank you for helping improve your city.',
                         style: TextStyle(
                           fontSize: 13.5,
@@ -4627,7 +4636,7 @@ class _ComplaintSuccessStepScreenState
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  'Complaint ID',
+                                  widget.duplicate ? 'Existing Complaint ID' : 'Complaint ID',
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     color: subColor,
@@ -4637,15 +4646,15 @@ class _ComplaintSuccessStepScreenState
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: (isDark ? AppDarkColors.success : kPrimaryGreen).withValues(alpha: 0.16),
+                                    color: successColor.withValues(alpha: 0.16),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    'Submitted',
+                                    widget.duplicate ? 'Corroborated' : 'Submitted',
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
-                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                      color: successColor,
                                     ),
                                   ),
                                 ),
@@ -4684,7 +4693,7 @@ class _ComplaintSuccessStepScreenState
                 child: Column(
                   children: [
                     _primaryButton(
-                      label: 'Track Complaint',
+                      label: widget.duplicate ? 'View Existing Report' : 'Track Complaint',
                       enabled: widget.complaintId.isNotEmpty,
                       onPressed: () {
                         Navigator.of(context).push(
