@@ -10,7 +10,11 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    conn = op.get_bind()
+    inspector = sa.inspect(conn)
+    tables = inspector.get_table_names()
+    if "complaint_ai_reviews" not in tables:
+        op.create_table(
         "complaint_ai_reviews",
         sa.Column("id", sa.String(), primary_key=True, nullable=False),
         sa.Column("complaint_id", sa.String(), nullable=False, index=True),
