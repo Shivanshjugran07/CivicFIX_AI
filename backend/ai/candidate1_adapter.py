@@ -195,13 +195,15 @@ class Candidate1InferenceService:
         infer_device = target_device or self.device
         t_inf_start = time.perf_counter()
         with self._infer_lock:
-            results = self.model.predict(
-                pil_img,
-                conf=conf_threshold,
-                device=infer_device,
-                verbose=False,
-            )
+            with torch.inference_mode():
+                results = self.model.predict(
+                    pil_img,
+                    conf=conf_threshold,
+                    device=infer_device,
+                    verbose=False,
+                )
         t_inf_end = time.perf_counter()
+
         inference_ms = (t_inf_end - t_inf_start) * 1000.0
 
         # ---------------- Stage 3: Postprocessing ----------------

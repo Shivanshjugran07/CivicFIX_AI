@@ -15,9 +15,10 @@ from typing import Optional
 
 # Prevent CPU thread oversubscription on containerized cloud runners
 try:
-    torch.set_num_threads(2)
+    torch.set_num_threads(1)
 except Exception:
     pass
+
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status, BackgroundTasks
@@ -941,9 +942,34 @@ def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optio
         return None
 
 
-# ---------------- Load the trained YOLO pothole detection model ----------------
+# ---------------- Load the trained YOLO pothole detection model (Lazy Loaded) ----------------
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "best.pt")
-yolo_model = YOLO(MODEL_PATH)
+
+
+class _LazyYOLO:
+    """Lazy model wrapper to prevent loading duplicate YOLO weights on startup."""
+    def __init__(self, model_path: str):
+        self.model_path = model_path
+        self._model = None
+
+    def _ensure_loaded(self):
+        if self._model is None:
+            self._model = YOLO(self.model_path)
+        return self._model
+
+    def predict(self, *args, **kwargs):
+        return self._ensure_loaded().predict(*args, **kwargs)
+
+    @property
+    def names(self):
+        return self._ensure_loaded().names
+
+    def __getattr__(self, name):
+        return getattr(self._ensure_loaded(), name)
+
+
+yolo_model = _LazyYOLO(MODEL_PATH)
+
 
 
 # ---------------- FastAPI app ----------------
