@@ -198,9 +198,11 @@ class Candidate1InferenceService:
             with torch.inference_mode():
                 results = self.model.predict(
                     pil_img,
+                    imgsz=640,
                     conf=conf_threshold,
                     device=infer_device,
                     verbose=False,
+                    max_det=20,
                 )
         t_inf_end = time.perf_counter()
 

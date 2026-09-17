@@ -16,6 +16,7 @@ from typing import Optional
 # Prevent CPU thread oversubscription on containerized cloud runners
 try:
     torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
 except Exception:
     pass
 
@@ -1200,6 +1201,23 @@ async def lifespan(_: FastAPI):
     if SEED_DEMO_DATA:
         seed_data()
     promote_initial_admin()
+
+    # Pre-warm Candidate 1 YOLO model on container boot to prevent cold-start latency
+    try:
+        from ai.candidate1_adapter import Candidate1InferenceService
+        import numpy as np
+        svc = Candidate1InferenceService.get_instance()
+        svc.model.predict(
+            np.zeros((640, 640, 3), dtype=np.uint8),
+            imgsz=640,
+            conf=0.25,
+            verbose=False,
+            device="cpu",
+        )
+        logger.info("Candidate 1 YOLO model pre-warmed successfully.")
+    except Exception as exc:
+        logger.warning("Candidate 1 pre-warm skipped or failed: %s", exc)
+
     yield
     engine.dispose()
 
