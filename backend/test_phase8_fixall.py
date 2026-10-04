@@ -242,14 +242,14 @@ class TestPhase8CompleteHardening(unittest.TestCase):
             MockUser(),
             is_valid=True,
             final_category="Pothole / Road Damage",
-            final_severity="Critical",
+            final_severity="High",
             road_damage_score=92.0,
         )
 
         synced = self.db.query(ComplaintDB).filter(ComplaintDB.id == "CMP-IMMUTABLE-001").first()
         # Mutated:
         self.assertEqual(synced.category, "Pothole / Road Damage")
-        self.assertEqual(synced.severity, "Critical")
+        self.assertEqual(synced.severity, "High")
         self.assertEqual(synced.road_damage_score, 92)
         # Strictly preserved:
         self.assertEqual(synced.latitude, 12.9716)

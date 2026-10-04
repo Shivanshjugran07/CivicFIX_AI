@@ -501,7 +501,7 @@ class TestUnifiedValidatorPipeline(unittest.TestCase):
     # 10. SECURITY & ANTI-BYPASS (4 Tests)
     # =========================================================================
     def test_33_client_severity_inflation_prevented(self):
-        # Client claims 'Critical' or 'High' on low-confidence detection
+        # Client claims 'High' on low-confidence detection
         low_conf_response = Candidate1DetectionResponse(
             detected=True,
             primary_class="pothole",

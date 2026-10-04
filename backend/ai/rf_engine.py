@@ -10,7 +10,9 @@ import os
 import json
 import pickle
 import logging
+import threading
 from enum import Enum
+
 from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime
 
@@ -42,6 +44,9 @@ class CivicFixRFEngine:
     Combines visual detection geometry, class identity, and complaint context.
     """
 
+    _instance: Optional["CivicFixRFEngine"] = None
+    _lock = threading.Lock()
+
     def __init__(self, model_path: Optional[str] = None):
         self.model_path = model_path
         self.model = None
@@ -51,15 +56,34 @@ class CivicFixRFEngine:
         self.model_schema_version = MODEL_SCHEMA_VERSION
         self.state = RFModelState.NOT_REACHED
         self.training_metadata: Dict[str, Any] = {}
-        self.classes_ = ["Low", "Medium", "High", "Critical"]
+        self.classes_ = ["Low", "Medium", "High"]
 
         if model_path and os.path.exists(model_path):
             self.load(model_path)
 
+    @classmethod
+    def get_instance(cls, model_path: Optional[str] = None) -> "CivicFixRFEngine":
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = cls(model_path=model_path)
+        return cls._instance
+
+    @classmethod
+    def reset_instance(cls) -> None:
+        with cls._lock:
+            cls._instance = None
+
     def is_ready(self) -> bool:
         return self.model is not None and self.state in (RFModelState.TRAINED, RFModelState.SHADOW, RFModelState.ACTIVE)
 
-    def train(self, samples: List[Dict[str, Any]], labels: List[str]) -> Dict[str, Any]:
+    def train(
+        self,
+        samples: List[Dict[str, Any]],
+        labels: List[str],
+        n_splits: int = 5,
+        test_size: float = 0.20,
+    ) -> Dict[str, Any]:
         """
         Trains the Random Forest on real verified human labels.
         STRICT SAFETY RULE: Refuses to train if sample count is under MIN_VERIFIED_SAMPLES.
@@ -73,10 +97,42 @@ class CivicFixRFEngine:
 
         from sklearn.ensemble import RandomForestClassifier
         from sklearn.calibration import CalibratedClassifierCV
+        from sklearn.model_selection import StratifiedKFold, train_test_split
+        from sklearn.metrics import (
+            accuracy_score,
+            precision_score,
+            recall_score,
+            f1_score,
+            confusion_matrix,
+        )
+        from collections import Counter
         import numpy as np
 
-        X = np.array([[s[f] for f in self.feature_names] for s in samples])
+        class_counts = Counter(labels)
+        X = np.array([[float(s.get(f, 0.0)) for f in self.feature_names] for s in samples], dtype=np.float32)
         y = np.array(labels)
+
+        X_train, X_test, y_train, y_test = train_test_split(
+            X, y, test_size=test_size, random_state=42, stratify=y
+        )
+
+        # Cross-validation
+        k_splits = max(2, min(n_splits, min(class_counts.values())))
+        skf = StratifiedKFold(n_splits=k_splits, shuffle=True, random_state=42)
+        cv_scores = []
+        for train_idx, val_idx in skf.split(X_train, y_train):
+            cv_rf = RandomForestClassifier(
+                n_estimators=100,
+                max_depth=6,
+                min_samples_split=5,
+                min_samples_leaf=2,
+                class_weight="balanced",
+                random_state=42,
+                n_jobs=1,
+            )
+            cv_rf.fit(X_train[train_idx], y_train[train_idx])
+            val_preds = cv_rf.predict(X_train[val_idx])
+            cv_scores.append(accuracy_score(y_train[val_idx], val_preds))
 
         rf = RandomForestClassifier(
             n_estimators=100,
@@ -85,17 +141,25 @@ class CivicFixRFEngine:
             min_samples_leaf=2,
             class_weight="balanced",
             random_state=42,
-            n_jobs=-1,
+            n_jobs=1,
         )
-        rf.fit(X, y)
+        rf.fit(X_train, y_train)
 
         calibrated = CalibratedClassifierCV(estimator=rf, method="sigmoid", cv=3)
-        calibrated.fit(X, y)
+        calibrated.fit(X_train, y_train)
 
         self.model = rf
         self.calibrated_model = calibrated
         self.state = RFModelState.TRAINED
         self.classes_ = list(rf.classes_)
+
+        y_pred = calibrated.predict(X_test)
+        acc = float(accuracy_score(y_test, y_pred))
+        prec_macro = float(precision_score(y_test, y_pred, average="macro", zero_division=0))
+        rec_macro = float(recall_score(y_test, y_pred, average="macro", zero_division=0))
+        f1_macro = float(f1_score(y_test, y_pred, average="macro", zero_division=0))
+        f1_weighted = float(f1_score(y_test, y_pred, average="weighted", zero_division=0))
+        cm = confusion_matrix(y_test, y_pred, labels=self.classes_).tolist()
 
         importances = {
             f: round(float(imp), 4)
@@ -107,11 +171,23 @@ class CivicFixRFEngine:
             "feature_schema_version": self.feature_schema_version,
             "trained_at": datetime.utcnow().isoformat(),
             "sample_count": len(samples),
+            "train_samples": len(X_train),
+            "test_samples": len(X_test),
             "n_features": len(self.feature_names),
             "classes": self.classes_,
+            "cv_accuracy_mean": round(float(np.mean(cv_scores)), 4) if cv_scores else 0.0,
+            "test_metrics": {
+                "accuracy": round(acc, 4),
+                "precision_macro": round(prec_macro, 4),
+                "recall_macro": round(rec_macro, 4),
+                "f1_macro": round(f1_macro, 4),
+                "f1_weighted": round(f1_weighted, 4),
+                "confusion_matrix": cm,
+            },
             "feature_importances": importances,
         }
         return self.training_metadata
+
 
     def predict(
         self,
@@ -155,13 +231,13 @@ class CivicFixRFEngine:
 
         if score >= 75.0 or (high_sev > 0 and score >= 60.0):
             label = "High"
-            probs = {"Low": 0.05, "Medium": 0.20, "High": 0.70, "Critical": 0.05}
+            probs = {"Low": 0.05, "Medium": 0.20, "High": 0.75}
         elif score >= 40.0:
             label = "Medium"
-            probs = {"Low": 0.20, "Medium": 0.65, "High": 0.15, "Critical": 0.00}
+            probs = {"Low": 0.20, "Medium": 0.65, "High": 0.15}
         else:
             label = "Low"
-            probs = {"Low": 0.75, "Medium": 0.20, "High": 0.05, "Critical": 0.00}
+            probs = {"Low": 0.75, "Medium": 0.20, "High": 0.05}
 
         return label, round(max_conf, 4), probs
 

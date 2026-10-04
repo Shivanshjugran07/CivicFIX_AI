@@ -172,6 +172,17 @@ class TestCategoryValidation(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Uploaded image file is empty", response.json()["detail"])
 
+    def test_validate_category_endpoint_oversized_file_returns_413(self):
+        """HTTP POST /validate-category returns 413 Payload Too Large when image file exceeds 3 MB."""
+        oversized_bytes = b"X" * (3 * 1024 * 1024 + 1)
+        response = self.client.post(
+            "/validate-category",
+            data={"selected_category": "Pothole / Road Damage"},
+            files={"file": ("huge.jpg", oversized_bytes, "image/jpeg")},
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("Image too large. Please use a smaller image.", response.json()["detail"])
+
     @patch("main.validate_category_local")
     def test_validate_category_endpoint_success(self, mock_validate):
         """HTTP POST /validate-category returns 200 OK and conforms to CategoryValidationResponse."""

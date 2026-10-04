@@ -41,7 +41,9 @@ def require_reviewer_user(
 class ReviewResolutionRequest(BaseModel):
     is_valid: bool = Field(..., description="Whether this report represents a genuine civic defect")
     final_category: Optional[str] = Field(None, description="Human verified civic category (required if is_valid=True)")
-    final_severity: Optional[str] = Field(None, description="Human verified severity: Low, Medium, High, Critical (required if is_valid=True)")
+    final_severity: Optional[str] = Field(None, description="Human verified severity: Low, Medium, High (required if is_valid=True)")
+    final_priority: Optional[str] = Field(None, description="Human verified priority: Low, Medium, High")
+    human_review_required: Optional[bool] = Field(None, description="Whether this complaint genuinely required human review (True/False)")
     road_damage_score: Optional[float] = Field(None, ge=0.0, le=100.0, description="Optional verified road damage severity score (0-100)")
     human_confidence: Optional[float] = Field(1.0, ge=0.0, le=1.0)
     notes: Optional[str] = Field(None, max_length=1000, description="Reviewer notes / rationale")
@@ -58,10 +60,20 @@ class ReviewEscalationRequest(BaseModel):
 class ReviewAdjudicationRequest(BaseModel):
     final_category: str = Field(..., description="Authoritative category selected by administrator")
     final_severity: str = Field(..., description="Authoritative severity selected by administrator")
+    final_priority: Optional[str] = Field(None, description="Authoritative priority: Low, Medium, High")
     notes: str = Field(..., min_length=5, max_length=1000, description="Arbitration notes and justification")
 
 
 def _serialize_review(r: Any) -> Dict[str, Any]:
+    citizen_desc = None
+    if getattr(r, "audit_metadata", None):
+        try:
+            meta = json.loads(r.audit_metadata) if isinstance(r.audit_metadata, str) else r.audit_metadata
+            if isinstance(meta, dict):
+                citizen_desc = meta.get("user_description")
+        except Exception:
+            pass
+
     return {
         "id": r.id,
         "complaint_id": r.complaint_id,
@@ -76,6 +88,8 @@ def _serialize_review(r: Any) -> Dict[str, Any]:
         "final_category": r.final_category,
         "ai_severity": r.ai_severity,
         "final_severity": r.final_severity,
+        "final_priority": getattr(r, "final_priority", None),
+        "human_review_required": getattr(r, "human_review_required", None),
         "ai_confidence": r.ai_confidence,
         "human_confidence": r.human_confidence,
         "ai_reasoning_decision": r.ai_reasoning_decision,
@@ -83,7 +97,9 @@ def _serialize_review(r: Any) -> Dict[str, Any]:
         "model_version": r.model_version,
         "notes": r.notes,
         "outcome": r.outcome,
+        "citizen_description": citizen_desc,
     }
+
 
 
 @review_router.get("")
@@ -196,6 +212,8 @@ def resolve_review_endpoint(
             reason=payload.reason,
             outcome=payload.outcome,
             final_decision=payload.final_decision,
+            final_priority=payload.final_priority,
+            human_review_required=payload.human_review_required,
         )
         return _serialize_review(updated)
     except ValueError as exc:
@@ -242,6 +260,57 @@ def adjudicate_review_endpoint(
             final_severity=payload.final_severity,
             notes=payload.notes,
         )
+        if payload.final_priority:
+            updated.final_priority = payload.final_priority
+            db.commit()
+            db.refresh(updated)
         return _serialize_review(updated)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@review_router.get("/export/ml-dataset")
+def export_ml_dataset(
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Exports verified human labels and pre-computed inference feature snapshots
+    for offline training of Random Forest, XGBoost, and Logistic Regression.
+    """
+    import json
+    from main import ComplaintAIReviewDB
+    from ai.dataset_pipeline import is_genuine_training_review
+
+    reviews = (
+        db.query(ComplaintAIReviewDB)
+        .filter(
+            ComplaintAIReviewDB.status == "RESOLVED",
+            ComplaintAIReviewDB.final_decision == "VALID",
+        )
+        .all()
+    )
+
+    records = []
+    for r in reviews:
+        if not is_genuine_training_review(r, db):
+            continue
+        feats = json.loads(r.ai_feature_snapshot) if r.ai_feature_snapshot else {}
+        records.append({
+            "complaint_id": r.complaint_id,
+            "review_id": r.id,
+            "final_category": r.final_category,
+            "final_severity": r.final_severity,
+            "final_priority": r.final_priority,
+            "human_review_required": r.human_review_required,
+            "features": feats,
+            "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+            "reviewer_id": r.reviewer_id,
+        })
+
+    return {
+        "status": "success",
+        "total_verified_records": len(records),
+        "records": records,
+    }
+

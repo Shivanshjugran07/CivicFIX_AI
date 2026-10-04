@@ -20,8 +20,10 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger("civicfix.ai.review")
 
-VALID_SEVERITIES = {"Low", "Medium", "High", "Critical"}
+VALID_SEVERITIES = {"Low", "Medium", "High"}
+VALID_PRIORITIES = {"Low", "Medium", "High"}
 VALID_DECISIONS = {"VALID", "INVALID", "NEEDS_MORE_INFO", "DUPLICATE"}
+
 
 # Global creation lock for in-process thread safety
 _review_creation_lock = threading.Lock()
@@ -214,14 +216,17 @@ def resolve_review(
     reason: Optional[str] = None,
     outcome: Optional[str] = None,
     final_decision: Optional[str] = None,
+    final_priority: Optional[str] = None,
+    human_review_required: Optional[bool] = None,
 ) -> Any:
     """
     Submits authorized human ground-truth resolution for a complaint review.
     Enforces strict validation contract:
-    - Valid complaint requires final_category and valid final_severity (Low, Medium, High, Critical).
+    - Valid complaint requires final_category and valid final_severity (Low, Medium, High).
     - Invalid complaint requires notes or reason.
     - Assigned reviewer permission check.
     - Complaint synchronization preserves historical AI fields, GPS, user identity, and duplicate parent.
+    - Records final_priority and human_review_required for ML ground-truth dataset collection.
     """
     from main import ComplaintAIReviewDB, ComplaintDB
     from ai.category_mapping import CANONICAL_APP_CATEGORIES, CATEGORY_ALIAS_MAP, normalize_app_category
@@ -281,6 +286,17 @@ def resolve_review(
         target_status = ReviewStatus.REJECTED.value
         default_outcome = "Rejected as Non-Defect"
 
+    # Optional ML Label Validations
+    if final_priority is not None and final_priority.strip():
+        final_prio_clean = final_priority.strip()
+        if final_prio_clean not in VALID_PRIORITIES:
+            raise ValueError(
+                f"Invalid final_priority '{final_priority}'. Must be one of {sorted(VALID_PRIORITIES)}"
+            )
+        review.final_priority = final_prio_clean
+    if human_review_required is not None:
+        review.human_review_required = bool(human_review_required)
+
     # Update review ticket
     review.status = target_status
     review.reviewer_id = reviewer_id
@@ -293,6 +309,7 @@ def resolve_review(
     review.notes = sanitize_text_notes(notes or reason)
     review.outcome = outcome or default_outcome
     review.correction_source = "municipal_human_review"
+
 
     # Safe complaint synchronization:
     # A reviewer may update category, severity, road_damage_score, and status.

@@ -95,7 +95,7 @@ class RFShadowEvaluator:
 
         correct = 0
         total = min(len(shadow_records), len(human_verified_labels))
-        class_stats = {s: {"correct": 0, "total": 0} for s in ["Low", "Medium", "High", "Critical"]}
+        class_stats = {s: {"correct": 0, "total": 0} for s in ["Low", "Medium", "High"]}
 
         for rec, true_label in zip(shadow_records[:total], human_verified_labels[:total]):
             pred = rec.get("rf_severity")

@@ -200,6 +200,8 @@ class ComplaintAIReviewDB(Base):
     final_category = Column(String, nullable=True)
     ai_severity = Column(String, nullable=False)
     final_severity = Column(String, nullable=True)
+    final_priority = Column(String, nullable=True)
+    human_review_required = Column(Boolean, nullable=True)
     ai_confidence = Column(Float, default=0.0)
     human_confidence = Column(Float, nullable=True)
     ai_reasoning_decision = Column(String, nullable=True)
@@ -211,6 +213,7 @@ class ComplaintAIReviewDB(Base):
     outcome = Column(String, nullable=True)
     correction_source = Column(String, nullable=True)
     audit_metadata = Column(Text, nullable=True)
+
 
 
 # ---------------- Password hashing & JWT helpers ----------------
@@ -1085,6 +1088,7 @@ class UserOut(BaseModel):
     id: str
     name: str
     email: str
+    role: Optional[str] = "citizen"
 
 
 class TokenResponse(BaseModel):
@@ -1132,7 +1136,7 @@ def to_response(
 
 
 def user_to_response(u: UserDB) -> UserOut:
-    return UserOut(id=u.id, name=u.name, email=u.email)
+    return UserOut(id=u.id, name=u.name, email=u.email, role=getattr(u, "role", "citizen") or "citizen")
 
 
 # ---------------- Seed initial data (only runs once, if table is empty) ----------------
@@ -1304,7 +1308,7 @@ def verify_otp(payload: OtpVerify, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
-    token = create_access_token({"sub": user.id})
+    token = create_access_token({"sub": user.id, "role": getattr(user, "role", "citizen")})
     return TokenResponse(access_token=token, user=user_to_response(user))
 
 
@@ -2062,6 +2066,7 @@ async def check_and_create_complaint(
                 ai_confidence=getattr(val_result, "confidence", 0.0),
                 ai_reasoning_decision=dec_val,
                 ai_feature_snapshot=feat_dict,
+                audit_metadata={"user_description": user_description or ""},
             )
     except Exception as review_err:
         logger.warning("Failed to create review candidate safely: %s", review_err)
@@ -2629,6 +2634,13 @@ async def validate_category(
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
 
+    MAX_VALIDATE_IMAGE_BYTES = 3 * 1024 * 1024  # 3 MB safety ceiling for Render 512MB RAM
+    if len(image_bytes) > MAX_VALIDATE_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Image too large. Please use a smaller image.",
+        )
+
     return await asyncio.to_thread(
         validate_category_local,
         image_bytes=image_bytes,
@@ -2661,8 +2673,36 @@ except Exception as exc:
     logger.warning("Failed to mount Phase 8A review router: %s", exc)
 
 
+# ---------------- Final ML Phase: Multi-Model Orchestrator Endpoint ----------------
+@app.post("/ai/internal/multi-model/predict")
+async def multi_model_predict(
+    file: UploadFile = File(...),
+    selected_category: str = Form(...),
+):
+    """
+    Isolated internal diagnostic endpoint executing the unified 4-algorithm ML pipeline:
+    YOLOv8n + Random Forest (Severity) + XGBoost (Priority) + Logistic Regression (Human Review).
+    """
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+
+    MAX_VALIDATE_IMAGE_BYTES = 3 * 1024 * 1024
+    if len(image_bytes) > MAX_VALIDATE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image too large.")
+
+    from ai.multi_model_orchestrator import MultiModelOrchestrator
+    orchestrator = MultiModelOrchestrator.get_instance()
+    return await asyncio.to_thread(
+        orchestrator.orchestrate,
+        image_bytes=image_bytes,
+        selected_category=selected_category,
+    )
+
+
 # ---------------- Phase 7G/7H/7I Rollout Diagnostic Endpoint ----------------
 @app.get("/ai/rollout/status")
 async def get_ai_rollout_status():
+
     """Diagnostic endpoint returning current AI rollout state, canary parameters, and shadow metrics."""
     return rollout_manager.get_status_dict()

@@ -18,7 +18,11 @@ logger = logging.getLogger("civicfix.ai.dataset_pipeline")
 
 MIN_VERIFIED_SAMPLES = 300
 MIN_PER_CLASS = 50
-VALID_SEVERITIES = ["Low", "Medium", "High", "Critical"]
+VALID_SEVERITIES = ["Low", "Medium", "High"]
+VALID_PRIORITIES = ["Low", "Medium", "High"]
+MIN_VERIFIED_PRIORITY_SAMPLES = 300
+MIN_VERIFIED_REVIEW_SAMPLES = 100
+
 
 FEATURE_SCHEMA_VERSION = "v1.0"
 
@@ -183,6 +187,8 @@ def check_feature_leakage(feature_dict: Dict[str, Any]) -> List[str]:
     leakage_fields = [
         "final_severity",
         "final_category",
+        "final_priority",
+        "human_review_required",
         "final_decision",
         "reviewer_id",
         "reviewer_role",
@@ -191,7 +197,10 @@ def check_feature_leakage(feature_dict: Dict[str, Any]) -> List[str]:
         "status",
         "human_confidence",
         "notes",
+        "assigned_department_id",
+        "assigned_officer_id",
     ]
+
     violations = []
     for field in leakage_fields:
         if field in feature_dict:
@@ -366,6 +375,56 @@ def create_leakage_free_splits(
     }
 
 
+def is_genuine_training_review(r: Any, db: Optional[Session] = None) -> bool:
+    """
+    Validates that a resolved review record qualifies as genuine ML training data.
+    Enforces strict data integrity gates:
+    - Excludes synthetic test complaint IDs (e.g. CMP-TEST-ML-001, CMP-TEST-*, TEST-*, SEED-*, MOCK-*)
+    - Excludes automated test reviewer IDs (e.g. test_reviewer_1, test_user, mock_*)
+    - Excludes synthetic corrections (correction_source == 'synthetic_test')
+    - Strictly requires a valid, complete 22-feature JSON snapshot (cannot be None or empty)
+    - Strictly requires valid target classes: final_severity in {'Low', 'Medium', 'High'}
+    - If db is provided and in PostgreSQL, ensures complaint exists in ComplaintDB
+    """
+    if not r:
+        return False
+    cid = getattr(r, "complaint_id", "") or ""
+    # Exclude known synthetic test IDs
+    if cid.upper() in ("CMP-TEST-ML-001",) or cid.upper().startswith(("CMP-TEST-ML", "TEST-", "SEED-", "MOCK-")):
+        return False
+    reviewer = getattr(r, "reviewer_id", "") or ""
+    if reviewer.lower() in ("test_reviewer_1", "test_user", "mock_reviewer") or reviewer.lower().startswith(("test_", "mock_")):
+        return False
+    if getattr(r, "correction_source", "") == "synthetic_test":
+        return False
+    raw_snap = getattr(r, "ai_feature_snapshot", None)
+    if not raw_snap:
+        return False
+    try:
+        feats = json.loads(raw_snap) if isinstance(raw_snap, str) else raw_snap
+        if not isinstance(feats, dict) or not feats:
+            return False
+        # Must contain all 22 feature keys
+        if len(feats) < len(FEATURE_NAMES):
+            return False
+        for f in FEATURE_NAMES:
+            if f not in feats:
+                return False
+    except Exception:
+        return False
+
+    if db is not None:
+        from main import ComplaintDB
+        bind = getattr(db, "bind", None)
+        dialect_name = getattr(bind, "dialect", None).name if bind else ""
+        if dialect_name == "postgresql":
+            complaint = db.query(ComplaintDB).filter(ComplaintDB.id == cid).first()
+            if not complaint:
+                return False
+
+    return True
+
+
 def audit_dataset_readiness(db: Session) -> Dict[str, Any]:
     """
     Audits the current CivicFix database for human-verified severity labels.
@@ -387,10 +446,11 @@ def audit_dataset_readiness(db: Session) -> Dict[str, Any]:
         )
         .all()
     )
+    genuine_resolved = [r for r in resolved_reviews if is_genuine_training_review(r, db)]
 
     # Group by complaint_id to detect disagreements
     reviews_by_complaint = defaultdict(list)
-    for r in resolved_reviews:
+    for r in genuine_resolved:
         reviews_by_complaint[r.complaint_id].append(r)
 
     verified_records = []
@@ -493,3 +553,86 @@ def export_dataset_manifest(db: Session, export_dir: str) -> Dict[str, Any]:
         json.dump(manifest, f, indent=2)
 
     return audit
+
+
+def audit_all_ml_targets(db: Session) -> Dict[str, Any]:
+    """
+    Audits the current CivicFix database for all 3 supervised ML targets:
+    1. Severity (Random Forest): Low / Medium / High
+    2. Priority (XGBoost): Low / Medium / High
+    3. Human Review Required (Logistic Regression): Yes / No
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+    from collections import Counter
+
+    total_complaints = db.query(ComplaintDB).count()
+    total_reviews = db.query(ComplaintAIReviewDB).count()
+
+    resolved_reviews = (
+        db.query(ComplaintAIReviewDB)
+        .filter(
+            ComplaintAIReviewDB.status == "RESOLVED",
+            ComplaintAIReviewDB.final_decision == "VALID",
+        )
+        .all()
+    )
+    genuine_resolved = [r for r in resolved_reviews if is_genuine_training_review(r, db)]
+
+    sev_counts = Counter()
+    prio_counts = Counter()
+    review_req_counts = Counter()
+
+    for r in genuine_resolved:
+        if r.final_severity in VALID_SEVERITIES:
+            sev_counts[r.final_severity] += 1
+        if hasattr(r, "final_priority") and r.final_priority in VALID_PRIORITIES:
+            prio_counts[r.final_priority] += 1
+        if hasattr(r, "human_review_required") and r.human_review_required is not None:
+            review_req_counts["YES" if r.human_review_required else "NO"] += 1
+
+    total_sev = sum(sev_counts.values())
+    total_prio = sum(prio_counts.values())
+    total_review_req = sum(review_req_counts.values())
+
+    return {
+        "total_complaints_in_db": total_complaints,
+        "total_ai_reviews_created": total_reviews,
+        "total_resolved_valid_reviews": len(genuine_resolved),
+        "targets": {
+            "severity": {
+                "total_verified": total_sev,
+                "distribution": dict(sev_counts),
+                "gate_threshold": MIN_VERIFIED_SAMPLES,
+                "min_per_class": MIN_PER_CLASS,
+                "trainable": (
+                    total_sev >= MIN_VERIFIED_SAMPLES
+                    and all(sev_counts.get(c, 0) >= MIN_PER_CLASS for c in ["Low", "Medium", "High"])
+                ),
+                "deficit": max(0, MIN_VERIFIED_SAMPLES - total_sev),
+            },
+            "priority": {
+                "total_verified": total_prio,
+                "distribution": dict(prio_counts),
+                "gate_threshold": MIN_VERIFIED_PRIORITY_SAMPLES,
+                "min_per_class": MIN_PER_CLASS,
+                "trainable": (
+                    total_prio >= MIN_VERIFIED_PRIORITY_SAMPLES
+                    and all(prio_counts.get(c, 0) >= MIN_PER_CLASS for c in ["Low", "Medium", "High"])
+                ),
+                "deficit": max(0, MIN_VERIFIED_PRIORITY_SAMPLES - total_prio),
+            },
+            "human_review_required": {
+                "total_verified": total_review_req,
+                "distribution": dict(review_req_counts),
+                "gate_threshold": MIN_VERIFIED_REVIEW_SAMPLES,
+                "trainable": (
+                    total_review_req >= MIN_VERIFIED_REVIEW_SAMPLES
+                    and review_req_counts.get("YES", 0) >= 20
+                    and review_req_counts.get("NO", 0) >= 20
+                ),
+                "deficit": max(0, MIN_VERIFIED_REVIEW_SAMPLES - total_review_req),
+            },
+        },
+        "audited_at": datetime.utcnow().isoformat(),
+    }
+

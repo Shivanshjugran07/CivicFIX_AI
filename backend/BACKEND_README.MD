@@ -67,3 +67,35 @@ The password reset flow uses the existing SMTP configuration:
 3. `POST /auth/reset-password` with email, reset token, and `new_password`
    changes the bcrypt password hash. Both the OTP and reset token expire after
    10 minutes and are cleared once used.
+
+## Render Free-Tier Keep-Alive & Cold-Start Mitigation
+
+Render Free Tier web services spin down after 15 minutes of inactivity and can take
+50–70 seconds to wake up upon receiving inbound traffic. Because a sleeping container
+cannot wake itself using internal timers or self-ping loops, keep-alive must be
+managed **externally**.
+
+### External Uptime Monitor Configuration
+
+Configure an external monitoring service (e.g., BetterStack, UptimeRobot, Cron-Job.org, or Healthchecks.io) with the following exact parameters:
+
+- **Target URL:** `https://civicfix-ai-weos.onrender.com/health`
+- **HTTP Method:** `GET`
+- **Request Interval:** Every 10 minutes or less (recommended: 5–8 minutes; Render spins down at 15 minutes)
+- **Expected Status Code:** `HTTP 200 OK`
+- **Expected Response Body:** `{"status": "ok", "database": "connected"}`
+- **Request Type:** Lightweight health check
+
+### Strict Keep-Alive Safety Rules
+
+The external monitor MUST:
+1. Send **only** lightweight HTTP GET requests to `/health`.
+2. Target the production HTTPS endpoint (`https://civicfix-ai-weos.onrender.com/health`).
+3. **NEVER** target `/validate-category` or `/detect` for keep-alive pings.
+4. **NEVER** upload images or send multipart POST payloads.
+5. **NEVER** trigger YOLO inference, Qwen, or Random Forest execution.
+6. Treat `HTTP 200 OK` as healthy.
+
+> **Operational Note:** External keep-alive can reduce or prevent normal idle spin-down, but Render Free Tier can still restart instances for other reasons (such as platform maintenance, monthly free-tier compute budget, container memory limits, or redeployments).
+
+
