@@ -36,6 +36,7 @@ flutter:
   assets:
     - assets/images/logo.png
     - assets/images/login_bg.png
+    - assets/sounds/success.wav
 
 flutter_launcher_icons:
   android: true

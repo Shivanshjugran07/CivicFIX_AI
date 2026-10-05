@@ -12,6 +12,7 @@ import 'core/theme/app_shadows.dart';
 import 'core/theme/app_text_styles.dart';
 import 'core/theme/app_icons.dart';
 import 'core/services/permission_service.dart';
+import 'ml_verification_screen.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -4061,6 +4062,12 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
 
       if (!mounted) return;
 
+      // Success feedback UX: haptic pulse + offline chime
+      try {
+        HapticFeedback.lightImpact();
+      } catch (_) {}
+      ApiService.playSuccessSound();
+
       Navigator.of(context).pushReplacement(
         slideFadeRoute(
           _ComplaintSuccessStepScreen(
@@ -4705,6 +4712,62 @@ class _ComplaintSuccessStepScreenState
                       },
                     ),
                     const SizedBox(height: 10),
+                    _Pressable(
+                      onTap: widget.complaintId.isEmpty
+                          ? null
+                          : () {
+                              Navigator.of(context).push(
+                                slideFadeRoute(
+                                  MlVerificationScreen(
+                                    complaintId: widget.complaintId,
+                                    category: widget.draft.category.title,
+                                    location: widget.draft.location,
+                                    description: widget.draft.details,
+                                    imageFile: widget.draft.imageFile,
+                                    confidence: widget.draft.confidence,
+                                    detectedCategory: widget.draft.category.title,
+                                    aiDecision: 'VALIDATED',
+                                    aiReason: 'Visual civic issue detection and category validation completed',
+                                    submittedAt: DateTime.now(),
+                                  ),
+                                ),
+                              );
+                            },
+                      child: Container(
+                        width: double.infinity,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: isDark ? AppDarkColors.surface : Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: brandPrimary.withValues(alpha: 0.6),
+                            width: 1.5,
+                          ),
+                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.fact_check_rounded,
+                              color: brandPrimary,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Verify ML Data',
+                              style: TextStyle(
+                                color: brandPrimary,
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     SizedBox(
                       width: double.infinity,
                       height: 48,
@@ -5158,6 +5221,17 @@ class _TimelineScreenState extends State<TimelineScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            icon: Icon(Icons.fact_check_outlined, color: subColor, size: 20),
+            tooltip: 'Verify ML Data',
+            onPressed: () {
+              Navigator.of(context).push(
+                slideFadeRoute(
+                  MlVerificationScreen(complaintId: widget.complaintId),
+                ),
+              );
+            },
+          ),
           IconButton(
             icon: Icon(Icons.copy_rounded, color: subColor, size: 19),
             tooltip: 'Copy ID',

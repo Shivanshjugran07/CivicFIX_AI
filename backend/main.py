@@ -2045,37 +2045,42 @@ async def check_and_create_complaint(
     db.commit()
     db.refresh(new_complaint)
 
-    # Phase 8A: Check if complaint qualifies for human review queue or audit sampling
+    # Phase 8A: Create review record with feature snapshot for every validated complaint
     try:
         from ai.review_service import create_review_candidate, should_audit_sample
         from ai.dataset_pipeline import extract_feature_vector
         needs_review = getattr(val_result, "needs_human_review", False)
         dec_val = getattr(val_result.decision, "value", str(val_result.decision)) if hasattr(val_result, "decision") else ""
         is_ambiguous = (dec_val == "AMBIGUOUS")
-        if needs_review or is_ambiguous or should_audit_sample():
-            review_reason = "NEEDS_HUMAN_REVIEW" if needs_review else ("AMBIGUOUS_VISION" if is_ambiguous else "AUDIT_SAMPLE")
-            dets_list = getattr(val_result, "detections", None) or []
-            feat_dict = extract_feature_vector(
-                detections=dets_list,
-                complaint_dict={
-                    "description": user_description or "",
-                    "road_damage_score": authoritative_damage_score,
-                    "corroboration_count": 0,
-                    "category_match": getattr(val_result, "category_matches", True),
-                },
-                reported_at=new_complaint.reported_at,
-            )
-            create_review_candidate(
-                db=db,
-                complaint_id=new_complaint.id,
-                reason=review_reason,
-                ai_category=canonical_category,
-                ai_severity=authoritative_severity,
-                ai_confidence=getattr(val_result, "confidence", 0.0),
-                ai_reasoning_decision=dec_val,
-                ai_feature_snapshot=feat_dict,
-                audit_metadata={"user_description": user_description or ""},
-            )
+        is_sampled = should_audit_sample()
+        review_reason = (
+            "NEEDS_HUMAN_REVIEW" if needs_review
+            else ("AMBIGUOUS_VISION" if is_ambiguous
+                  else ("AUDIT_SAMPLE" if is_sampled
+                        else "VALIDATED_SUBMISSION"))
+        )
+        dets_list = getattr(val_result, "detections", None) or []
+        feat_dict = extract_feature_vector(
+            detections=dets_list,
+            complaint_dict={
+                "description": user_description or "",
+                "road_damage_score": authoritative_damage_score,
+                "corroboration_count": 0,
+                "category_match": getattr(val_result, "category_matches", True),
+            },
+            reported_at=new_complaint.reported_at,
+        )
+        create_review_candidate(
+            db=db,
+            complaint_id=new_complaint.id,
+            reason=review_reason,
+            ai_category=canonical_category,
+            ai_severity=authoritative_severity,
+            ai_confidence=getattr(val_result, "confidence", 0.0),
+            ai_reasoning_decision=dec_val or "VALIDATED",
+            ai_feature_snapshot=feat_dict,
+            audit_metadata={"user_description": user_description or ""},
+        )
     except Exception as review_err:
         logger.warning("Failed to create review candidate safely: %s", review_err)
 

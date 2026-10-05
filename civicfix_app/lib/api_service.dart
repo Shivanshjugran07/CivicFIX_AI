@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:image/image.dart' as img;
+import 'package:audioplayers/audioplayers.dart';
 
 // NEW: Distinct exception types per stage/failure-kind, so the UI layer
 // can tell a slow-but-working server apart from a genuine failure, and
@@ -40,14 +42,24 @@ class AppUser {
   final String id;
   final String name;
   final String email;
+  final String role;
 
-  AppUser({required this.id, required this.name, required this.email});
+  AppUser({
+    required this.id,
+    required this.name,
+    required this.email,
+    this.role = 'citizen',
+  });
+
+  bool get isReviewerOrAdmin =>
+      role == 'admin' || role == 'municipality' || role == 'reviewer';
 
   factory AppUser.fromJson(Map<String, dynamic> json) {
     return AppUser(
-      id: json['id'],
-      name: json['name'],
-      email: json['email'],
+      id: json['id'] ?? '',
+      name: json['name'] ?? '',
+      email: json['email'] ?? '',
+      role: json['role'] as String? ?? 'citizen',
     );
   }
 }
@@ -1222,6 +1234,92 @@ class ApiService {
       ).timeout(quickTimeout);
     } catch (e) {
       debugPrint('[ApiService][registerFcmToken] $e');
+    }
+  }
+
+  /// Plays local bundled success confirmation sound once.
+  /// Strictly fail-safe: any failure does not break the submission flow.
+  static Future<void> playSuccessSound() async {
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    try {
+      final player = AudioPlayer();
+      await player.play(AssetSource('sounds/success.wav')).catchError((e) {
+        debugPrint('[ApiService][playSuccessSound] Ignored sound playback error: $e');
+      });
+    } catch (e) {
+      // Sound failure must never interrupt the user flow
+      debugPrint('[ApiService][playSuccessSound] Ignored sound playback error: $e');
+    }
+  }
+
+  /// Submits human ground-truth ML labels (Severity, Priority, Human Review Required)
+  /// from the mobile app to the backend review service.
+  static Future<Map<String, dynamic>> saveMobileMlLabel({
+    required String complaintId,
+    required String finalSeverity,
+    required String finalPriority,
+    required bool humanReviewRequired,
+    String? notes,
+  }) async {
+    final uri = Uri.parse('$baseUrl/reviews/mobile-label');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final payload = {
+      'complaint_id': complaintId,
+      'final_severity': finalSeverity,
+      'final_priority': finalPriority,
+      'human_review_required': humanReviewRequired,
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+    };
+
+    try {
+      final response = await http
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(submitTimeout);
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 409) {
+        throw Exception('This complaint has already been verified and labeled.');
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Only authorized municipal reviewers and admins can save ML ground-truth labels.');
+      } else {
+        String detail = 'Server returned status ${response.statusCode}';
+        try {
+          final data = jsonDecode(response.body);
+          if (data is Map<String, dynamic> && data['detail'] != null) {
+            detail = data['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][saveMobileMlLabel] $e');
+      rethrow;
+    }
+  }
+
+  /// Fetches complaint details and AI review info for the ML Verification screen.
+  static Future<Map<String, dynamic>> getComplaintReviewInfo(String complaintId) async {
+    final uri = Uri.parse('$baseUrl/reviews/complaint/$complaintId');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        throw Exception('Failed to load review details (status: ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getComplaintReviewInfo] $e');
+      rethrow;
     }
   }
 }

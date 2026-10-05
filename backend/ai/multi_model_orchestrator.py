@@ -122,7 +122,10 @@ class MultiModelOrchestrator:
         # -------------------------------------------------------------
         t_rf_start = time.perf_counter()
         rf_sev, rf_conf, rf_probs, rf_abstained = self.rf_engine.predict(feature_vector)
-        rf_source = "random_forest" if self.rf_engine.is_ready() else "heuristic_fallback"
+        rf_ready = self.rf_engine.is_ready()
+        rf_source = "random_forest" if rf_ready else "heuristic_fallback"
+        rf_status = "TRAINED" if rf_ready else "TRAINING_GATED"
+        rf_pred_type = "MODEL_PREDICTION" if rf_ready else "SAFE_FALLBACK"
         t_rf_ms = round((time.perf_counter() - t_rf_start) * 1000.0, 2)
 
         # -------------------------------------------------------------
@@ -130,7 +133,10 @@ class MultiModelOrchestrator:
         # -------------------------------------------------------------
         t_xgb_start = time.perf_counter()
         xgb_prio, xgb_conf, xgb_probs, risk_score = self.xgb_engine.predict(feature_vector)
-        xgb_source = "xgboost" if self.xgb_engine.is_ready() else "heuristic_fallback"
+        xgb_ready = self.xgb_engine.is_ready()
+        xgb_source = "xgboost" if xgb_ready else "heuristic_fallback"
+        xgb_status = "TRAINED" if xgb_ready else "TRAINING_GATED"
+        xgb_pred_type = "MODEL_PREDICTION" if xgb_ready else "SAFE_FALLBACK"
         t_xgb_ms = round((time.perf_counter() - t_xgb_start) * 1000.0, 2)
 
         # -------------------------------------------------------------
@@ -138,7 +144,10 @@ class MultiModelOrchestrator:
         # -------------------------------------------------------------
         t_lr_start = time.perf_counter()
         review_req, review_prob, lr_conf, lr_factors = self.lr_engine.predict_review_probability(feature_vector)
-        lr_source = "logistic_regression" if self.lr_engine.is_ready() else "heuristic_fallback"
+        lr_ready = self.lr_engine.is_ready()
+        lr_source = "logistic_regression" if lr_ready else "heuristic_fallback"
+        lr_status = "TRAINED" if lr_ready else "TRAINING_GATED"
+        lr_pred_type = "MODEL_PREDICTION" if lr_ready else "SAFE_FALLBACK"
         t_lr_ms = round((time.perf_counter() - t_lr_start) * 1000.0, 2)
 
         t_pipeline_total_ms = round((time.perf_counter() - t_pipeline_start) * 1000.0, 2)
@@ -162,7 +171,9 @@ class MultiModelOrchestrator:
                 "probabilities": rf_probs,
                 "abstained": rf_abstained,
                 "source": rf_source,
-                "is_model_trained": self.rf_engine.is_ready(),
+                "model_status": rf_status,
+                "prediction_type": rf_pred_type,
+                "is_model_trained": rf_ready,
             },
             "priority": {
                 "prediction": xgb_prio,
@@ -170,7 +181,9 @@ class MultiModelOrchestrator:
                 "probabilities": xgb_probs,
                 "risk_score": risk_score,
                 "source": xgb_source,
-                "is_model_trained": self.xgb_engine.is_ready(),
+                "model_status": xgb_status,
+                "prediction_type": xgb_pred_type,
+                "is_model_trained": xgb_ready,
             },
             "human_review": {
                 "required": review_req,
@@ -178,7 +191,9 @@ class MultiModelOrchestrator:
                 "confidence": lr_conf,
                 "factors": lr_factors,
                 "source": lr_source,
-                "is_model_trained": self.lr_engine.is_ready(),
+                "model_status": lr_status,
+                "prediction_type": lr_pred_type,
+                "is_model_trained": lr_ready,
             },
             "feature_snapshot": feature_vector,
             "timings_ms": {
