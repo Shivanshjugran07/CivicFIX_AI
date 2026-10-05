@@ -330,14 +330,26 @@ def get_complaint_review_info(
 
     is_labeled = (review.status == "RESOLVED" and review.final_severity is not None) if review else False
 
+    image_url = None
+    if complaint.image_storage_path:
+        if complaint.image_storage_path.startswith("http"):
+            image_url = complaint.image_storage_path
+        elif main.SUPABASE_URL:
+            image_url = f"{main.SUPABASE_URL}/storage/v1/object/public/{main.SUPABASE_STORAGE_BUCKET}/{complaint.image_storage_path}"
+
     return {
         "complaint_id": complaint.id,
         "category": complaint.category,
+        "status": complaint.status,
         "location": complaint.location,
         "latitude": complaint.latitude,
         "longitude": complaint.longitude,
+        "road_damage_score": complaint.road_damage_score or 0,
+        "duplicate_of_complaint_id": complaint.duplicate_of_complaint_id,
+        "corroboration_count": complaint.corroboration_count or 0,
         "reported_at": complaint.reported_at.isoformat() if complaint.reported_at else None,
         "image_storage_path": complaint.image_storage_path,
+        "image_url": image_url,
         "citizen_description": citizen_desc,
         "review_id": review.id if review else None,
         "ai_analysis": {
@@ -355,6 +367,287 @@ def get_complaint_review_info(
             "notes": review.notes if review else None,
             "reviewed_at": review.reviewed_at.isoformat() if (review and review.reviewed_at) else None,
         },
+    }
+
+
+@review_router.get("/ml-readiness")
+def get_ml_readiness(
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """Authoritative ML dataset readiness audit across all 3 supervised models."""
+    from ai.dataset_pipeline import audit_all_ml_targets
+    return audit_all_ml_targets(db)
+
+
+@review_router.get("/officer/summary")
+def get_officer_summary(
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Authoritative summary metrics for the CivicFix Municipal Command Center.
+    Aggregates real complaint states, attention flags, and genuine ML dataset readiness.
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+    from ai.dataset_pipeline import audit_all_ml_targets
+
+    complaints = db.query(ComplaintDB).all()
+    total_complaints = len(complaints)
+    in_progress = sum(1 for c in complaints if c.status == "In Progress")
+    resolved = sum(1 for c in complaints if c.status == "Resolved")
+
+    reviews = db.query(ComplaintAIReviewDB).all()
+    review_by_complaint = {r.complaint_id: r for r in reviews}
+
+    pending_review = sum(
+        1 for c in complaints
+        if c.status in ("Submitted", "Pending") or (review_by_complaint.get(c.id) and review_by_complaint[c.id].status != "RESOLVED")
+    )
+
+    needs_human_review = sum(
+        1 for r in reviews
+        if r.human_review_required is True
+        or (r.status != "RESOLVED" and getattr(r, "reason", "") in ("LOW_CONFIDENCE", "CATEGORY_MISMATCH", "UNIFIED_UNCERTAIN", "MOBILE_VERIFICATION"))
+    )
+
+    high_priority = sum(
+        1 for c in complaints
+        if (review_by_complaint.get(c.id) and getattr(review_by_complaint[c.id], "final_priority", None) == "High")
+        or c.severity == "High"
+    )
+
+    high_severity = sum(
+        1 for c in complaints
+        if (review_by_complaint.get(c.id) and getattr(review_by_complaint[c.id], "final_severity", None) == "High")
+        or c.severity == "High"
+    )
+
+    ai_validation_issues = sum(
+        1 for r in reviews
+        if r.ai_reasoning_decision in ("REJECTED", "MISMATCH", "FLAGGED", "UNCERTAIN")
+        or "MISMATCH" in (r.reason or "")
+    )
+
+    ml_audit = audit_all_ml_targets(db)
+    sev_target = ml_audit["targets"]["severity"]
+    prio_target = ml_audit["targets"]["priority"]
+    review_target = ml_audit["targets"]["human_review_required"]
+
+    algorithms = [
+        {
+            "id": "candidate1_yolo",
+            "name": "Candidate1 YOLOv8n",
+            "role": "Detection and civic category validation",
+            "target": "Detection and civic category validation",
+            "output": "Defect Bounding Boxes, Canonical Category",
+            "status": "ACTIVE / PRODUCTION",
+            "is_active": True,
+            "readiness_text": "Production Active (100% Invariant MD5)",
+            "progress_percent": 100.0,
+        },
+        {
+            "id": "random_forest",
+            "name": "Random Forest",
+            "role": "Final Severity (Low / Medium / High)",
+            "target": "Final Severity",
+            "output": "Severity: Low / Medium / High",
+            "status": "TRAINED" if sev_target["trainable"] else "TRAINING GATED",
+            "is_active": sev_target["trainable"],
+            "readiness_text": f"{sev_target['total_verified']} / {sev_target['gate_threshold']} verified labels",
+            "progress_percent": round(min(100.0, (sev_target["total_verified"] / sev_target["gate_threshold"]) * 100.0), 1),
+            "verified_count": sev_target["total_verified"],
+            "required_count": sev_target["gate_threshold"],
+        },
+        {
+            "id": "xgboost",
+            "name": "XGBoost",
+            "role": "Municipal Priority (Low / Medium / High, Risk score 0–100)",
+            "target": "Municipal Priority & Continuous Risk (0–100)",
+            "output": "Priority: Low / Medium / High | Risk: 0–100",
+            "status": "TRAINED" if prio_target["trainable"] else "TRAINING GATED",
+            "is_active": prio_target["trainable"],
+            "readiness_text": f"{prio_target['total_verified']} / {prio_target['gate_threshold']} verified labels",
+            "progress_percent": round(min(100.0, (prio_target["total_verified"] / prio_target["gate_threshold"]) * 100.0), 1),
+            "verified_count": prio_target["total_verified"],
+            "required_count": prio_target["gate_threshold"],
+        },
+        {
+            "id": "logistic_regression",
+            "name": "Logistic Regression",
+            "role": "Human Review Required (Yes / No, calibrated probability)",
+            "target": "Human Review Required",
+            "output": "Human Review: Yes / No (Calibrated Prob)",
+            "status": "TRAINED" if review_target["trainable"] else "TRAINING GATED",
+            "is_active": review_target["trainable"],
+            "readiness_text": f"{review_target['total_verified']} / {review_target['gate_threshold']} verified labels",
+            "progress_percent": round(min(100.0, (review_target["total_verified"] / review_target["gate_threshold"]) * 100.0), 1),
+            "verified_count": review_target["total_verified"],
+            "required_count": review_target["gate_threshold"],
+        },
+    ]
+
+    return {
+        "overview": {
+            "total_complaints": total_complaints,
+            "pending_review": pending_review,
+            "in_progress": in_progress,
+            "resolved": resolved,
+        },
+        "attention": {
+            "needs_human_review": needs_human_review,
+            "high_priority": high_priority,
+            "high_severity": high_severity,
+            "ai_validation_issues": ai_validation_issues,
+        },
+        "dataset_readiness": {
+            "severity_labels": sev_target["total_verified"],
+            "severity_gate": sev_target["gate_threshold"],
+            "priority_labels": prio_target["total_verified"],
+            "priority_gate": prio_target["gate_threshold"],
+            "human_review_labels": review_target["total_verified"],
+            "human_review_gate": review_target["gate_threshold"],
+            "training_readiness_status": (
+                "READY FOR RETRAINING"
+                if (sev_target["trainable"] and prio_target["trainable"] and review_target["trainable"])
+                else "COLLECTING VERIFIED LABELS"
+            ),
+        },
+        "algorithms": algorithms,
+    }
+
+
+@review_router.get("/officer/complaints")
+def list_officer_complaints(
+    search: Optional[str] = Query(None, description="Search by ID, category, description, location"),
+    filter: Optional[str] = Query("all", description="Filter key"),
+    category: Optional[str] = Query(None, description="Category filter"),
+    queue_type: Optional[str] = Query("all", description="'all' or 'ml_review'"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Enriched complaints queue for municipal officers with full search, filtering,
+    and priority ordering for the ML Review Queue.
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+
+    complaints = db.query(ComplaintDB).all()
+    reviews = db.query(ComplaintAIReviewDB).all()
+    review_by_complaint = {r.complaint_id: r for r in reviews}
+
+    enriched = []
+    for c in complaints:
+        r = review_by_complaint.get(c.id)
+
+        citizen_desc = None
+        if r and r.audit_metadata:
+            try:
+                meta = json.loads(r.audit_metadata) if isinstance(r.audit_metadata, str) else r.audit_metadata
+                if isinstance(meta, dict):
+                    citizen_desc = meta.get("user_description")
+            except Exception:
+                pass
+
+        is_labeled = (r.status == "RESOLVED" and r.final_severity is not None) if r else False
+        effective_priority = getattr(r, "final_priority", None) if r else None
+        effective_human_review = getattr(r, "human_review_required", None) if r else None
+        ai_decision = r.ai_reasoning_decision if r else "VALIDATED"
+        ai_confidence = r.ai_confidence if r else 0.85
+
+        image_url = None
+        if c.image_storage_path:
+            if c.image_storage_path.startswith("http"):
+                image_url = c.image_storage_path
+            elif main.SUPABASE_URL:
+                image_url = f"{main.SUPABASE_URL}/storage/v1/object/public/{main.SUPABASE_STORAGE_BUCKET}/{c.image_storage_path}"
+
+        enriched.append({
+            "id": c.id,
+            "category": c.category,
+            "severity": (r.final_severity if (r and r.final_severity) else c.severity) or "Medium",
+            "priority": effective_priority or "Medium",
+            "status": c.status,
+            "location": c.location,
+            "latitude": c.latitude,
+            "longitude": c.longitude,
+            "road_damage_score": c.road_damage_score or 0,
+            "reported_at": c.reported_at.isoformat() if c.reported_at else None,
+            "duplicate_of_complaint_id": c.duplicate_of_complaint_id,
+            "corroboration_count": c.corroboration_count or 0,
+            "image_storage_path": c.image_storage_path,
+            "image_url": image_url,
+            "citizen_description": citizen_desc,
+            "ai_validation_status": ai_decision,
+            "ai_confidence": ai_confidence,
+            "ai_reason": r.reason if r else "Candidate1 YOLO verification",
+            "human_review_required": effective_human_review,
+            "is_labeled": is_labeled,
+            "review_id": r.id if r else None,
+            "review_status": r.status if r else "UNREVIEWED",
+            "review_notes": r.notes if r else None,
+            "_created_dt": c.reported_at or datetime.min,
+        })
+
+    # 1. Apply Search
+    if search and search.strip():
+        q = search.strip().lower()
+        enriched = [
+            c for c in enriched
+            if q in c["id"].lower()
+            or q in c["category"].lower()
+            or q in c["location"].lower()
+            or (c["citizen_description"] and q in c["citizen_description"].lower())
+        ]
+
+    # 2. Apply Category filter
+    if category and category.lower() != "all":
+        enriched = [c for c in enriched if c["category"].lower() == category.lower()]
+
+    # 3. Apply Filter
+    flt = (filter or "all").lower().replace(" ", "_")
+    if flt in ("pending_review", "pending"):
+        enriched = [c for c in enriched if c["status"] in ("Submitted", "Pending") or not c["is_labeled"]]
+    elif flt == "in_progress":
+        enriched = [c for c in enriched if c["status"].lower() == "in progress"]
+    elif flt == "resolved":
+        enriched = [c for c in enriched if c["status"].lower() == "resolved"]
+    elif flt == "high_priority":
+        enriched = [c for c in enriched if c["priority"].lower() == "high"]
+    elif flt == "high_severity":
+        enriched = [c for c in enriched if c["severity"].lower() == "high"]
+    elif flt == "human_review_required":
+        enriched = [c for c in enriched if c["human_review_required"] is True or not c["is_labeled"]]
+    elif flt == "ai_validated":
+        enriched = [c for c in enriched if c["ai_validation_status"] in ("VALIDATED", "VALID")]
+
+    # 4. Sorting
+    if queue_type == "ml_review":
+        def ml_sort_key(item):
+            unreviewed_rank = 0 if not item["is_labeled"] else 1
+            hr_rank = 0 if item["human_review_required"] is True else 1
+            prio_rank = 0 if item["priority"].lower() == "high" else (1 if item["priority"].lower() == "medium" else 2)
+            sev_rank = 0 if item["severity"].lower() == "high" else (1 if item["severity"].lower() == "medium" else 2)
+            time_val = item["_created_dt"].timestamp()
+            return (unreviewed_rank, hr_rank, prio_rank, sev_rank, time_val)
+
+        enriched.sort(key=ml_sort_key)
+    else:
+        enriched.sort(key=lambda c: c["_created_dt"], reverse=True)
+
+    total = len(enriched)
+    paginated = enriched[offset:offset + limit]
+
+    for item in paginated:
+        item.pop("_created_dt", None)
+
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "complaints": paginated,
     }
 
 

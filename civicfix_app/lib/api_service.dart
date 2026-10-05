@@ -1322,4 +1322,130 @@ class ApiService {
       rethrow;
     }
   }
+
+  /// Exchanges a Firebase ID token for the CivicFix API JWT after backend RBAC.
+  static Future<AppUser> officerLogin({
+    required String idToken,
+  }) async {
+    final uri = Uri.parse('$baseUrl/auth/officer-login');
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'id_token': idToken}),
+          )
+          .timeout(defaultTimeout);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        authToken = data['access_token'];
+        currentUser = AppUser.fromJson(data['user']);
+        return currentUser!;
+      } else if (response.statusCode == 403) {
+        throw Exception('Access denied — This account is not authorized for municipal operations.');
+      } else if (response.statusCode == 401) {
+        throw Exception('Firebase sign-in could not be verified. Please sign in again.');
+      } else if (response.statusCode == 503) {
+        throw Exception('Officer authentication is temporarily unavailable. Please try again later.');
+      } else {
+        String msg = 'Officer login failed (status ${response.statusCode})';
+        try {
+          final data = jsonDecode(response.body);
+          if (data is Map && data['detail'] != null) {
+            msg = data['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      // Never log the Firebase ID token or request body.
+      debugPrint('[ApiService][officerLogin] ${e.runtimeType}');
+      rethrow;
+    }
+  }
+
+  /// Fetches authoritative summary metrics for Municipal Command Center.
+  static Future<Map<String, dynamic>> getOfficerSummary() async {
+    final uri = Uri.parse('$baseUrl/reviews/officer/summary');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied — This account is not authorized for municipal operations.');
+      } else {
+        throw Exception('Failed to load officer summary (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getOfficerSummary] $e');
+      rethrow;
+    }
+  }
+
+  /// Fetches enriched complaints queue for municipal officers with search and filters.
+  static Future<Map<String, dynamic>> getOfficerComplaints({
+    String? search,
+    String? filter,
+    String? category,
+    String? queueType,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final params = <String, String>{
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (filter != null && filter.isNotEmpty) 'filter': filter,
+      if (category != null && category.isNotEmpty) 'category': category,
+      if (queueType != null && queueType.isNotEmpty) 'queue_type': queueType,
+    };
+    final uri = Uri.parse('$baseUrl/reviews/officer/complaints').replace(queryParameters: params);
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied — This account is not authorized for municipal operations.');
+      } else {
+        throw Exception('Failed to load complaint queue (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getOfficerComplaints] $e');
+      rethrow;
+    }
+  }
+
+  /// Transitions complaint status (e.g. Submitted -> In Progress -> Resolved).
+  static Future<Map<String, dynamic>> updateComplaintStatus({
+    required String complaintId,
+    required String newStatus,
+  }) async {
+    final uri = Uri.parse('$baseUrl/complaints/$complaintId/status').replace(queryParameters: {'status': newStatus});
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.patch(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        invalidateCache();
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 409) {
+        throw Exception('Status conflict: cannot transition complaint to "$newStatus".');
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: authorized municipal role required to update status.');
+      } else {
+        throw Exception('Failed to update status (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][updateComplaintStatus] $e');
+      rethrow;
+    }
+  }
 }

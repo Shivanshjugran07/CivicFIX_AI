@@ -9,6 +9,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'report_flow.dart';
 import 'more_screens.dart';
 import 'api_service.dart';
+import 'officer_portal_screens.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_animations.dart';
 import 'core/theme/app_spacing.dart';
@@ -2422,6 +2423,73 @@ class _LoginScreenState extends State<LoginScreen>
                                   fontSize: 12.5,
                                 ),
                               ),
+                            ),
+                          ),
+
+                          // ==================================================
+                          // AUTHORIZED OFFICER / MUNICIPAL REVIEWER ENTRY
+                          // ==================================================
+                          const SizedBox(height: 14),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceSubdued.withValues(alpha: 0.8),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: AppColors.primary.withValues(alpha: 0.3),
+                                width: 1.0,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.shield_outlined, size: 15, color: AppColors.primary),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Authorized Officer',
+                                      style: AppTextStyles.labelMedium.copyWith(
+                                        color: AppColors.textPrimary,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                InkWell(
+                                  onTap: _loading
+                                      ? null
+                                      : () {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              builder: (_) => const OfficerLoginScreen(),
+                                            ),
+                                          );
+                                        },
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Municipal / Reviewer Login',
+                                          style: AppTextStyles.labelMedium.copyWith(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Icon(Icons.arrow_forward_rounded, size: 14, color: AppColors.primary),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],

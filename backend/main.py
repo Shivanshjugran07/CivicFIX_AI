@@ -38,7 +38,7 @@ from passlib.context import CryptContext
 from jose import JWTError, jwt
 
 import firebase_admin
-from firebase_admin import credentials, messaging
+from firebase_admin import auth as firebase_auth, credentials, messaging
 
 # ---------------- Load environment variables ----------------
 _backend_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
@@ -1050,6 +1050,10 @@ class UserLogin(BaseModel):
     password: str
 
 
+class FirebaseOfficerLogin(BaseModel):
+    id_token: str
+
+
 class OtpVerify(BaseModel):
     email: str
     otp: str
@@ -1375,14 +1379,42 @@ def login(payload: UserLogin, background_tasks: BackgroundTasks, db: Session = D
 
 
 @app.post("/auth/officer-login", response_model=TokenResponse)
-def officer_login(payload: UserLogin, db: Session = Depends(get_db)):
+def officer_login(payload: FirebaseOfficerLogin, db: Session = Depends(get_db)):
     """
-    Direct authenticated login for authorized municipal officers, reviewers, and admins.
-    Authoritative server-side RBAC: citizen accounts are strictly rejected with 403 Forbidden.
+    Verify Firebase identity, then use the CivicFix database as the authority for
+    account verification and officer-role authorization. Firebase roles are ignored.
     """
-    user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
-    if not user or not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(status_code=401, detail="Incorrect email or password")
+    if firebase_app is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Firebase authentication is unavailable.",
+        )
+
+    try:
+        firebase_claims = firebase_auth.verify_id_token(payload.id_token, app=firebase_app)
+    except (firebase_auth.InvalidIdTokenError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired Firebase ID token.",
+        )
+    except Exception as exc:
+        # Do not include request data or exception details that could contain tokens.
+        logger.warning("Firebase ID token verification unavailable (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Firebase authentication is temporarily unavailable.",
+        )
+
+    email = firebase_claims.get("email")
+    if not isinstance(email, str) or not email.strip() or firebase_claims.get("email_verified") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A verified Firebase email is required.",
+        )
+
+    user = db.query(UserDB).filter(UserDB.email == email.strip().lower()).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="No CivicFix account is linked to this Firebase user.")
     if not user.is_verified:
         raise HTTPException(status_code=403, detail="Account is not verified. Please contact administrator.")
 
