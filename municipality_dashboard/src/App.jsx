@@ -1,7 +1,17 @@
 import { useState, useEffect } from 'react';
 import './App.css';
-
-const API_BASE = 'http://127.0.0.1:8000';
+import { API_BASE } from './config';
+import {
+  getStoredToken,
+  getStoredUser,
+  clearSession,
+  fetchMe,
+  apiFetch,
+} from './api/client';
+import LoginPage from './components/LoginPage';
+import ReviewQueue from './components/ReviewQueue';
+import ReviewDetailModal from './components/ReviewDetailModal';
+import DatasetReadiness from './components/DatasetReadiness';
 
 const wards = [
   { name: 'Ward 1', count: 34, color: '#1B7A3E' },
@@ -23,7 +33,9 @@ function StatCard({ label, value, accent }) {
   return (
     <div className="stat-card">
       <span className="stat-label">{label}</span>
-      <span className="stat-value" style={accent ? { color: '#fff' } : {}}>{value}</span>
+      <span className="stat-value" style={accent ? { color: '#fff' } : {}}>
+        {value}
+      </span>
     </div>
   );
 }
@@ -80,19 +92,19 @@ function AdminPage({ complaints, refetchComplaints }) {
   const [newOfficerName, setNewOfficerName] = useState('');
   const [newOfficerPhone, setNewOfficerPhone] = useState('');
   const [newOfficerDept, setNewOfficerDept] = useState('');
-  const [assignSelections, setAssignSelections] = useState({}); // { [complaintId]: { department_id, officer_id } }
+  const [assignSelections, setAssignSelections] = useState({});
   const [loadingAdmin, setLoadingAdmin] = useState(true);
   const [adminError, setAdminError] = useState(null);
 
   const fetchAdminData = () => {
     setLoadingAdmin(true);
     Promise.all([
-      fetch(`${API_BASE}/admin/departments`).then((res) => res.json()),
-      fetch(`${API_BASE}/admin/officers`).then((res) => res.json()),
+      apiFetch('/admin/departments'),
+      apiFetch('/admin/officers'),
     ])
       .then(([deptData, officerData]) => {
-        setDepartments(deptData);
-        setOfficers(officerData);
+        setDepartments(deptData || []);
+        setOfficers(officerData || []);
         setAdminError(null);
       })
       .catch((err) => setAdminError(err.message))
@@ -106,45 +118,35 @@ function AdminPage({ complaints, refetchComplaints }) {
   const handleAddDepartment = (e) => {
     e.preventDefault();
     if (!newDeptName.trim()) return;
-    fetch(`${API_BASE}/admin/departments`, {
+    apiFetch('/admin/departments', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: newDeptName.trim() }),
     })
-      .then((res) => {
-        if (!res.ok) return res.json().then((d) => Promise.reject(d.detail));
-        return res.json();
-      })
       .then(() => {
         setNewDeptName('');
         fetchAdminData();
       })
-      .catch((err) => alert(err || 'Could not add department'));
+      .catch((err) => alert(err.message || 'Could not add department'));
   };
 
   const handleAddOfficer = (e) => {
     e.preventDefault();
     if (!newOfficerName.trim() || !newOfficerDept) return;
-    fetch(`${API_BASE}/admin/officers`, {
+    apiFetch('/admin/officers', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         name: newOfficerName.trim(),
         phone: newOfficerPhone.trim() || null,
         department_id: newOfficerDept,
       }),
     })
-      .then((res) => {
-        if (!res.ok) return res.json().then((d) => Promise.reject(d.detail));
-        return res.json();
-      })
       .then(() => {
         setNewOfficerName('');
         setNewOfficerPhone('');
         setNewOfficerDept('');
         fetchAdminData();
       })
-      .catch((err) => alert(err || 'Could not add officer'));
+      .catch((err) => alert(err.message || 'Could not add officer'));
   };
 
   const updateSelection = (complaintId, field, value) => {
@@ -160,20 +162,15 @@ function AdminPage({ complaints, refetchComplaints }) {
       alert('Pick a department and/or officer first.');
       return;
     }
-    fetch(`${API_BASE}/complaints/${complaintId}/assign`, {
+    apiFetch(`/complaints/${encodeURIComponent(complaintId)}/assign`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         department_id: selection.department_id || null,
         officer_id: selection.officer_id || null,
       }),
     })
-      .then((res) => {
-        if (!res.ok) return res.json().then((d) => Promise.reject(d.detail));
-        return res.json();
-      })
       .then(() => refetchComplaints())
-      .catch((err) => alert(err || 'Could not assign complaint'));
+      .catch((err) => alert(err.message || 'Could not assign complaint'));
   };
 
   if (loadingAdmin) {
@@ -211,7 +208,9 @@ function AdminPage({ complaints, refetchComplaints }) {
               value={newDeptName}
               onChange={(e) => setNewDeptName(e.target.value)}
             />
-            <button type="submit" className="assign-btn">Add</button>
+            <button type="submit" className="assign-btn">
+              Add
+            </button>
           </form>
         </div>
 
@@ -247,10 +246,14 @@ function AdminPage({ complaints, refetchComplaints }) {
             >
               <option value="">Select department</option>
               {departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
               ))}
             </select>
-            <button type="submit" className="assign-btn">Add</button>
+            <button type="submit" className="assign-btn">
+              Add
+            </button>
           </form>
         </div>
       </section>
@@ -284,8 +287,8 @@ function AdminPage({ complaints, refetchComplaints }) {
                     {c.assigned_officer_name
                       ? `${c.assigned_officer_name} (${c.assigned_department_name})`
                       : c.assigned_department_name
-                        ? c.assigned_department_name
-                        : 'Unassigned'}
+                      ? c.assigned_department_name
+                      : 'Unassigned'}
                   </td>
                   <td>
                     <select
@@ -294,7 +297,9 @@ function AdminPage({ complaints, refetchComplaints }) {
                     >
                       <option value="">—</option>
                       {departments.map((d) => (
-                        <option key={d.id} value={d.id}>{d.name}</option>
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                        </option>
                       ))}
                     </select>
                   </td>
@@ -306,12 +311,18 @@ function AdminPage({ complaints, refetchComplaints }) {
                     >
                       <option value="">—</option>
                       {officersInDept.map((o) => (
-                        <option key={o.id} value={o.id}>{o.name}</option>
+                        <option key={o.id} value={o.id}>
+                          {o.name}
+                        </option>
                       ))}
                     </select>
                   </td>
                   <td>
-                    <button className="assign-btn" onClick={() => handleAssign(c.id)}>
+                    <button
+                      type="button"
+                      className="assign-btn"
+                      onClick={() => handleAssign(c.id)}
+                    >
                       Assign
                     </button>
                   </td>
@@ -325,23 +336,66 @@ function AdminPage({ complaints, refetchComplaints }) {
   );
 }
 
+// ============================================================
+// MAIN APPLICATION COMPONENT
+// ============================================================
 export default function App() {
-  const [view, setView] = useState('overview'); // 'overview' | 'admin'
+  // Authentication state
+  const [currentUser, setCurrentUser] = useState(() => getStoredUser());
+  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getStoredToken()));
+
+  // Active view: 'overview' | 'review_queue' | 'dataset_readiness' | 'admin'
+  const [view, setView] = useState('review_queue');
+  const [selectedReviewId, setSelectedReviewId] = useState(null);
+
+  // Overview data state
   const [filter, setFilter] = useState('All');
   const [complaints, setComplaints] = useState([]);
   const [stats, setStats] = useState({ total: 0, in_progress: 0, resolved: 0, pending: 0 });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const fetchData = () => {
+  // Listen for session expiry / 401
+  useEffect(() => {
+    const onUnauthorized = () => {
+      clearSession();
+      setCurrentUser(null);
+      setIsAuthenticated(false);
+    };
+    window.addEventListener('civicfix:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('civicfix:unauthorized', onUnauthorized);
+  }, []);
+
+  // Validate session on boot if token is present
+  useEffect(() => {
+    if (isAuthenticated) {
+      fetchMe()
+        .then((user) => {
+          const role = user?.role || 'citizen';
+          if (role !== 'admin' && role !== 'municipality' && role !== 'reviewer') {
+            handleLogout();
+          } else {
+            setCurrentUser(user);
+          }
+        })
+        .catch(() => {
+          // Token may be invalid or server wake up
+        });
+    }
+  }, [isAuthenticated]);
+
+  const handleLogout = () => {
+    clearSession();
+    setCurrentUser(null);
+    setIsAuthenticated(false);
+    setSelectedReviewId(null);
+  };
+
+  const fetchOverviewData = () => {
     setLoading(true);
-    Promise.all([
-      fetch(`${API_BASE}/complaints`).then((res) => res.json()),
-      fetch(`${API_BASE}/stats`).then((res) => res.json()),
-    ])
+    Promise.all([apiFetch('/complaints'), apiFetch('/stats')])
       .then(([complaintsData, statsData]) => {
-        // Map backend field names to what this UI expects
-        const mapped = complaintsData.map((c) => ({
+        const mapped = (complaintsData || []).map((c) => ({
           id: c.id,
           issue: c.category,
           location: c.location,
@@ -353,7 +407,7 @@ export default function App() {
           assigned_officer_name: c.assigned_officer_name,
         }));
         setComplaints(mapped);
-        setStats(statsData);
+        setStats(statsData || { total: 0, in_progress: 0, resolved: 0, pending: 0 });
         setError(null);
       })
       .catch((err) => setError(err.message))
@@ -361,35 +415,30 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (isAuthenticated && view === 'overview') {
+      fetchOverviewData();
+    }
+  }, [isAuthenticated, view]);
+
+  // If not authenticated, render Login Page
+  if (!isAuthenticated) {
+    return (
+      <LoginPage
+        onLoginSuccess={(user) => {
+          setCurrentUser(user);
+          setIsAuthenticated(true);
+          setView('review_queue');
+        }}
+      />
+    );
+  }
 
   const filtered =
     filter === 'All' ? complaints : complaints.filter((c) => c.status === filter);
 
-  if (loading) {
-    return (
-      <div className="dashboard" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <p style={{ padding: 40 }}>Loading dashboard…</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="dashboard" style={{ alignItems: 'center', justifyContent: 'center' }}>
-        <p style={{ padding: 40, textAlign: 'center' }}>
-          Could not connect to backend.<br />
-          Make sure <code>uvicorn</code> is running on port 8000.<br />
-          <small>{error}</small>
-        </p>
-      </div>
-    );
-  }
-
   return (
     <div className="dashboard">
-      {/* Sidebar */}
+      {/* Sidebar Navigation */}
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-icon">🏙️</div>
@@ -397,129 +446,206 @@ export default function App() {
             <div className="brand-title">
               CIVIC<span>FIX AI</span>
             </div>
-            <div className="brand-sub">Municipality Portal</div>
+            <div className="brand-sub">Municipality & Review</div>
           </div>
         </div>
+
         <nav className="nav">
+          <a
+            className={`nav-item ${view === 'review_queue' ? 'active' : ''}`}
+            onClick={() => setView('review_queue')}
+          >
+            🔍 AI Review Queue
+          </a>
+          <a
+            className={`nav-item ${view === 'dataset_readiness' ? 'active' : ''}`}
+            onClick={() => setView('dataset_readiness')}
+          >
+            📈 ML Dataset Readiness
+          </a>
           <a
             className={`nav-item ${view === 'overview' ? 'active' : ''}`}
             onClick={() => setView('overview')}
           >
-            📊 Overview
+            📊 Complaints Overview
           </a>
           <a
             className={`nav-item ${view === 'admin' ? 'active' : ''}`}
             onClick={() => setView('admin')}
           >
-            🏛️ Admin
+            🏛️ Department Assignment
           </a>
-          <a className="nav-item">🗺️ Heatmap</a>
-          <a className="nav-item">📈 Analytics</a>
-          <a className="nav-item">⚙️ Settings</a>
         </nav>
       </aside>
 
-      {/* Main content */}
+      {/* Main Content Area */}
       <main className="main">
         <header className="topbar">
           <div>
-            <h1>{view === 'overview' ? 'Overview' : 'Admin'}</h1>
-            <p className="subtitle">Sector 15 Municipal Corporation</p>
+            <h1>
+              {view === 'review_queue'
+                ? 'Human Review Console'
+                : view === 'dataset_readiness'
+                ? 'ML Training Gates'
+                : view === 'overview'
+                ? 'Overview'
+                : 'Department Assignment'}
+            </h1>
+            <p className="subtitle">
+              Sector 15 Municipal Corporation | AI Operations
+            </p>
           </div>
+
+          {/* Dynamic Authenticated Officer Chip */}
           <div className="officer-chip">
-            <div className="officer-avatar">R</div>
-            <div>
-              <div className="officer-name">R. Kapoor</div>
-              <div className="officer-role">Ward Officer</div>
+            <div className="officer-avatar">
+              {(currentUser?.name || currentUser?.email || 'M')[0].toUpperCase()}
             </div>
+            <div>
+              <div className="officer-name">
+                {currentUser?.name || currentUser?.email || 'Municipal Officer'}
+              </div>
+              <div className="officer-role">
+                <span
+                  className="pill"
+                  style={{
+                    background: '#E5F3E4',
+                    color: '#1B7A3E',
+                    fontSize: 10,
+                    padding: '2px 8px',
+                    fontWeight: 700,
+                  }}
+                >
+                  {currentUser?.role ? currentUser.role.toUpperCase() : 'REVIEWER'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="logout-btn"
+              onClick={handleLogout}
+              title="Sign Out of Session"
+            >
+              Sign Out
+            </button>
           </div>
         </header>
 
-        {view === 'overview' ? (
+        {/* View Switcher */}
+        {view === 'review_queue' && (
+          <ReviewQueue onOpenReview={(reviewId) => setSelectedReviewId(reviewId)} />
+        )}
+
+        {view === 'dataset_readiness' && <DatasetReadiness />}
+
+        {view === 'admin' && (
+          <AdminPage complaints={complaints} refetchComplaints={fetchOverviewData} />
+        )}
+
+        {view === 'overview' && (
           <>
-            {/* Stat cards */}
-            <section className="stats-row">
-              <StatCard label="Total Complaints" value={stats.total} />
-              <StatCard label="In Progress" value={stats.in_progress} />
-              <StatCard label="Resolved" value={stats.resolved} />
-              <StatCard label="Pending" value={stats.pending} />
-            </section>
+            {error && <div className="alert alert-error">{error}</div>}
 
-            <section className="content-grid">
-              {/* Heatmap placeholder */}
-              <div className="card heatmap-card">
-                <div className="card-header">
-                  <h2>Complaint Heatmap</h2>
-                  <span className="card-tag">Live</span>
-                </div>
-                <div className="heatmap-visual">
-                  <div className="heat-blob heat-1" />
-                  <div className="heat-blob heat-2" />
-                  <div className="heat-blob heat-3" />
-                  <div className="heat-blob heat-4" />
-                  <span className="heatmap-caption">Highest density near MG Road & Park Street</span>
-                </div>
-              </div>
+            {loading ? (
+              <p style={{ padding: 40, textAlign: 'center' }}>Loading complaints data…</p>
+            ) : (
+              <>
+                <section className="stats-row">
+                  <StatCard label="Total Complaints" value={stats.total} />
+                  <StatCard label="In Progress" value={stats.in_progress} />
+                  <StatCard label="Resolved" value={stats.resolved} />
+                  <StatCard label="Pending" value={stats.pending} />
+                </section>
 
-              {/* Ward breakdown */}
-              <div className="card">
-                <div className="card-header">
-                  <h2>Ward-wise Complaints</h2>
-                </div>
-                <WardDonut />
-              </div>
-            </section>
+                <section className="content-grid">
+                  <div className="card heatmap-card">
+                    <div className="card-header">
+                      <h2>Complaint Heatmap</h2>
+                      <span className="card-tag">Live</span>
+                    </div>
+                    <div className="heatmap-visual">
+                      <div className="heat-blob heat-1" />
+                      <div className="heat-blob heat-2" />
+                      <div className="heat-blob heat-3" />
+                      <div className="heat-blob heat-4" />
+                      <span className="heatmap-caption">
+                        Highest density near MG Road & Park Street
+                      </span>
+                    </div>
+                  </div>
 
-            {/* Complaints table */}
-            <section className="card table-card">
-              <div className="card-header">
-                <h2>Recent Complaints</h2>
-                <div className="filter-row">
-                  {['All', 'Pending', 'Assigned', 'In Progress', 'Resolved'].map((f) => (
-                    <button
-                      key={f}
-                      className={`filter-chip ${filter === f ? 'filter-chip-active' : ''}`}
-                      onClick={() => setFilter(f)}
-                    >
-                      {f}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <table className="complaints-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Issue</th>
-                    <th>Location</th>
-                    <th>Severity</th>
-                    <th>Status</th>
-                    <th>Assigned To</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((c) => (
-                    <tr key={c.id}>
-                      <td className="mono">{c.id}</td>
-                      <td>{c.issue}</td>
-                      <td className="muted">{c.location}</td>
-                      <td>
-                        <Pill text={c.severity} color={severityColor[c.severity]} />
-                      </td>
-                      <td>
-                        <Pill text={c.status} color={statusColor[c.status] || '#8A8A8A'} />
-                      </td>
-                      <td className="muted">
-                        {c.assigned_officer_name || c.assigned_department_name || '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
+                  <div className="card">
+                    <div className="card-header">
+                      <h2>Ward-wise Complaints</h2>
+                    </div>
+                    <WardDonut />
+                  </div>
+                </section>
+
+                <section className="card table-card">
+                  <div className="card-header">
+                    <h2>Recent Complaints</h2>
+                    <div className="filter-row">
+                      {['All', 'Pending', 'Assigned', 'In Progress', 'Resolved'].map((f) => (
+                        <button
+                          key={f}
+                          className={`filter-chip ${filter === f ? 'filter-chip-active' : ''}`}
+                          onClick={() => setFilter(f)}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <table className="complaints-table">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Issue</th>
+                        <th>Location</th>
+                        <th>Severity</th>
+                        <th>Status</th>
+                        <th>Assigned To</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filtered.map((c) => (
+                        <tr key={c.id}>
+                          <td className="mono">{c.id}</td>
+                          <td>{c.issue}</td>
+                          <td className="muted">{c.location}</td>
+                          <td>
+                            <Pill text={c.severity} color={severityColor[c.severity]} />
+                          </td>
+                          <td>
+                            <Pill
+                              text={c.status}
+                              color={statusColor[c.status] || '#8A8A8A'}
+                            />
+                          </td>
+                          <td className="muted">
+                            {c.assigned_officer_name ||
+                              c.assigned_department_name ||
+                              '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              </>
+            )}
           </>
-        ) : (
-          <AdminPage complaints={complaints} refetchComplaints={fetchData} />
+        )}
+
+        {/* Modal: Review Inspection & Adjudication */}
+        {selectedReviewId && (
+          <ReviewDetailModal
+            reviewId={selectedReviewId}
+            currentUser={currentUser}
+            onClose={() => setSelectedReviewId(null)}
+            onRefreshQueue={fetchOverviewData}
+          />
         )}
       </main>
     </div>

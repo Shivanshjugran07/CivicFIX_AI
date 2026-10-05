@@ -889,13 +889,12 @@ if os.path.exists(FIREBASE_CRED_PATH):
     try:
         cred = credentials.Certificate(FIREBASE_CRED_PATH)
         firebase_app = firebase_admin.initialize_app(cred)
+        logger.info("[STARTUP] Firebase initialization complete (credentials loaded)")
     except Exception as exc:
         logger.warning("Firebase Admin could not be initialized: %s", exc)
+        logger.info("[STARTUP] Firebase initialization complete (init error, push skipped)")
 else:
-    print(
-        "WARNING: firebase-service-account.json not found — push notifications "
-        "will be skipped. In-app notifications still work fine."
-    )
+    logger.info("[STARTUP] Firebase initialization complete (credentials not found, push skipped)")
 
 
 def send_push_notification(fcm_token: Optional[str], title: str, body: str):
@@ -1202,26 +1201,35 @@ async def lifespan(_: FastAPI):
     # `alembic upgrade head`, never with create_all() in an app worker.
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
+    logger.info("[STARTUP] Database connection verified")
     if SEED_DEMO_DATA:
         seed_data()
     promote_initial_admin()
 
     # Pre-warm Candidate 1 YOLO model on container boot to prevent cold-start latency
+    logger.info("[STARTUP] Candidate1 initialization starting")
     try:
         from ai.candidate1_adapter import Candidate1InferenceService
         import numpy as np
         svc = Candidate1InferenceService.get_instance()
-        svc.model.predict(
-            np.zeros((640, 640, 3), dtype=np.uint8),
-            imgsz=640,
-            conf=0.25,
-            verbose=False,
-            device="cpu",
+        with torch.inference_mode():
+            svc.model.predict(
+                np.zeros((160, 160, 3), dtype=np.uint8),
+                imgsz=160,
+                conf=0.25,
+                verbose=False,
+                device=svc.device,
+            )
+        logger.info(
+            "[STARTUP] Candidate1 initialized [MD5=%s, classes=%d, device=%s]",
+            svc.md5,
+            svc.num_classes,
+            svc.device,
         )
-        logger.info("Candidate 1 YOLO model pre-warmed successfully.")
     except Exception as exc:
         logger.warning("Candidate 1 pre-warm skipped or failed: %s", exc)
 
+    logger.info("[STARTUP] Application startup complete")
     yield
     engine.dispose()
 
@@ -2671,6 +2679,8 @@ try:
     logger.info("Mounted Phase 8A Human Review router at /reviews")
 except Exception as exc:
     logger.warning("Failed to mount Phase 8A review router: %s", exc)
+
+logger.info("[STARTUP] FastAPI initialized")
 
 
 # ---------------- Final ML Phase: Multi-Model Orchestrator Endpoint ----------------

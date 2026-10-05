@@ -10,9 +10,8 @@ from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-import main
-
 review_router = APIRouter(prefix="/reviews", tags=["AI Reviews"])
+import main
 
 
 def require_reviewer_user(

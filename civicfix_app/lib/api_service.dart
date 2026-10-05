@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
+import 'package:image/image.dart' as img;
 
 // NEW: Distinct exception types per stage/failure-kind, so the UI layer
 // can tell a slow-but-working server apart from a genuine failure, and
@@ -731,10 +731,19 @@ class ApiService {
     }
   }
 
-  /// Optimizes image bytes before upload (downscales to <= 1024x1024) to reduce upload latency.
-  /// Preserves native JPEG efficiency without inflating to heavy PNGs.
-  /// Falls back safely to original bytes on failure or in test environments.
-  static Future<Uint8List> optimizeImageBytes(XFile imageFile, {int maxDimension = 1024, Uint8List? preLoadedBytes}) async {
+  /// Optimizes image bytes before upload:
+  /// - Inspects actual dimensions and byte size.
+  /// - If the image exceeds [maxDimension] (default 1024) OR encoded size exceeds 500 KB,
+  ///   downscales and recompresses to JPEG (quality ~80).
+  /// - Bakes EXIF orientation into pixels so the image remains properly oriented.
+  /// - Preserves already-small images (<= 1024x1024 AND <= 500 KB) without re-encoding overhead.
+  /// - Falls back safely to input bytes on decode errors.
+  static Future<Uint8List> optimizeImageBytes(
+    XFile imageFile, {
+    int maxDimension = 1024,
+    Uint8List? preLoadedBytes,
+    int quality = 80,
+  }) async {
     Uint8List bytes;
     try {
       bytes = preLoadedBytes ?? await imageFile.readAsBytes();
@@ -745,30 +754,55 @@ class ApiService {
       return bytes;
     }
 
-    // Check if the image is already a JPEG (SOI magic bytes 0xFF, 0xD8)
-    final bool isJpeg = bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    try {
+      // Decode image metadata/pixels using pure-Dart package:image
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) {
+        return bytes;
+      }
 
-    // Picked JPEGs are already constrained by ImagePicker (<= 1024x1024, quality 85).
-    // Preserve JPEG directly to avoid converting to heavy lossless PNG payloads.
-    if (isJpeg || bytes.lengthInBytes <= 500 * 1024) {
+      // Check if image already satisfies constraints:
+      // dimensions <= maxDimension AND byte size <= 500 KB
+      final bool isJpeg = bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+      if (isJpeg &&
+          decoded.width <= maxDimension &&
+          decoded.height <= maxDimension &&
+          bytes.lengthInBytes <= 500 * 1024) {
+        return bytes;
+      }
+
+      // Bake EXIF orientation so image pixels are right-side-up
+      var processed = img.bakeOrientation(decoded);
+
+      // Downscale if either dimension exceeds maxDimension
+      if (processed.width > maxDimension || processed.height > maxDimension) {
+        if (processed.width >= processed.height) {
+          processed = img.copyResize(
+            processed,
+            width: maxDimension,
+            interpolation: img.Interpolation.linear,
+          );
+        } else {
+          processed = img.copyResize(
+            processed,
+            height: maxDimension,
+            interpolation: img.Interpolation.linear,
+          );
+        }
+      }
+
+      // Re-encode to high-quality lightweight JPEG (target: ~100-300 KB)
+      final compressed = Uint8List.fromList(img.encodeJpg(processed, quality: quality));
+
+      // Adopt compressed bytes if smaller than original or if original was oversized
+      if (compressed.lengthInBytes < bytes.lengthInBytes || bytes.lengthInBytes > 500 * 1024) {
+        return compressed;
+      }
+      return bytes;
+    } catch (e) {
+      debugPrint('[ApiService][optimizeImageBytes] Fallback to raw bytes: $e');
       return bytes;
     }
-    try {
-      final codec = await ui.instantiateImageCodec(
-        bytes,
-        targetWidth: maxDimension,
-      );
-      final frame = await codec.getNextFrame();
-      final image = frame.image;
-      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      // Only adopt the re-encoded bytes if they actually reduce payload size.
-      if (byteData != null && byteData.lengthInBytes < bytes.lengthInBytes) {
-        return byteData.buffer.asUint8List();
-      }
-    } catch (_) {
-      // In headless test environments or if codec fails, fall back safely to raw bytes
-    }
-    return bytes;
   }
 
   // NOTE: /detect runs YOLO inference on Render's free-tier CPU, which can
@@ -998,6 +1032,7 @@ class ApiService {
     required double latitude,
     required double longitude,
     required String location,
+    String? userDescription,
     Uint8List? preOptimizedBytes,
   }) async {
     final uri = Uri.parse('$baseUrl/complaints/check-and-create');
@@ -1015,6 +1050,9 @@ class ApiService {
     request.fields['latitude'] = latitude.toString();
     request.fields['longitude'] = longitude.toString();
     request.fields['location'] = location;
+    if (userDescription != null && userDescription.trim().isNotEmpty) {
+      request.fields['user_description'] = userDescription.trim();
+    }
 
     debugPrint(
       '[ApiService][complaint_send] POST /complaints/check-and-create — '

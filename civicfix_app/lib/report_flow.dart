@@ -4053,6 +4053,7 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
         latitude: widget.draft.latitude,
         longitude: widget.draft.longitude,
         location: widget.draft.location,
+        userDescription: widget.draft.details,
       );
 
       final complaint = result['complaint'] as Map<String, dynamic>?;

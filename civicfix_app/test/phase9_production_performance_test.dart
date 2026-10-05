@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:civicfix_app/api_service.dart';
 import 'package:civicfix_app/report_flow.dart';
@@ -96,15 +97,71 @@ void main() {
 
   group('Phase 9B: Production Performance & Zero Delays', () {
     test('Image byte optimization preserves small images without re-encoding overhead', () async {
-      final fakeBytes = Uint8List(100 * 1024); // 100 KB
-      final xfile = XFile.fromData(fakeBytes, name: 'pothole.jpg');
+      final smallImg = img.Image(width: 512, height: 512);
+      final smallJpg = Uint8List.fromList(img.encodeJpg(smallImg, quality: 80));
+      final xfile = XFile.fromData(smallJpg, name: 'small.jpg');
 
       final stopwatch = Stopwatch()..start();
       final resultBytes = await ApiService.optimizeImageBytes(xfile);
       stopwatch.stop();
 
+      expect(resultBytes.lengthInBytes, equals(smallJpg.lengthInBytes));
+      expect(stopwatch.elapsedMilliseconds, lessThan(1000));
+    });
+
+    test('1024x1024 JPEG is accepted within bounds', () async {
+      final img1024 = img.Image(width: 1024, height: 1024);
+      final bytes1024 = Uint8List.fromList(img.encodeJpg(img1024, quality: 80));
+      final xfile = XFile.fromData(bytes1024, name: 'standard.jpg');
+
+      final resultBytes = await ApiService.optimizeImageBytes(xfile);
+      final decoded = img.decodeImage(resultBytes);
+
+      expect(decoded, isNotNull);
+      expect(decoded!.width, lessThanOrEqualTo(1024));
+      expect(decoded.height, lessThanOrEqualTo(1024));
+      expect(resultBytes[0], equals(0xFF));
+      expect(resultBytes[1], equals(0xD8));
+    });
+
+    test('2000x1500 camera JPEG is downscaled to max dimension 1024', () async {
+      final img2000 = img.Image(width: 2000, height: 1500);
+      final bytes2000 = Uint8List.fromList(img.encodeJpg(img2000, quality: 85));
+      final xfile = XFile.fromData(bytes2000, name: 'camera_2000.jpg');
+
+      final resultBytes = await ApiService.optimizeImageBytes(xfile);
+      final decoded = img.decodeImage(resultBytes);
+
+      expect(decoded, isNotNull);
+      expect(decoded!.width, equals(1024));
+      expect(decoded.height, equals(768));
+      expect(resultBytes[0], equals(0xFF));
+      expect(resultBytes[1], equals(0xD8));
+    });
+
+    test('4000x3000 Motorola camera JPEG is downscaled and compressed to lightweight payload', () async {
+      final img4000 = img.Image(width: 4000, height: 3000);
+      final bytes4000 = Uint8List.fromList(img.encodeJpg(img4000, quality: 85));
+      final xfile = XFile.fromData(bytes4000, name: 'moto_edge50.jpg');
+
+      final resultBytes = await ApiService.optimizeImageBytes(xfile);
+      final decoded = img.decodeImage(resultBytes)!;
+
+      debugPrint('[IMAGE_METRICS] 4000x3000 camera image: BEFORE=${bytes4000.lengthInBytes} bytes (${(bytes4000.lengthInBytes / (1024 * 1024)).toStringAsFixed(2)} MB, 4000x3000) -> AFTER=${resultBytes.lengthInBytes} bytes (${(resultBytes.lengthInBytes / 1024).toStringAsFixed(1)} KB, ${decoded.width}x${decoded.height})');
+
+      expect(decoded.width, equals(1024));
+      expect(decoded.height, equals(768));
+      expect(resultBytes.lengthInBytes, lessThan(350 * 1024));
+      expect(resultBytes[0], equals(0xFF));
+      expect(resultBytes[1], equals(0xD8));
+    });
+
+    test('Non-image or fallback byte array preserves original bytes safely', () async {
+      final fakeBytes = Uint8List(100 * 1024);
+      final xfile = XFile.fromData(fakeBytes, name: 'raw.bin');
+
+      final resultBytes = await ApiService.optimizeImageBytes(xfile);
       expect(resultBytes.lengthInBytes, equals(100 * 1024));
-      expect(stopwatch.elapsedMilliseconds, lessThan(100));
     });
 
     test('Parallel AI dispatch executes within real response time without artificial waiting', () async {

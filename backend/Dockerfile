@@ -1,6 +1,6 @@
 FROM python:3.11-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 OMP_NUM_THREADS=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2 OMP_NUM_THREADS=1 YOLO_CONFIG_DIR=/app/.config/Ultralytics YOLO_OFFLINE=true
 
 WORKDIR /app
 
@@ -23,4 +23,4 @@ RUN pip install --no-cache-dir torch torchvision --index-url https://download.py
     && python -c "from ultralytics.utils.checks import check_font; check_font()"
 COPY . .
 EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "alembic upgrade head && echo '[STARTUP] Alembic complete' && uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
