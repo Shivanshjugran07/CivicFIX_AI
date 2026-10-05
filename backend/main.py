@@ -363,8 +363,8 @@ def get_current_user_optional(
 
 
 def require_municipality_user(current_user: UserDB = Depends(get_current_user)) -> UserDB:
-    """Require a municipality staff member or administrator for mutations."""
-    if current_user.role not in {"admin", "municipality"}:
+    """Require a municipality staff member, reviewer, or administrator for mutations."""
+    if current_user.role not in {"admin", "municipality", "reviewer"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Municipality access required")
     return current_user
 
@@ -1372,6 +1372,29 @@ def login(payload: UserLogin, background_tasks: BackgroundTasks, db: Session = D
         message="OTP sent to your email. Please verify to complete login.",
         email=user.email,
     )
+
+
+@app.post("/auth/officer-login", response_model=TokenResponse)
+def officer_login(payload: UserLogin, db: Session = Depends(get_db)):
+    """
+    Direct authenticated login for authorized municipal officers, reviewers, and admins.
+    Authoritative server-side RBAC: citizen accounts are strictly rejected with 403 Forbidden.
+    """
+    user = db.query(UserDB).filter(UserDB.email == payload.email.lower()).first()
+    if not user or not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status_code=401, detail="Incorrect email or password")
+    if not user.is_verified:
+        raise HTTPException(status_code=403, detail="Account is not verified. Please contact administrator.")
+
+    role = getattr(user, "role", "citizen")
+    if role not in {"admin", "municipality", "reviewer"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied — This account is not authorized for municipal operations.",
+        )
+
+    token = create_access_token({"sub": user.id, "role": role})
+    return TokenResponse(access_token=token, user=user_to_response(user))
 
 
 PASSWORD_RESET_REQUEST_MESSAGE = (
