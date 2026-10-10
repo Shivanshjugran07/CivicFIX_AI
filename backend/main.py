@@ -2740,6 +2740,14 @@ try:
 except Exception as exc:
     logger.warning("Failed to mount Phase 8A review router: %s", exc)
 
+# ---------------- Phase C Isolated Benchmark Review Router ----------------
+try:
+    from routers.benchmark_review_router import benchmark_review_router
+    app.include_router(benchmark_review_router)
+    logger.info("Mounted Phase C Benchmark Review router at /benchmark-review")
+except Exception as exc:
+    logger.warning("Failed to mount Phase C benchmark review router: %s", exc)
+
 logger.info("[STARTUP] FastAPI initialized")
 
 
