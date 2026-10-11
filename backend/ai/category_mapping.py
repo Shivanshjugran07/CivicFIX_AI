@@ -41,36 +41,84 @@ CANONICAL_APP_CATEGORIES: List[str] = [
 
 # Aliases mapping for user/client inputs to canonical category strings
 CATEGORY_ALIAS_MAP: Dict[str, str] = {
+    # Pothole / Road Damage
     "pothole": "Pothole / Road Damage",
     "potholes": "Pothole / Road Damage",
     "road_damage": "Pothole / Road Damage",
     "road damage": "Pothole / Road Damage",
+    "road-damage": "Pothole / Road Damage",
     "road_crack": "Pothole / Road Damage",
+    "road crack": "Pothole / Road Damage",
+    "road-crack": "Pothole / Road Damage",
+    "crack": "Pothole / Road Damage",
+    "cracks": "Pothole / Road Damage",
+    "road_cracks": "Pothole / Road Damage",
+    "road cracks": "Pothole / Road Damage",
+    "road-cracks": "Pothole / Road Damage",
     "pothole / road damage": "Pothole / Road Damage",
+    "pothole/road damage": "Pothole / Road Damage",
+    "pothole / road_damage": "Pothole / Road Damage",
+    # Garbage / Waste
     "garbage": "Garbage / Waste",
     "waste": "Garbage / Waste",
     "trash": "Garbage / Waste",
     "garbage / waste": "Garbage / Waste",
+    "garbage/waste": "Garbage / Waste",
+    "garbage_waste": "Garbage / Waste",
+    "garbage-waste": "Garbage / Waste",
+    # Street Light
     "street_light": "Street Light",
     "streetlight": "Street Light",
     "street light": "Street Light",
+    "street-light": "Street Light",
     "lamp": "Street Light",
+    "street lamp": "Street Light",
+    "street_lamp": "Street Light",
+    # Water Leakage
     "water_leak": "Water Leakage",
     "water_leakage": "Water Leakage",
     "water leak": "Water Leakage",
     "water leakage": "Water Leakage",
+    "water-leak": "Water Leakage",
+    "water-leakage": "Water Leakage",
+    "pipe_leak": "Water Leakage",
+    "pipe leak": "Water Leakage",
+    # Waterlogging / Drainage
     "waterlog": "Waterlogging / Drainage",
     "waterlogging": "Waterlogging / Drainage",
+    "water_logging": "Waterlogging / Drainage",
     "drainage": "Waterlogging / Drainage",
     "waterlogging / drainage": "Waterlogging / Drainage",
+    "waterlogging/drainage": "Waterlogging / Drainage",
+    "waterlogging_drainage": "Waterlogging / Drainage",
+    # Traffic Light / Signal
     "traffic_light": "Traffic Light / Signal",
     "traffic_signal": "Traffic Light / Signal",
     "traffic light": "Traffic Light / Signal",
     "traffic signal": "Traffic Light / Signal",
+    "traffic-light": "Traffic Light / Signal",
+    "traffic-signal": "Traffic Light / Signal",
     "traffic light / signal": "Traffic Light / Signal",
+    "traffic light/signal": "Traffic Light / Signal",
+    "traffic_light_signal": "Traffic Light / Signal",
+    # Other Civic Issue & 8th Category (Construction / Public Works / Open Manhole)
     "other": "Other Civic Issue",
     "other_civic_hazard": "Other Civic Issue",
     "other civic issue": "Other Civic Issue",
+    "other_civic_issue": "Other Civic Issue",
+    "other-civic-issue": "Other Civic Issue",
+    "construction": "Other Civic Issue",
+    "construction / public works": "Other Civic Issue",
+    "construction/public works": "Other Civic Issue",
+    "construction_public_works": "Other Civic Issue",
+    "construction-public-works": "Other Civic Issue",
+    "public works": "Other Civic Issue",
+    "public_works": "Other Civic Issue",
+    "open manhole": "Other Civic Issue",
+    "open_manhole": "Other Civic Issue",
+    "manhole": "Other Civic Issue",
+    "excavation": "Other Civic Issue",
+    "road excavation": "Other Civic Issue",
 }
 
 
@@ -83,19 +131,27 @@ def normalize_app_category(category_input: Optional[str]) -> str:
         return "Other Civic Issue"
 
     cleaned = category_input.strip().lower()
+    if not cleaned:
+        return "Other Civic Issue"
 
     # Exact alias match
     if cleaned in CATEGORY_ALIAS_MAP:
         return CATEGORY_ALIAS_MAP[cleaned]
 
-    # Partial substring heuristics
-    if "pothole" in cleaned or "crack" in cleaned or "road" in cleaned:
+    # Normalized punctuation match (replace hyphens/underscores/slashes with spaces)
+    spaced = cleaned.replace("-", " ").replace("_", " ").replace("/", " ")
+    spaced = " ".join(spaced.split())
+    if spaced in CATEGORY_ALIAS_MAP:
+        return CATEGORY_ALIAS_MAP[spaced]
+
+    # Partial substring heuristics (avoid greedy matching of generic words like 'road')
+    if "pothole" in cleaned or "crack" in cleaned or "road damage" in cleaned or "road defect" in cleaned:
         return "Pothole / Road Damage"
-    if "garbage" in cleaned or "waste" in cleaned or "trash" in cleaned:
+    if "garbage" in cleaned or "waste" in cleaned or "trash" in cleaned or "litter" in cleaned:
         return "Garbage / Waste"
-    if "street" in cleaned and "light" in cleaned:
+    if ("street" in cleaned and "light" in cleaned) or "lamp" in cleaned:
         return "Street Light"
-    if "leak" in cleaned or "pipe" in cleaned:
+    if "leak" in cleaned or "pipe burst" in cleaned or "burst pipe" in cleaned:
         return "Water Leakage"
     if "waterlog" in cleaned or "flood" in cleaned or "drain" in cleaned:
         return "Waterlogging / Drainage"

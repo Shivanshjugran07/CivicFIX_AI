@@ -2427,6 +2427,9 @@ class CategoryValidationResult {
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
+  final String? decision;
+  final bool canSubmit;
+  final String validationStatus;
 
   const CategoryValidationResult({
     required this.isValid,
@@ -2435,29 +2438,69 @@ class CategoryValidationResult {
     this.severity,
     this.confidence,
     this.roadDamageScore,
+    this.decision,
+    this.canSubmit = true,
+    this.validationStatus = 'MATCH',
   });
 
   factory CategoryValidationResult.valid({
     String? severity,
     double? confidence,
     int? roadDamageScore,
+    String? detectedCategoryTitle,
+    String? message,
+    String? decision,
+    bool canSubmit = true,
+    String validationStatus = 'MATCH',
   }) {
     return CategoryValidationResult(
       isValid: true,
       severity: severity,
       confidence: confidence,
       roadDamageScore: roadDamageScore,
+      detectedCategoryTitle: detectedCategoryTitle,
+      message: message,
+      decision: decision,
+      canSubmit: canSubmit,
+      validationStatus: validationStatus,
+    );
+  }
+
+  factory CategoryValidationResult.needsReview({
+    required String detectedCategoryTitle,
+    required String message,
+    double? confidence,
+    String? decision,
+  }) {
+    return CategoryValidationResult(
+      isValid: true,
+      detectedCategoryTitle: detectedCategoryTitle,
+      message: message,
+      confidence: confidence,
+      decision: decision ?? 'NEEDS_REVIEW',
+      canSubmit: true,
+      validationStatus: 'NEEDS_REVIEW',
+      severity: 'Low',
+      roadDamageScore: 20,
     );
   }
 
   factory CategoryValidationResult.mismatch({
     required String detectedCategoryTitle,
     required String message,
+    double? confidence,
+    String? decision,
+    bool canSubmit = false,
+    String validationStatus = 'MISMATCH',
   }) {
     return CategoryValidationResult(
       isValid: false,
       detectedCategoryTitle: detectedCategoryTitle,
       message: message,
+      confidence: confidence,
+      decision: decision,
+      canSubmit: canSubmit,
+      validationStatus: validationStatus,
     );
   }
 }
@@ -2546,6 +2589,47 @@ class CategoryValidator {
     required String selectedCategory,
   })? categoryValidatorOverride;
 
+  /// Checks if a legacy 4-field response (without validation_status/can_submit)
+  /// contains evidence of a matching sub-threshold category detection.
+  static bool _isLegacySubthresholdMatchingEvidence(
+    String categoryId,
+    String? reason,
+  ) {
+    if (reason == null || reason.isEmpty) return false;
+    final lower = reason.toLowerCase();
+    if (!lower.contains('below') || !lower.contains('detected:')) return false;
+
+    // Check if the detected label in the reason string matches the selected category
+    switch (categoryId) {
+      case 'garbage':
+        return lower.contains('garbage_waste') ||
+            lower.contains('garbage') ||
+            lower.contains('waste');
+      case 'pothole':
+        return lower.contains('pothole') ||
+            lower.contains('road_crack') ||
+            lower.contains('road damage');
+      case 'street_light':
+        return lower.contains('street_light') ||
+            lower.contains('streetlight') ||
+            lower.contains('street light');
+      case 'water_leakage':
+        return lower.contains('water_leak') ||
+            lower.contains('water leakage') ||
+            lower.contains('pipe');
+      case 'waterlogging':
+        return lower.contains('waterlog') ||
+            lower.contains('drainage') ||
+            lower.contains('waterlogging');
+      case 'traffic_signal':
+        return lower.contains('traffic_light') ||
+            lower.contains('traffic_signal') ||
+            lower.contains('traffic signal');
+      default:
+        return false;
+    }
+  }
+
   /// Registers a category-specific detector (e.g. for testing or future models).
   static void registerDetector(CategoryDetector detector) {
     _detectors[detector.categoryId] = detector;
@@ -2615,8 +2699,16 @@ class CategoryValidator {
             detectedCategoryTitle: detectedCat,
             message: reason ??
                 'This image could not be verified as a valid civic issue.',
+            decision: 'CATEGORY_MISMATCH',
           );
         }
+        return CategoryValidationResult.valid(
+          detectedCategoryTitle: detectedCat,
+          message: reason,
+          decision: 'DEFERRED',
+          // A deferred result has no Candidate1 class prediction.
+          confidence: null,
+        );
       } on CategoryValidationException {
         rethrow;
       } catch (e) {
@@ -2624,7 +2716,6 @@ class CategoryValidator {
           'AI category validation failed. Please try again.',
         );
       }
-      return CategoryValidationResult.valid();
     }
 
     // 2. Pothole / Road Damage:
@@ -2682,29 +2773,94 @@ class CategoryValidator {
       final String validationDetected =
           validationResult['detected_category'] as String? ?? 'Unclear / Unsupported';
       final String? validationReason = validationResult['reason'] as String?;
+      final double? candidate1Confidence =
+          (validationResult['confidence'] as num?)?.toDouble();
+
+      final bool isLegacySubthresholdMatch = !validationMatched &&
+          validationResult['validation_status'] == null &&
+          _isLegacySubthresholdMatchingEvidence(selectedCategory.id, validationReason);
+
+      final String validationStatus =
+          validationResult['validation_status'] as String? ??
+          (isLegacySubthresholdMatch
+              ? 'NEEDS_REVIEW'
+              : (validationMatched ? 'MATCH' : 'MISMATCH'));
+      final bool canSubmit =
+          validationResult['can_submit'] as bool? ??
+          (isLegacySubthresholdMatch || validationMatched);
 
       debugPrint('[AI] result processing: ${processStopwatch.elapsedMilliseconds} ms');
       debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
 
       if (!validationMatched || validationDetected != 'Pothole / Road Damage') {
+        if (validationStatus == 'NEEDS_REVIEW' || (canSubmit && !validationMatched)) {
+          if (output != null && output.detected) {
+            return CategoryValidationResult.valid(
+              severity: output.severity,
+              confidence: candidate1Confidence,
+              roadDamageScore: output.roadDamageScore,
+              detectedCategoryTitle: 'Pothole / Road Damage',
+              message: validationReason,
+              decision: 'VALIDATED',
+              canSubmit: true,
+              validationStatus: 'MATCH',
+            );
+          }
+          return CategoryValidationResult.needsReview(
+            detectedCategoryTitle: selectedCategory.title,
+            message: validationReason ??
+                'AI could not confirm ${selectedCategory.title} with high confidence. Report will be submitted for municipal verification.',
+            confidence: candidate1Confidence,
+            decision: 'NEEDS_REVIEW',
+          );
+        }
+
         return CategoryValidationResult.mismatch(
           detectedCategoryTitle: validationDetected,
           message: validationReason ??
               'This image appears to show $validationDetected, not ${selectedCategory.title}.',
+          confidence: candidate1Confidence,
+          decision: validationStatus == 'INVALID' ? 'INVALID_IMAGE' : 'CATEGORY_MISMATCH',
+          canSubmit: false,
+          validationStatus: validationStatus,
         );
       }
 
+      final int? serverDamageScore =
+          (validationResult['road_damage_score'] as num?)?.toInt();
+      final String? serverSeverity =
+          validationResult['severity'] as String?;
+
       if (output != null && output.detected) {
         return CategoryValidationResult.valid(
-          severity: output.severity,
-          confidence: output.confidence,
-          roadDamageScore: output.roadDamageScore,
+          severity: output.severity ?? serverSeverity ?? 'Low',
+          // /detect may provide road metrics, but Candidate1 validation is the
+          // authoritative source for the confidence shown in ML verification.
+          confidence: candidate1Confidence,
+          roadDamageScore: output.roadDamageScore ?? serverDamageScore ?? 20,
+          detectedCategoryTitle: validationDetected,
+          message: validationReason,
+          decision: 'VALIDATED',
+          canSubmit: true,
+          validationStatus: 'MATCH',
         );
       } else {
-        return CategoryValidationResult.mismatch(
-          detectedCategoryTitle: 'Non-Pothole / Unsupported Issue',
-          message:
-              'This image does not appear to show clear road damage or potholes.',
+        // Candidate 1 confirmed 'Pothole / Road Damage' (e.g., road_crack or subtle pothole
+        // that legacy single-class /detect missed). Do not reject verified civic road damage.
+        final int resolvedScore = serverDamageScore ??
+            ((candidate1Confidence ?? 0.5) * 100).round().clamp(20, 100);
+        final String resolvedSeverity = serverSeverity ??
+            ((resolvedScore > 75) ? 'High' : (resolvedScore > 50 ? 'Medium' : 'Low'));
+
+        return CategoryValidationResult.valid(
+          severity: resolvedSeverity,
+          confidence: candidate1Confidence,
+          roadDamageScore: resolvedScore,
+          detectedCategoryTitle: validationDetected,
+          message: validationReason,
+          decision: 'VALIDATED',
+          canSubmit: true,
+          validationStatus: 'MATCH',
         );
       }
     }
@@ -2740,19 +2896,62 @@ class CategoryValidator {
     final String validationDetected =
         validationResult['detected_category'] as String? ?? 'Unclear / Unsupported';
     final String? validationReason = validationResult['reason'] as String?;
+    final double? candidate1Confidence =
+        selectedCategory.id == 'other'
+            ? null
+            : (validationResult['confidence'] as num?)?.toDouble();
+    final bool isLegacySubthresholdMatch = !validationMatched &&
+        validationResult['validation_status'] == null &&
+        _isLegacySubthresholdMatchingEvidence(selectedCategory.id, validationReason);
+
+    final String validationStatus =
+        validationResult['validation_status'] as String? ??
+        (isLegacySubthresholdMatch
+            ? 'NEEDS_REVIEW'
+            : (validationMatched ? 'MATCH' : 'MISMATCH'));
+    final bool canSubmit =
+        validationResult['can_submit'] as bool? ??
+        (isLegacySubthresholdMatch || validationMatched);
+    final int? serverDamageScore =
+        (validationResult['road_damage_score'] as num?)?.toInt();
+    final String? serverSeverity =
+        validationResult['severity'] as String?;
 
     debugPrint('[AI] result processing: ${processStopwatch.elapsedMilliseconds} ms');
     debugPrint('[AI] total: ${totalStopwatch.elapsedMilliseconds} ms');
+
+    if (validationStatus == 'NEEDS_REVIEW' || (canSubmit && !validationMatched)) {
+      return CategoryValidationResult.needsReview(
+        detectedCategoryTitle: selectedCategory.title,
+        message: validationReason ??
+            'AI could not confirm ${selectedCategory.title} with high confidence. Report will be submitted for municipal verification.',
+        confidence: candidate1Confidence,
+        decision: 'NEEDS_REVIEW',
+      );
+    }
 
     if (!validationMatched) {
       return CategoryValidationResult.mismatch(
         detectedCategoryTitle: validationDetected,
         message: validationReason ??
             'This image appears to show $validationDetected, not ${selectedCategory.title}.',
+        confidence: candidate1Confidence,
+        decision: validationStatus == 'INVALID' ? 'INVALID_IMAGE' : 'CATEGORY_MISMATCH',
+        canSubmit: false,
+        validationStatus: validationStatus,
       );
     }
 
-    return CategoryValidationResult.valid();
+    return CategoryValidationResult.valid(
+      detectedCategoryTitle: validationDetected,
+      message: validationReason,
+      confidence: candidate1Confidence,
+      severity: serverSeverity,
+      roadDamageScore: serverDamageScore,
+      decision: 'VALIDATED',
+      canSubmit: true,
+      validationStatus: 'MATCH',
+    );
   }
 }
 
@@ -2858,7 +3057,9 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
       setState(() {
         _isSuccess = true;
         _validationResult = validation;
-        _statusText = 'Issue Verified';
+        _statusText = validation.validationStatus == 'NEEDS_REVIEW'
+            ? 'Pending Municipal Review'
+            : 'Issue Verified';
       });
     } on CategoryValidationException catch (e) {
       if (!mounted) return;
@@ -2922,7 +3123,11 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
         elevation: 0,
         automaticallyImplyLeading: false,
         title: Text(
-          _isSuccess ? 'Issue Verified' : 'AI Verification',
+          _isSuccess
+              ? (_validationResult?.validationStatus == 'NEEDS_REVIEW'
+                  ? 'Pending Review'
+                  : 'Issue Verified')
+              : 'AI Verification',
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
@@ -3141,9 +3346,13 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
     bool isDark,
   ) {
     final validation = _validationResult;
-    final hasSeverity = validation?.severity != null;
-    final hasConfidence = validation?.confidence != null;
-    final hasRoadDamage = validation?.roadDamageScore != null;
+    final isNeedsReview = validation?.validationStatus == 'NEEDS_REVIEW';
+    final hasSeverity = validation?.severity != null && !isNeedsReview;
+    final hasConfidence = validation?.confidence != null && !isNeedsReview;
+    final hasRoadDamage = validation?.roadDamageScore != null && !isNeedsReview;
+    final accentThemeColor = isNeedsReview
+        ? const Color(0xFFD97706)
+        : (isDark ? AppDarkColors.success : kPrimaryGreen);
 
     return Column(
       children: [
@@ -3165,30 +3374,30 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                     height: 76,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: (isDark ? AppDarkColors.success : kPrimaryGreen).withValues(alpha: 0.16),
+                      color: accentThemeColor.withValues(alpha: 0.16),
                       border: Border.all(
-                        color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                        color: accentThemeColor,
                         width: 2.5,
                       ),
                       boxShadow: isDark
                           ? [
                               BoxShadow(
-                                color: AppDarkColors.success.withValues(alpha: 0.35),
+                                color: accentThemeColor.withValues(alpha: 0.35),
                                 blurRadius: 18,
                                 offset: const Offset(0, 4),
                               ),
                             ]
                           : [
-                              const BoxShadow(
-                                color: Color(0x281B7A3E),
+                              BoxShadow(
+                                color: accentThemeColor.withValues(alpha: 0.20),
                                 blurRadius: 16,
-                                offset: Offset(0, 4),
+                                offset: const Offset(0, 4),
                               ),
                             ],
                     ),
                     child: Icon(
-                      Icons.check_rounded,
-                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                      isNeedsReview ? Icons.schedule_rounded : Icons.check_rounded,
+                      color: accentThemeColor,
                       size: 44,
                     ),
                   ),
@@ -3196,7 +3405,7 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                 const SizedBox(height: 18),
 
                 Text(
-                  '✓ Issue Verified',
+                  isNeedsReview ? 'Pending Municipal Review' : '✓ Issue Verified',
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.w800,
@@ -3206,7 +3415,9 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Photo verified by CivicFix AI for ${widget.category.title}',
+                  isNeedsReview
+                      ? 'AI could not confirm ${widget.category.title} automatically. Report will be submitted for municipal verification.'
+                      : 'Photo verified by CivicFix AI for ${widget.category.title}',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13.5,
@@ -3272,17 +3483,19 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                                 Row(
                                   children: [
                                     Icon(
-                                      Icons.verified_rounded,
+                                      isNeedsReview ? Icons.schedule_rounded : Icons.verified_rounded,
                                       size: 14,
-                                      color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                      color: accentThemeColor,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
-                                      'Category Match Confirmed',
+                                      isNeedsReview
+                                          ? 'Pending Municipal Verification'
+                                          : 'Category Match Confirmed',
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
-                                        color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                        color: accentThemeColor,
                                       ),
                                     ),
                                   ],
@@ -3298,6 +3511,33 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
                         height: 1,
                       ),
                       const SizedBox(height: 14),
+
+                      if (isNeedsReview) ...[
+                        _buildResultMetricRow(
+                          label: 'Verification Status',
+                          valueWidget: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: accentThemeColor.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: accentThemeColor.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Text(
+                              'Requires Officer Review',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: accentThemeColor,
+                              ),
+                            ),
+                          ),
+                          titleColor: titleColor,
+                          subColor: subColor,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
 
                       // Genuine AI Metrics (if available)
                       if (hasSeverity) ...[
@@ -4059,6 +4299,8 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
 
       final complaint = result['complaint'] as Map<String, dynamic>?;
       final id = complaint?['id'] as String? ?? '';
+      final complaintStatus = complaint?['status'] as String? ??
+          (result['duplicate'] == true ? 'Corroborated' : 'Submitted');
 
       if (!mounted) return;
 
@@ -4074,6 +4316,7 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
             draft: widget.draft,
             complaintId: id,
             duplicate: result['duplicate'] as bool? ?? false,
+            status: complaintStatus,
           ),
         ),
       );
@@ -4496,11 +4739,13 @@ class _ComplaintSuccessStepScreen extends StatefulWidget {
   final _ComplaintDraft draft;
   final String complaintId;
   final bool duplicate;
+  final String status;
 
   const _ComplaintSuccessStepScreen({
     required this.draft,
     required this.complaintId,
     required this.duplicate,
+    this.status = 'Submitted',
   });
 
   @override
@@ -4536,9 +4781,12 @@ class _ComplaintSuccessStepScreenState
     final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
     final cardColor = isDark ? AppDarkColors.surface : Colors.white;
     final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+    final isPending = widget.status.toLowerCase().contains('pending');
     final successColor = widget.duplicate
         ? (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7))
-        : (isDark ? AppDarkColors.success : kPrimaryGreen);
+        : (isPending
+            ? const Color(0xFFD97706)
+            : (isDark ? AppDarkColors.success : kPrimaryGreen));
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -4547,7 +4795,9 @@ class _ComplaintSuccessStepScreenState
         elevation: 0,
         automaticallyImplyLeading: false,
         title: Text(
-          widget.duplicate ? 'Similar Issue Detected' : 'Complaint Submitted',
+          widget.duplicate
+              ? 'Similar Issue Detected'
+              : (isPending ? 'Submitted for Review' : 'Complaint Submitted'),
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
@@ -4593,7 +4843,9 @@ class _ComplaintSuccessStepScreenState
                             ],
                           ),
                           child: Icon(
-                            widget.duplicate ? Icons.verified_outlined : Icons.check_rounded,
+                            widget.duplicate
+                                ? Icons.verified_outlined
+                                : (isPending ? Icons.schedule_rounded : Icons.check_rounded),
                             color: successColor,
                             size: 44,
                           ),
@@ -4601,7 +4853,9 @@ class _ComplaintSuccessStepScreenState
                       ),
                       const SizedBox(height: 20),
                       Text(
-                        widget.duplicate ? 'Similar Issue Already Reported' : '✓ Complaint Submitted',
+                        widget.duplicate
+                            ? 'Similar Issue Already Reported'
+                            : (isPending ? 'Complaint Submitted for Review' : '✓ Complaint Submitted'),
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
@@ -4614,7 +4868,9 @@ class _ComplaintSuccessStepScreenState
                       Text(
                         widget.duplicate
                             ? 'A similar report was already registered nearby. Your submission has corroborated this issue in the civic database rather than creating a duplicate entry.'
-                            : 'Thank you for helping improve your city.',
+                            : (isPending
+                                ? 'Your report has been submitted with status ${widget.status} and will be verified by municipal staff before dispatch.'
+                                : 'Thank you for helping improve your city.'),
                         style: TextStyle(
                           fontSize: 13.5,
                           color: subColor,
@@ -4658,7 +4914,7 @@ class _ComplaintSuccessStepScreenState
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    widget.duplicate ? 'Corroborated' : 'Submitted',
+                                    widget.duplicate ? 'Corroborated' : widget.status,
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,

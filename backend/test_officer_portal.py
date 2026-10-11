@@ -207,7 +207,7 @@ class TestOfficerPortal(unittest.TestCase):
                 side_effect=side_effect,
             ) as verify_token:
                 response = self.client.post("/auth/officer-login", json={"id_token": token})
-                verify_token.assert_called_once_with(token, app=firebase_app)
+                verify_token.assert_called_once_with(token, app=firebase_app, clock_skew_seconds=10)
         return response
 
     def test_00_officer_login_openapi_route_exists(self):
@@ -347,6 +347,7 @@ class TestOfficerPortal(unittest.TestCase):
         items = res_search.json()["complaints"]
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["id"], "CFX-2026-OP-01")
+        self.assertEqual(items[0]["ai_confidence"], 0.92)
 
         # Test filter by status
         res_flt = self.client.get("/reviews/officer/complaints?filter=resolved", headers={"Authorization": f"Bearer {self.reviewer_token}"})

@@ -129,7 +129,7 @@ class TestCategoryValidation(unittest.TestCase):
 
         self.assertTrue(result["matched"])
         self.assertEqual(result["detected_category"], "Other Civic Issue")
-        self.assertEqual(result["confidence"], 0.85)
+        self.assertIsNone(result["confidence"])
 
     @patch("ai.validation_service.validate_civic_image")
     def test_local_category_validation_no_detection(self, mock_validate):
@@ -255,6 +255,114 @@ class TestCategoryValidation(unittest.TestCase):
         self.assertEqual(response["confidence"], 0.0)
         self.assertEqual(response["category"], "No issue detected")
 
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_needs_review(self, mock_validate):
+        """NEEDS_REVIEW decision -> matched=False, can_submit=True, validation_status='NEEDS_REVIEW'."""
+        mock_res = MagicMock()
+        mock_res.valid = False
+        mock_res.decision = ValidationDecisionState.NEEDS_REVIEW
+        mock_res.normalized_selected_category = "Pothole / Road Damage"
+        mock_res.detected_categories = ["Waterlogging / Drainage"]
+        mock_res.confidence = 0.72
+        mock_res.reason = "Standing water may conceal road surface defects; routed to municipal review."
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Pothole / Road Damage",
+        )
+
+        self.assertFalse(result["matched"])
+        self.assertEqual(result["validation_status"], "NEEDS_REVIEW")
+        self.assertTrue(result["can_submit"])
+        self.assertEqual(result["detected_category"], "Unclear / Unsupported")
+        self.assertEqual(result["confidence"], 0.72)
+        self.assertEqual(result["severity"], "Low")
+        self.assertGreaterEqual(result["road_damage_score"], 20)
+
+    @patch("ai.validation_service.validate_civic_image")
+    def test_validate_category_endpoint_returns_needs_review(self, mock_validate):
+        """HTTP POST /validate-category returns 200 with validation_status='NEEDS_REVIEW' and can_submit=True."""
+        mock_res = MagicMock()
+        mock_res.valid = False
+        mock_res.decision = ValidationDecisionState.NEEDS_REVIEW
+        mock_res.normalized_selected_category = "Pothole / Road Damage"
+        mock_res.detected_categories = ["Waterlogging / Drainage"]
+        mock_res.confidence = 0.68
+        mock_res.reason = "Ambiguous road condition: standing water detected"
+        mock_validate.return_value = mock_res
+
+        response = self.client.post(
+            "/validate-category",
+            data={"selected_category": "Pothole / Road Damage"},
+            files={"file": ("test.jpg", self.sample_image_bytes, "image/jpeg")},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        json_data = response.json()
+        self.assertFalse(json_data["matched"])
+        self.assertTrue(json_data["can_submit"])
+        self.assertEqual(json_data["validation_status"], "NEEDS_REVIEW")
+        self.assertIn("Ambiguous road condition", json_data["reason"])
+
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_low_confidence_matching_category(self, mock_validate):
+        """LOW_CONFIDENCE matching detection -> detected_category preserved, validation_status='NEEDS_REVIEW', can_submit=True."""
+        mock_sub = MagicMock()
+        mock_sub.category = "Garbage / Waste"
+        mock_sub.label = "garbage_waste"
+        mock_sub.confidence = 0.178
+
+        mock_res = MagicMock()
+        mock_res.valid = False
+        mock_res.decision = ValidationDecisionState.LOW_CONFIDENCE
+        mock_res.normalized_selected_category = "Garbage / Waste"
+        mock_res.confidence = 0.178
+        mock_res.best_detection = mock_sub
+        mock_res.road_damage_score = 20
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Garbage / Waste",
+        )
+
+        self.assertFalse(result["matched"])
+        self.assertEqual(result["detected_category"], "Garbage / Waste")
+        self.assertEqual(result["validation_status"], "NEEDS_REVIEW")
+        self.assertTrue(result["can_submit"])
+        self.assertAlmostEqual(result["confidence"], 0.178, places=3)
+        self.assertIn("below the automatic threshold", result["reason"])
+
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_low_confidence_mismatching_category(self, mock_validate):
+        """LOW_CONFIDENCE mismatching detection -> detected_category='Unclear / Unsupported', validation_status='MISMATCH', can_submit=False."""
+        mock_sub = MagicMock()
+        mock_sub.category = "Street Light"
+        mock_sub.label = "street_light"
+        mock_sub.confidence = 0.178
+
+        mock_res = MagicMock()
+        mock_res.valid = False
+        mock_res.decision = ValidationDecisionState.LOW_CONFIDENCE
+        mock_res.normalized_selected_category = "Garbage / Waste"
+        mock_res.confidence = 0.178
+        mock_res.best_detection = mock_sub
+        mock_res.reason = "AI confidence (0.18) below required threshold (0.40). Detected: street_light (0.18)."
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Garbage / Waste",
+        )
+
+        self.assertFalse(result["matched"])
+        self.assertEqual(result["detected_category"], "Unclear / Unsupported")
+        self.assertEqual(result["validation_status"], "MISMATCH")
+        self.assertFalse(result["can_submit"])
+        self.assertIn("Detected: street_light", result["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
+

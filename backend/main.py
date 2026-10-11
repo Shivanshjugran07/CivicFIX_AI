@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 import asyncio
 import torch
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Optional, Dict, Any, List
 
 # Prevent CPU thread oversubscription on containerized cloud runners
 try:
@@ -21,13 +21,15 @@ except Exception:
     pass
 
 
+from collections import defaultdict
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status, BackgroundTasks
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
 from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
+from ai.category_mapping import normalize_app_category
 from ultralytics import YOLO
 from PIL import Image, ImageOps
 import imagehash
@@ -412,23 +414,80 @@ def haversine_distance_meters(lat1, lon1, lat2, lon2) -> float:
 
 
 def normalize_category_name(cat: Optional[str]) -> str:
-    """Normalizes category variations (e.g. 'Pothole' vs 'pothole' vs 'Pothole / Road Damage') to a canonical string."""
-    if not cat:
-        return "Other Civic Issue"
-    c = cat.strip().lower()
-    if "pothole" in c or "road" in c:
-        return "Pothole / Road Damage"
-    if "garbage" in c or "waste" in c or "trash" in c:
-        return "Garbage / Waste"
-    if "street" in c and "light" in c:
-        return "Street Light"
-    if "leak" in c or "pipe" in c:
-        return "Water Leakage"
-    if "waterlog" in c or "flood" in c or "drain" in c:
-        return "Waterlogging / Drainage"
-    if "traffic" in c or "signal" in c:
-        return "Traffic Light / Signal"
-    return cat.strip()
+    """
+    Normalizes category variations to a canonical string using the authoritative
+    ai.category_mapping.normalize_app_category implementation.
+    Preserves backward compatibility for all callers.
+    """
+    return normalize_app_category(cat)
+
+
+# In-memory tracking for corroborator user IDs and retry tokens (process-lifetime safety)
+_corroborator_user_cache: Dict[str, set] = defaultdict(set)
+_submission_retry_cache: Dict[str, set] = defaultdict(set)
+
+
+def should_increment_corroboration(
+    existing: ComplaintDB,
+    current_user: Optional[UserDB],
+    new_hash: Any,
+    latitude: float,
+    longitude: float,
+    submission_token: Optional[str] = None,
+) -> bool:
+    """
+    Determines whether a duplicate complaint submission represents an independent
+    citizen report that should increment corroboration_count, or a repeated request /
+    retry from the same reporter that should not.
+    """
+    complaint_id = existing.id
+
+    # 1. Idempotency Key / Request ID check
+    if submission_token:
+        if submission_token in _submission_retry_cache[complaint_id]:
+            logger.info("Duplicate submission identified as retry via submission token: %s", submission_token)
+            return False
+        _submission_retry_cache[complaint_id].add(submission_token)
+
+    # 2. Authenticated reporter comparison
+    if current_user and existing.reporter_user_id:
+        if str(current_user.id) == str(existing.reporter_user_id):
+            # Same reporter resubmitting or retrying their own complaint
+            logger.info("Duplicate submission from original reporter %s; corroboration not incremented", current_user.id)
+            return False
+
+        # Different authenticated reporter
+        if str(current_user.id) in _corroborator_user_cache[complaint_id]:
+            # This user already corroborated this complaint
+            logger.info("Reporter %s already corroborated complaint %s; retry detected", current_user.id, complaint_id)
+            return False
+
+        # Independent citizen corroborating for the first time
+        _corroborator_user_cache[complaint_id].add(str(current_user.id))
+        return True
+
+    # 3. Authenticated user corroborating an anonymous complaint
+    if current_user and existing.reporter_user_id is None:
+        if str(current_user.id) in _corroborator_user_cache[complaint_id]:
+            return False
+        _corroborator_user_cache[complaint_id].add(str(current_user.id))
+        return True
+
+    # 4. Anonymous user against a known reporter's complaint
+    if current_user is None and existing.reporter_user_id is not None:
+        # Missing reporter identity: cannot assume this is a different citizen
+        logger.info("Anonymous duplicate submission for complaint %s with known author; corroboration not incremented", complaint_id)
+        return False
+
+    # 5. Both submissions are unauthenticated (legacy guest flow)
+    # Distinguish first duplicate from repeated retries using visual/spatial fingerprint
+    fingerprint = f"{str(new_hash)}_{round(latitude, 4)}_{round(longitude, 4)}"
+    if fingerprint in _submission_retry_cache[complaint_id]:
+        logger.info("Anonymous duplicate identified as retry via visual/spatial fingerprint")
+        return False
+
+    _submission_retry_cache[complaint_id].add(fingerprint)
+    return True
 
 
 DUPLICATE_DISTANCE_METERS = 100  # how close two reports must be
@@ -885,16 +944,31 @@ FIREBASE_CRED_PATH = os.getenv(
     os.path.join(os.path.dirname(__file__), "firebase-service-account.json"),
 )
 firebase_app = None
-if os.path.exists(FIREBASE_CRED_PATH):
+
+
+def initialize_firebase_admin():
+    """Initialize Firebase Admin once at startup, failing closed if unavailable."""
+    global firebase_app
+    if firebase_app is not None:
+        return firebase_app
+    if not os.path.isfile(FIREBASE_CRED_PATH):
+        raise RuntimeError(
+            "Firebase Admin credentials file was not found at "
+            "FIREBASE_CREDENTIALS_PATH."
+        )
     try:
         cred = credentials.Certificate(FIREBASE_CRED_PATH)
-        firebase_app = firebase_admin.initialize_app(cred)
-        logger.info("[STARTUP] Firebase initialization complete (credentials loaded)")
+        try:
+            firebase_app = firebase_admin.get_app()
+        except ValueError:
+            firebase_app = firebase_admin.initialize_app(cred)
     except Exception as exc:
-        logger.warning("Firebase Admin could not be initialized: %s", exc)
-        logger.info("[STARTUP] Firebase initialization complete (init error, push skipped)")
-else:
-    logger.info("[STARTUP] Firebase initialization complete (credentials not found, push skipped)")
+        raise RuntimeError(
+            "Firebase Admin initialization failed "
+            f"({type(exc).__name__}). Check FIREBASE_CREDENTIALS_PATH."
+        ) from exc
+    logger.info("[STARTUP] Firebase initialization complete (credentials loaded)")
+    return firebase_app
 
 
 def send_push_notification(fcm_token: Optional[str], title: str, body: str):
@@ -1201,6 +1275,7 @@ def promote_initial_admin():
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    initialize_firebase_admin()
     # Schema changes are intentionally applied before startup with
     # `alembic upgrade head`, never with create_all() in an app worker.
     with engine.connect() as connection:
@@ -1391,7 +1466,11 @@ def officer_login(payload: FirebaseOfficerLogin, db: Session = Depends(get_db)):
         )
 
     try:
-        firebase_claims = firebase_auth.verify_id_token(payload.id_token, app=firebase_app)
+        firebase_claims = firebase_auth.verify_id_token(
+            payload.id_token,
+            app=firebase_app,
+            clock_skew_seconds=10,
+        )
     except (firebase_auth.InvalidIdTokenError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -1867,6 +1946,8 @@ async def check_and_create_complaint(
     user_description: Optional[str] = Form(None),
     db: Session = Depends(get_db),
     current_user: Optional[UserDB] = Depends(get_current_user_optional),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    x_request_id: Optional[str] = Header(None, alias="X-Request-ID"),
 ):
     """
     Creates a complaint, but first checks whether this looks like a
@@ -1937,11 +2018,20 @@ async def check_and_create_complaint(
             continue
 
         if hash_difference <= DUPLICATE_HASH_MAX_DIFFERENCE:
-            # Keep one canonical complaint while retaining the fact that
-            # additional citizens independently corroborated the issue.
-            existing.corroboration_count = (existing.corroboration_count or 0) + 1
-            db.commit()
-            db.refresh(existing)
+            # Distinguish retries / self-submissions from genuine independent citizen reports
+            submission_token = idempotency_key or x_request_id
+            if should_increment_corroboration(
+                existing=existing,
+                current_user=current_user,
+                new_hash=new_hash,
+                latitude=latitude,
+                longitude=longitude,
+                submission_token=submission_token,
+            ):
+                existing.corroboration_count = (existing.corroboration_count or 0) + 1
+                db.commit()
+                db.refresh(existing)
+
             return {
                 "duplicate": True,
                 "message": "This issue appears to already be reported nearby.",
@@ -1954,6 +2044,7 @@ async def check_and_create_complaint(
     request_id = f"{file.filename or 'image'}_{str(new_hash)[:8]}_{int(time.time() * 1000)}"
     route_to_unified = rollout_manager.should_route_to_unified(request_id)
 
+    is_needs_review = False
     if route_to_unified:
         from ai.unified_validator import validate_civic_report, UnifiedDecisionState
         val_result = await asyncio.to_thread(
@@ -1963,13 +2054,20 @@ async def check_and_create_complaint(
             user_description=user_description,
         )
         if not val_result.valid:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Visual verification failed ({val_result.decision.value}): {val_result.reason}",
-            )
-        canonical_category = val_result.normalized_selected_category
-        authoritative_severity = val_result.severity
-        authoritative_damage_score = min(val_result.road_damage_score, max(20, road_damage_score)) if val_result.road_damage_score > 0 else 0
+            if val_result.decision in (UnifiedDecisionState.AMBIGUOUS, UnifiedDecisionState.NO_DETECTION):
+                is_needs_review = True
+                canonical_category = val_result.normalized_selected_category
+                authoritative_severity = "Low"
+                authoritative_damage_score = 20
+            else:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Visual verification failed ({val_result.decision.value}): {val_result.reason}",
+                )
+        else:
+            canonical_category = val_result.normalized_selected_category
+            authoritative_severity = val_result.severity
+            authoritative_damage_score = min(val_result.road_damage_score, max(20, road_damage_score)) if val_result.road_damage_score > 0 else 0
     else:
         # ------------------------------------------------------------
         # PHASE 7C: SERVER-SIDE AI VISUAL VALIDATION ENFORCEMENT (LEGACY)
@@ -2043,49 +2141,51 @@ async def check_and_create_complaint(
         if val_result.decision in (
             ValidationDecisionState.NO_DETECTION,
             ValidationDecisionState.LOW_CONFIDENCE,
+            ValidationDecisionState.NEEDS_REVIEW,
         ):
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Visual verification failed: {val_result.reason}. "
-                    "Please upload a clear photo showing the civic issue."
-                ),
-            )
-
-        # Server-authoritative category canonicalization
-        canonical_category = val_result.normalized_selected_category
-
-        # Server-authoritative severity and road damage score validation/bounding
-        # (Prevents direct API clients from claiming arbitrary severity / road_damage_score)
-        if val_result.best_detection is not None:
-            detection_conf = val_result.best_detection.confidence
-            # Provisional server-side damage score based on model confidence
-            server_calculated_score = int(min(100, max(20, round(detection_conf * 100))))
-            # Client-claimed score cannot arbitrarily exceed server-grounded score
-            authoritative_damage_score = min(server_calculated_score, max(20, road_damage_score))
-
-            # Authoritative severity derived from score
-            if authoritative_damage_score > 75:
-                authoritative_severity = "High"
-            elif authoritative_damage_score > 50:
-                authoritative_severity = "Medium"
+            is_needs_review = True
+            canonical_category = val_result.normalized_selected_category
+            authoritative_severity = "Low"
+            if val_result.best_detection is not None:
+                authoritative_damage_score = int(min(100, max(20, round(val_result.best_detection.confidence * 100))))
             else:
-                authoritative_severity = "Low"
+                authoritative_damage_score = 20
         else:
-            # For DEFERRED_TO_LANGUAGE_REASONING (Other Civic Issue)
-            authoritative_damage_score = 0
-            authoritative_severity = (
-                severity if severity in ["Low", "Medium", "High"] else "Not analyzed"
-            )
+            # Server-authoritative category canonicalization
+            canonical_category = val_result.normalized_selected_category
+
+            # Server-authoritative severity and road damage score validation/bounding
+            # (Prevents direct API clients from claiming arbitrary severity / road_damage_score)
+            if val_result.best_detection is not None:
+                detection_conf = val_result.best_detection.confidence
+                # Provisional server-side damage score based on model confidence
+                server_calculated_score = int(min(100, max(20, round(detection_conf * 100))))
+                # Client-claimed score cannot arbitrarily exceed server-grounded score
+                authoritative_damage_score = min(server_calculated_score, max(20, road_damage_score))
+
+                # Authoritative severity derived from score
+                if authoritative_damage_score > 75:
+                    authoritative_severity = "High"
+                elif authoritative_damage_score > 50:
+                    authoritative_severity = "Medium"
+                else:
+                    authoritative_severity = "Low"
+            else:
+                # For DEFERRED_TO_LANGUAGE_REASONING (Other Civic Issue)
+                authoritative_damage_score = 0
+                authoritative_severity = (
+                    severity if severity in ["Low", "Medium", "High"] else "Not analyzed"
+                )
 
     # No duplicate found — create a fresh complaint
     new_id = f"CFX-2026-{str(uuid.uuid4())[:6].upper()}"
     image_storage_path = store_complaint_image(image_bytes, file.filename or "image.jpg", file.content_type)
+    complaint_status = "Pending" if is_needs_review else "Submitted"
     new_complaint = ComplaintDB(
         id=new_id,
         category=canonical_category,
         severity=authoritative_severity,
-        status="Submitted",
+        status=complaint_status,
         location=location,
         latitude=latitude,
         longitude=longitude,
@@ -2096,48 +2196,67 @@ async def check_and_create_complaint(
         reporter_user_id=current_user.id if current_user else None,
         reported_at=datetime.utcnow(),
     )
-    db.add(new_complaint)
-    db.commit()
-    db.refresh(new_complaint)
 
-    # Phase 8A: Create review record with feature snapshot for every validated complaint
     try:
+        db.add(new_complaint)
+        # Phase 8A: Create review record with feature snapshot for every validated complaint
         from ai.review_service import create_review_candidate, should_audit_sample
         from ai.dataset_pipeline import extract_feature_vector
-        needs_review = getattr(val_result, "needs_human_review", False)
+        needs_review = getattr(val_result, "needs_human_review", False) or is_needs_review
         dec_val = getattr(val_result.decision, "value", str(val_result.decision)) if hasattr(val_result, "decision") else ""
-        is_ambiguous = (dec_val == "AMBIGUOUS")
+        is_ambiguous = (dec_val == "AMBIGUOUS") or is_needs_review
         is_sampled = should_audit_sample()
         review_reason = (
-            "NEEDS_HUMAN_REVIEW" if needs_review
-            else ("AMBIGUOUS_VISION" if is_ambiguous
-                  else ("AUDIT_SAMPLE" if is_sampled
-                        else "VALIDATED_SUBMISSION"))
+            "AMBIGUOUS_VISION" if is_needs_review
+            else ("NEEDS_HUMAN_REVIEW" if needs_review
+                  else ("AMBIGUOUS_VISION" if is_ambiguous
+                        else ("AUDIT_SAMPLE" if is_sampled
+                              else "VALIDATED_SUBMISSION")))
         )
         dets_list = getattr(val_result, "detections", None) or []
+        candidate1_detection = getattr(val_result, "best_detection", None)
+        candidate1_confidence = getattr(candidate1_detection, "confidence", None)
         feat_dict = extract_feature_vector(
             detections=dets_list,
             complaint_dict={
                 "description": user_description or "",
                 "road_damage_score": authoritative_damage_score,
                 "corroboration_count": 0,
-                "category_match": getattr(val_result, "category_matches", True),
+                "category_match": not is_needs_review and getattr(val_result, "category_matches", True),
             },
             reported_at=new_complaint.reported_at,
         )
-        create_review_candidate(
+        review_candidate = create_review_candidate(
             db=db,
             complaint_id=new_complaint.id,
             reason=review_reason,
             ai_category=canonical_category,
             ai_severity=authoritative_severity,
-            ai_confidence=getattr(val_result, "confidence", 0.0),
-            ai_reasoning_decision=dec_val or "VALIDATED",
+            # Unified validation may carry reasoning confidence when no
+            # Candidate1 detection exists. Store only a Candidate1 detection
+            # score in the Candidate1 confidence field.
+            ai_confidence=candidate1_confidence if candidate1_confidence is not None else 0.0,
+            ai_reasoning_decision="AMBIGUOUS_VISION" if is_needs_review else (dec_val or "VALIDATED"),
             ai_feature_snapshot=feat_dict,
-            audit_metadata={"user_description": user_description or ""},
+            audit_metadata={
+                "user_description": user_description or "",
+                "candidate1_confidence_available": candidate1_confidence is not None,
+                "needs_human_review": is_needs_review,
+            },
         )
-    except Exception as review_err:
-        logger.warning("Failed to create review candidate safely: %s", review_err)
+        if is_needs_review and not review_candidate:
+            raise RuntimeError("Failed to create review ticket for pending complaint.")
+        db.commit()
+        db.refresh(new_complaint)
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Atomic persistence failure during complaint creation: %s", exc)
+        if isinstance(exc, HTTPException):
+            raise exc
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to submit complaint cleanly: {str(exc)}",
+        ) from exc
 
     return {
         "duplicate": False,
@@ -2157,10 +2276,12 @@ def update_status(
     if not c:
         raise HTTPException(status_code=404, detail="Complaint not found")
     allowed_transitions = {
-        "Submitted": {"In Progress", "Resolved"},
-        "Pending": {"Submitted", "In Progress", "Resolved"},
-        "In Progress": {"Resolved"},
+        "Submitted": {"In Progress", "Resolved", "Rejected"},
+        "Pending": {"Submitted", "In Progress", "Resolved", "Rejected"},
+        "Pending Review": {"Submitted", "In Progress", "Resolved", "Rejected"},
+        "In Progress": {"Resolved", "Rejected"},
         "Resolved": set(),
+        "Rejected": set(),
     }
     if status not in allowed_transitions:
         raise HTTPException(status_code=422, detail="Invalid complaint status")
@@ -2618,16 +2739,24 @@ def sanitize_and_validate_ai_response(parsed_result: dict, normalized_selected: 
     # Compute final matched flag strictly
     if detected_cat == "Unclear / Unsupported":
         matched = False
+        can_submit = True
+        validation_status = "NEEDS_REVIEW"
     elif normalized_selected.lower() == "other civic issue":
         matched = detected_cat != "Unclear / Unsupported"
+        can_submit = True
+        validation_status = "MATCH" if matched else "MISMATCH"
     else:
         matched = detected_cat.strip().lower() == normalized_selected.strip().lower()
+        can_submit = matched
+        validation_status = "MATCH" if matched else "MISMATCH"
 
     return {
         "matched": matched,
         "detected_category": detected_cat,
         "confidence": round(confidence, 3),
         "reason": str(reason),
+        "can_submit": can_submit,
+        "validation_status": validation_status,
     }
 
 
@@ -2636,6 +2765,7 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
     Validates civic category deterministically using Phase 6B Candidate 1 YOLOv8n visual evidence.
     Zero external AI calls (zero external network dependency).
     Produces a 100% backward-compatible payload matching CategoryValidationResponse.
+    Distinguishes MATCH, MISMATCH, INVALID, and NEEDS_REVIEW outcomes.
     """
     from ai.validation_service import validate_civic_image, ValidationDecisionState
 
@@ -2645,11 +2775,18 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
     )
 
     if val_result.decision == ValidationDecisionState.VALID:
+        conf = round(val_result.confidence, 3)
+        score = int(min(100, max(20, round(val_result.confidence * 100))))
+        sev = "High" if score > 75 else ("Medium" if score > 50 else "Low")
         return {
             "matched": True,
             "detected_category": val_result.normalized_selected_category,
-            "confidence": round(val_result.confidence, 3),
+            "confidence": conf,
             "reason": val_result.reason,
+            "can_submit": True,
+            "validation_status": "MATCH",
+            "severity": sev,
+            "road_damage_score": score,
         }
     elif val_result.decision == ValidationDecisionState.CATEGORY_MISMATCH:
         detected = (
@@ -2662,31 +2799,106 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
             "detected_category": detected,
             "confidence": round(val_result.confidence, 3),
             "reason": val_result.reason,
+            "can_submit": False,
+            "validation_status": "MISMATCH",
+            "severity": None,
+            "road_damage_score": None,
         }
     elif val_result.decision == ValidationDecisionState.DEFERRED_TO_LANGUAGE_REASONING:
         # 'Other Civic Issue' or non-concrete category:
-        # Accepted as provisional Other Civic Issue for municipal review
+        # Accepted as provisional Other Civic Issue for municipal review, but
+        # no Candidate1 class confidence exists for this deferred result.
         return {
             "matched": True,
             "detected_category": "Other Civic Issue",
-            "confidence": 0.85,
+            "confidence": None,
             "reason": "Accepted as Other Civic Issue for municipal review.",
+            "can_submit": True,
+            "validation_status": "MATCH",
+            "severity": "Not analyzed",
+            "road_damage_score": 0,
         }
-    else:
-        # NO_DETECTION, LOW_CONFIDENCE, INVALID_IMAGE
+    elif val_result.decision == ValidationDecisionState.NEEDS_REVIEW:
+        conf = round(val_result.confidence, 3) if val_result.confidence else 0.0
+        score = int(min(100, max(20, round(conf * 100)))) if conf else 20
         return {
             "matched": False,
             "detected_category": "Unclear / Unsupported",
-            "confidence": round(val_result.confidence, 3) if val_result.confidence else 0.0,
+            "confidence": conf,
             "reason": val_result.reason,
+            "can_submit": True,
+            "validation_status": "NEEDS_REVIEW",
+            "severity": "Low",
+            "road_damage_score": score,
+        }
+    elif val_result.decision == ValidationDecisionState.LOW_CONFIDENCE:
+        conf = round(val_result.confidence, 3) if val_result.confidence else 0.0
+        score = int(min(100, max(20, round(conf * 100)))) if conf else 20
+        best_sub = val_result.best_detection
+        is_matching_sub = (
+            best_sub is not None
+            and best_sub.category == val_result.normalized_selected_category
+        )
+        if is_matching_sub:
+            return {
+                "matched": False,
+                "detected_category": val_result.normalized_selected_category,
+                "confidence": conf,
+                "reason": (
+                    f"Visual evidence indicates possible {val_result.normalized_selected_category} "
+                    f"({conf:.2f}), but confidence is below the automatic threshold (0.40). "
+                    f"Flagged for municipal officer review."
+                ),
+                "can_submit": True,
+                "validation_status": "NEEDS_REVIEW",
+                "severity": "Low",
+                "road_damage_score": score,
+            }
+        else:
+            return {
+                "matched": False,
+                "detected_category": "Unclear / Unsupported",
+                "confidence": conf,
+                "reason": val_result.reason,
+                "can_submit": False,
+                "validation_status": "MISMATCH",
+                "severity": None,
+                "road_damage_score": None,
+            }
+    elif val_result.decision == ValidationDecisionState.NO_DETECTION:
+        return {
+            "matched": False,
+            "detected_category": "Unclear / Unsupported",
+            "confidence": 0.0,
+            "reason": val_result.reason,
+            "can_submit": False,
+            "validation_status": "MISMATCH",
+            "severity": None,
+            "road_damage_score": None,
+        }
+    else:
+        # INVALID_IMAGE, ERROR
+        return {
+            "matched": False,
+            "detected_category": "Unclear / Unsupported",
+            "confidence": 0.0,
+            "reason": val_result.reason,
+            "can_submit": False,
+            "validation_status": "INVALID",
+            "severity": None,
+            "road_damage_score": None,
         }
 
 
 class CategoryValidationResponse(BaseModel):
     matched: bool
     detected_category: str
-    confidence: float
+    confidence: Optional[float]
     reason: str
+    can_submit: bool = True
+    validation_status: str = "MATCH"
+    severity: Optional[str] = None
+    road_damage_score: Optional[int] = None
 
 
 @app.post("/validate-category", response_model=CategoryValidationResponse)

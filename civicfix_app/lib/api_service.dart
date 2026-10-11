@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, kDebugMode;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
@@ -35,7 +35,29 @@ class CategoryValidationException implements Exception {
   String toString() => message;
 }
 
-const String baseUrl = 'https://civicfix-ai-weos.onrender.com';
+const String _kProductionBaseUrl = 'https://civicfix-ai-weos.onrender.com';
+const String _kLocalHostUrl = 'http://127.0.0.1:8000';
+const String _kCustomApiUrl = String.fromEnvironment('API_URL');
+
+/// Base API URL for CivicFix backend communications.
+///
+/// In release mode, [kDebugMode] is statically false; the compiler dead-code
+/// eliminates the debug branch and guarantees the exact production URL is embedded.
+///
+/// In debug mode, [baseUrl] defaults to [_kLocalHostUrl] (http://127.0.0.1:8000)
+/// so that local testing via USB/ADB and ADB reverse works reliably without requiring
+/// manual command-line defines. If an explicit `API_URL` is supplied:
+/// - `API_URL=production` routes to the production Render backend.
+/// - `API_URL=local` routes to http://127.0.0.1:8000.
+/// - Any custom URL (e.g. `http://10.0.2.2:8000`) is respected directly.
+const String baseUrl = !kDebugMode
+    ? _kProductionBaseUrl
+    : (bool.hasEnvironment('API_URL')
+        ? (_kCustomApiUrl == 'production'
+            ? _kProductionBaseUrl
+            : (_kCustomApiUrl == 'local' ? _kLocalHostUrl : _kCustomApiUrl))
+        : _kLocalHostUrl);
+
 
 
 class AppUser {
@@ -326,6 +348,7 @@ class ApiService {
   }
 
   static const Duration defaultTimeout = Duration(seconds: 20);
+  static const Duration officerLoginTimeout = Duration(seconds: 60);
   static const Duration quickTimeout = Duration(seconds: 15);
   static const Duration submitTimeout = Duration(seconds: 30);
 
@@ -1328,18 +1351,26 @@ class ApiService {
     required String idToken,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/officer-login');
+    final stopwatch = Stopwatch()..start();
     try {
+      debugPrint('[OfficerTiming] http_start');
       final response = await http
           .post(
             uri,
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode({'id_token': idToken}),
           )
-          .timeout(defaultTimeout);
+          .timeout(officerLoginTimeout);
+      // package:http's post helper buffers the body before returning Response,
+      // so headers and body completion are observable together here.
+      debugPrint('[OfficerTiming] http_response_received elapsed_ms=${stopwatch.elapsedMilliseconds} status=${response.statusCode}');
+      debugPrint('[OfficerTiming] http_body_complete elapsed_ms=${stopwatch.elapsedMilliseconds}');
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
+        debugPrint('[OfficerTiming] json_complete elapsed_ms=${stopwatch.elapsedMilliseconds}');
         authToken = data['access_token'];
+        debugPrint('[OfficerTiming] jwt_extracted elapsed_ms=${stopwatch.elapsedMilliseconds}');
         currentUser = AppUser.fromJson(data['user']);
         return currentUser!;
       } else if (response.statusCode == 403) {
@@ -1360,6 +1391,9 @@ class ApiService {
       }
     } catch (e) {
       // Never log the Firebase ID token or request body.
+      if (e is TimeoutException) {
+        debugPrint('[OfficerTiming] http_timeout elapsed_ms=${stopwatch.elapsedMilliseconds}');
+      }
       debugPrint('[ApiService][officerLogin] ${e.runtimeType}');
       rethrow;
     }
@@ -1448,4 +1482,135 @@ class ApiService {
       rethrow;
     }
   }
+
+  // ===========================================================================
+  // PHASE D: ISOLATED BENCHMARK HUMAN REVIEW WORKFLOW
+  // ===========================================================================
+
+  /// Fetches paginated benchmark discrepancy cases from the isolated test manifest.
+  /// Decoupled completely from production complaints and Supabase.
+  static Future<Map<String, dynamic>> getBenchmarkCases({
+    int limit = 100,
+    int offset = 0,
+    int? priority,
+    String? category,
+    String? action,
+  }) async {
+    final params = <String, String>{
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      if (priority != null) 'priority': priority.toString(),
+      if (category != null && category.isNotEmpty) 'category': category,
+      if (action != null && action.isNotEmpty) 'action': action,
+    };
+    final uri = Uri.parse('$baseUrl/benchmark-review/cases').replace(queryParameters: params);
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required for benchmark review.');
+      } else {
+        throw Exception('Failed to load benchmark review cases (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getBenchmarkCases] $e');
+      rethrow;
+    }
+  }
+
+  /// Securely loads raw image bytes for a benchmark discrepancy case using Bearer authentication.
+  /// Enforces server-side path traversal guards and whitelist root restrictions.
+  static Future<Uint8List> getBenchmarkCaseImageBytes(String caseId) async {
+    final uri = Uri.parse('$baseUrl/benchmark-review/cases/$caseId/image');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return response.bodyBytes;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: unauthorized to access benchmark image for $caseId.');
+      } else if (response.statusCode == 404) {
+        throw Exception('Benchmark image for case $caseId not found on disk.');
+      } else {
+        throw Exception('Failed to load benchmark image (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getBenchmarkCaseImageBytes] $e');
+      rethrow;
+    }
+  }
+
+  /// Submits an authoritative human reviewer decision for a benchmark discrepancy case.
+  /// Writes exclusively to the versioned proposals audit ledger (JSONL).
+  static Future<Map<String, dynamic>> submitBenchmarkDecision({
+    required String caseId,
+    required String action,
+    int? correctedClassId,
+    String? correctedClassName,
+    List<List<double>>? proposedBboxes,
+    String? notes,
+  }) async {
+    final uri = Uri.parse('$baseUrl/benchmark-review/submit');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+
+    final payload = <String, dynamic>{
+      'case_id': caseId,
+      'action': action,
+    };
+    if (correctedClassId != null) {
+      payload['corrected_class_id'] = correctedClassId;
+    }
+    if (correctedClassName != null) {
+      payload['corrected_class_name'] = correctedClassName;
+    }
+    if (proposedBboxes != null) {
+      payload['proposed_bboxes'] = proposedBboxes;
+    }
+    if (notes != null && notes.trim().isNotEmpty) {
+      payload['notes'] = notes.trim();
+    }
+
+    try {
+      final response = await http
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(submitTimeout);
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to submit benchmark review.');
+      } else if (response.statusCode == 422) {
+        String detail = 'Validation error: invalid bounding box coordinates or class ID.';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            detail = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      } else {
+        String msg = 'Failed to submit review (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][submitBenchmarkDecision] $e');
+      rethrow;
+    }
+  }
 }
+

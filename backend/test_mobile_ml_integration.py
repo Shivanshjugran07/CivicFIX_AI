@@ -314,6 +314,13 @@ class TestMobileMLIntegration(unittest.TestCase):
         self.assertTrue(data["human_review_required"])
         self.assertTrue(data["is_genuine_training_record"])
 
+        review_info = self.client.get(
+            f"/reviews/complaint/{cid}",
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(review_info.status_code, 200, review_info.text)
+        self.assertIsNone(review_info.json()["ai_analysis"]["ai_confidence"])
+
         # Second label submission on same complaint -> 409 Conflict (Duplicate Protection)
         res_dup = self.client.post(
             "/reviews/mobile-label",
@@ -336,6 +343,7 @@ class TestMobileMLIntegration(unittest.TestCase):
         self.assertIn("existing_label", data)
         self.assertIn("detected_category", data["ai_analysis"])
         self.assertIn("ai_confidence", data["ai_analysis"])
+        self.assertIsNone(data["ai_analysis"]["ai_confidence"])
 
     # 8. Genuine Record Counting vs Synthetic Exclusion
     def test_08_genuine_record_counting_and_synthetic_exclusion(self):

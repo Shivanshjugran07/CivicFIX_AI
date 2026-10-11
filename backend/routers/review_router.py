@@ -73,6 +73,35 @@ class ReviewAdjudicationRequest(BaseModel):
     notes: str = Field(..., min_length=5, max_length=1000, description="Arbitration notes and justification")
 
 
+def _candidate1_confidence(r: Any) -> Optional[float]:
+    """Return confidence only when a model-derived review value is available."""
+    if r is None:
+        return None
+
+    metadata = getattr(r, "audit_metadata", None)
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except (TypeError, ValueError):
+            metadata = None
+    if isinstance(metadata, dict):
+        confidence_is_marked_available = metadata.get("candidate1_confidence_available")
+        if confidence_is_marked_available is False:
+            return None
+        if confidence_is_marked_available is None and (
+            getattr(r, "reason", None) == "MOBILE_VERIFICATION"
+            and metadata.get("source") == "mobile_app"
+        ):
+            # Older mobile-label placeholders predate the provenance marker.
+            return None
+
+    if getattr(r, "ai_category", None) == "Other Civic Issue":
+        return None
+
+    confidence = getattr(r, "ai_confidence", None)
+    return float(confidence) if confidence is not None else None
+
+
 def _serialize_review(r: Any) -> Dict[str, Any]:
     citizen_desc = None
     if getattr(r, "audit_metadata", None):
@@ -99,7 +128,7 @@ def _serialize_review(r: Any) -> Dict[str, Any]:
         "final_severity": r.final_severity,
         "final_priority": getattr(r, "final_priority", None),
         "human_review_required": getattr(r, "human_review_required", None),
-        "ai_confidence": r.ai_confidence,
+        "ai_confidence": _candidate1_confidence(r),
         "human_confidence": r.human_confidence,
         "ai_reasoning_decision": r.ai_reasoning_decision,
         "final_decision": r.final_decision,
@@ -241,10 +270,13 @@ def submit_mobile_label(
             reason="MOBILE_VERIFICATION",
             ai_category=complaint.category,
             ai_severity=complaint.severity or "Medium",
-            ai_confidence=0.85,
+            ai_confidence=0.0,
             ai_reasoning_decision="VALIDATED",
             ai_feature_snapshot=feat_dict,
-            audit_metadata={"source": "mobile_app"},
+            audit_metadata={
+                "source": "mobile_app",
+                "candidate1_confidence_available": False,
+            },
         )
     elif not existing_review.ai_feature_snapshot:
         feat_dict = extract_feature_vector(
@@ -354,7 +386,7 @@ def get_complaint_review_info(
         "review_id": review.id if review else None,
         "ai_analysis": {
             "detected_category": review.ai_category if review else complaint.category,
-            "ai_confidence": review.ai_confidence if review else 0.85,
+            "ai_confidence": _candidate1_confidence(review),
             "ai_decision": review.ai_reasoning_decision if review else "VALIDATED",
             "ai_reason": review.reason if review else "Visual validation confirmed",
             "ai_severity": review.ai_severity if review else (complaint.severity or "Medium"),
@@ -555,7 +587,7 @@ def list_officer_complaints(
         effective_priority = getattr(r, "final_priority", None) if r else None
         effective_human_review = getattr(r, "human_review_required", None) if r else None
         ai_decision = r.ai_reasoning_decision if r else "VALIDATED"
-        ai_confidence = r.ai_confidence if r else 0.85
+        ai_confidence = _candidate1_confidence(r)
 
         image_url = None
         if c.image_storage_path:

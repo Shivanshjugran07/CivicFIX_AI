@@ -321,6 +321,8 @@ def resolve_review(
             complaint.severity = final_severity
             if road_damage_score is not None:
                 complaint.road_damage_score = int(round(road_damage_score))
+            if complaint.status in ("Pending", "Pending Review"):
+                complaint.status = "Submitted"
         else:
             complaint.status = "Rejected"
 

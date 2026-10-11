@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:civicfix_app/api_service.dart';
 import 'package:civicfix_app/main.dart';
 import 'package:civicfix_app/officer_portal_screens.dart';
+import 'package:civicfix_app/widgets/operational_portal_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -128,6 +130,7 @@ void main() {
     setUp(() {
       ApiService.authToken = null;
       ApiService.currentUser = null;
+      OperationalPortalOpeningSplash.resetSession();
     });
 
     test('officer API request sends only the Firebase ID token', () async {
@@ -151,7 +154,7 @@ void main() {
         );
       });
 
-      await http.runWithClient(
+      final user = await http.runWithClient(
         () => ApiService.officerLogin(idToken: firebaseIdToken),
         () => client,
       );
@@ -160,6 +163,33 @@ void main() {
       expect(capturedRequest!.method, 'POST');
       expect(capturedRequest!.url.path, '/auth/officer-login');
       expect(jsonDecode(capturedRequest!.body), {'id_token': firebaseIdToken});
+      expect(ApiService.authToken, 'civicfix-test-jwt');
+      expect(user.role, 'reviewer');
+    });
+
+    test('officer login uses a dedicated 60-second timeout', () {
+      expect(ApiService.officerLoginTimeout, const Duration(seconds: 60));
+      expect(ApiService.defaultTimeout, const Duration(seconds: 20));
+    });
+
+    test('officer login reports backend 503 as temporarily unavailable', () async {
+      final client = MockClient((_) async => http.Response(
+            '{"detail":"temporarily unavailable"}',
+            503,
+            headers: {'content-type': 'application/json'},
+          ));
+
+      await expectLater(
+        http.runWithClient(
+          () => ApiService.officerLogin(idToken: 'firebase-test-id-token'),
+          () => client,
+        ),
+        throwsA(isA<Exception>().having(
+          (error) => error.toString(),
+          'message',
+          contains('temporarily unavailable'),
+        )),
+      );
     });
 
     testWidgets('LoginScreen displays Authorized Officer section below citizen flow', (tester) async {
@@ -177,11 +207,17 @@ void main() {
 
       // Verify dedicated Authorized Officer section is present
       expect(find.text('Authorized Officer'), findsOneWidget);
-      expect(find.text('Municipal / Reviewer Login'), findsOneWidget);
+      expect(find.text('CivicFix AI Operational Portal'), findsOneWidget);
       expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
     });
 
-    testWidgets('Tapping Municipal / Reviewer Login navigates to OfficerLoginScreen', (tester) async {
+    testWidgets('Tapping CivicFix AI Operational Portal navigates to OfficerLoginScreen', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => null,
+      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
       tester.view.physicalSize = const Size(800, 2000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -190,14 +226,14 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: LoginScreen()));
       await tester.pump();
 
-      final target = find.text('Municipal / Reviewer Login');
+      final target = find.text('CivicFix AI Operational Portal');
       await tester.ensureVisible(target);
       await tester.tap(target);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
 
-      expect(find.text('CivicFix Municipal Officer Portal'), findsOneWidget);
-      expect(find.text('Authorized Reviewer & Municipal Access Only'), findsOneWidget);
+      expect(find.text('CivicFix AI'), findsOneWidget);
+      expect(find.text('OPERATIONAL PORTAL'), findsOneWidget);
+      expect(find.text('Report • Track • Build Cleaner Communities'), findsOneWidget);
       expect(find.text('Sign In as Officer'), findsOneWidget);
       expect(find.text('Back to Citizen Login'), findsOneWidget);
     });
@@ -242,8 +278,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // Header verification
-      expect(find.text('CivicFix Command Center'), findsOneWidget);
-      expect(find.textContaining('Municipal Quality Officer'), findsOneWidget);
+      expect(find.text('Operational Command Center'), findsOneWidget);
+      expect(find.text('Municipal Quality Reviewer • MUNICIPALITY'), findsOneWidget);
       expect(find.textContaining('MUNICIPALITY'), findsOneWidget);
 
       // Tabs verification

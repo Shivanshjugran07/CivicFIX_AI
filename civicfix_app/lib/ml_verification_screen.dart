@@ -78,7 +78,11 @@ class _MlVerificationScreenState extends State<MlVerificationScreen> {
     _displayLocation = widget.location;
     _displayDescription = widget.description;
     _detectedCategory = widget.detectedCategory ?? widget.category;
-    _confidence = widget.confidence;
+    final initialCategory =
+        (widget.detectedCategory ?? widget.category)?.trim().toLowerCase();
+    _confidence = initialCategory == 'other civic issue'
+        ? null
+        : widget.confidence;
     _aiDecision = widget.aiDecision ?? 'VALIDATED';
     _aiReason = widget.aiReason ?? 'Authoritative visual verification completed';
 
@@ -119,7 +123,13 @@ class _MlVerificationScreenState extends State<MlVerificationScreen> {
         final ai = info['ai_analysis'] as Map<String, dynamic>?;
         if (ai != null) {
           _detectedCategory = ai['detected_category'] ?? _detectedCategory;
-          _confidence = (ai['ai_confidence'] as num?)?.toDouble() ?? _confidence;
+          if ((ai['detected_category'] as String?)?.trim().toLowerCase() ==
+              'other civic issue') {
+            _confidence = null;
+          } else {
+            _confidence = (ai['ai_confidence'] as num?)?.toDouble() ??
+                _confidence;
+          }
           _aiDecision = ai['ai_decision'] ?? _aiDecision;
           _aiReason = ai['ai_reason'] ?? _aiReason;
         }
@@ -467,7 +477,13 @@ class _MlVerificationScreenState extends State<MlVerificationScreen> {
     Color brandPrimary,
     bool isDark,
   ) {
-    final confStr = _confidence != null ? '${(_confidence! * 100).toStringAsFixed(1)}%' : '85.0%';
+    final confidence = _confidence;
+    final confStr = confidence != null &&
+            confidence.isFinite &&
+            confidence >= 0.0 &&
+            confidence <= 1.0
+        ? '${(confidence * 100).toStringAsFixed(1)}%'
+        : 'Unavailable';
     final decisionStr = _aiDecision ?? 'VALIDATED';
 
     return Container(
@@ -513,7 +529,7 @@ class _MlVerificationScreenState extends State<MlVerificationScreen> {
           const SizedBox(height: 12),
           _infoRow('Detected Category', _detectedCategory ?? 'Pothole / Road Damage', titleColor, subColor),
           const SizedBox(height: 8),
-          _infoRow('YOLO Confidence', confStr, titleColor, subColor),
+          _infoRow('Candidate1 YOLO Confidence', confStr, titleColor, subColor),
           const SizedBox(height: 8),
           _infoRow('AI Reason', _aiReason ?? 'Authoritative visual match verified', titleColor, subColor),
         ],

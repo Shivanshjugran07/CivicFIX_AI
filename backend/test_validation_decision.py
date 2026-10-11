@@ -348,7 +348,7 @@ class TestValidationDecisionLayer(unittest.TestCase):
 
     def test_18_other_civic_issue_deferred_to_language_reasoning(self):
         """18. Other Civic Issue -> DEFERRED_TO_LANGUAGE_REASONING (no LLM call)"""
-        res = validate_civic_image(b"any_image_bytes", "Other Civic Issue")
+        res = validate_civic_image(self.img_bytes["clean_road"], "Other Civic Issue")
         self.assertEqual(res.decision, ValidationDecisionState.DEFERRED_TO_LANGUAGE_REASONING)
         self.assertTrue(res.valid)
 
@@ -517,6 +517,89 @@ class TestValidationDecisionLayer(unittest.TestCase):
         json_data = resp.json()
         self.assertEqual(json_data["decision"], "CATEGORY_MISMATCH")
         self.assertFalse(json_data["valid"])
+
+    # ==============================================================
+    # AMBIGUOUS CO-OCCURRENCE TESTS (29 - 32)
+    # ==============================================================
+
+    def test_29_pothole_selected_with_waterlog_returns_needs_review(self):
+        """29. Selected Pothole / Road Damage + waterlog detection -> NEEDS_REVIEW (not rejected)"""
+        mock_response = Candidate1DetectionResponse(
+            detected=True,
+            primary_class="waterlog",
+            confidence=0.76,
+            class_id=5,
+            total_detections=1,
+            detections=[
+                DetectionItem(
+                    class_id=5,
+                    class_name="waterlog",
+                    confidence=0.76,
+                    bbox_xyxy=[10.0, 10.0, 250.0, 250.0],
+                    bbox_normalized=[0.05, 0.05, 0.6, 0.6],
+                )
+            ],
+            image_size={"width": 400, "height": 400},
+            timings=TimingsMs(preprocess_ms=2.0, inference_ms=20.0, postprocess_ms=0.5, total_ms=22.5),
+        )
+        with patch.object(self.service, "predict_bytes", return_value=mock_response):
+            res = validate_civic_image(b"fake_bytes", "Pothole / Road Damage")
+            self.assertEqual(res.decision, ValidationDecisionState.NEEDS_REVIEW)
+            self.assertFalse(res.valid)
+            self.assertEqual(res.confidence, 0.76)
+            self.assertIn("Standing water may conceal road surface defects", res.reason)
+            self.assertIn("Waterlogging / Drainage", res.detected_categories)
+
+    def test_30_internal_endpoint_pothole_with_waterlog_returns_needs_review(self):
+        """30. POST /ai/internal/candidate1/validate with Pothole selection on waterlog image -> NEEDS_REVIEW"""
+        ib = self.img_bytes["waterlog"]
+        files = {"file": ("waterlog.jpg", ib, "image/jpeg")}
+        data = {"selected_category": "Pothole / Road Damage"}
+        resp = self.client.post("/ai/internal/candidate1/validate", files=files, data=data)
+        self.assertEqual(resp.status_code, 200)
+        json_data = resp.json()
+        self.assertEqual(json_data["decision"], "NEEDS_REVIEW")
+        self.assertFalse(json_data["valid"])
+        self.assertIn("routed to municipal review", json_data["reason"])
+
+    def test_31_pothole_selected_with_garbage_and_waterlog_returns_mismatch(self):
+        """31. Selected Pothole + garbage_waste alongside waterlog -> CATEGORY_MISMATCH (not ambiguous)"""
+        mock_response = Candidate1DetectionResponse(
+            detected=True,
+            primary_class="garbage_waste",
+            confidence=0.85,
+            class_id=2,
+            total_detections=2,
+            detections=[
+                DetectionItem(
+                    class_id=2,
+                    class_name="garbage_waste",
+                    confidence=0.85,
+                    bbox_xyxy=[10.0, 10.0, 100.0, 100.0],
+                    bbox_normalized=[0.02, 0.02, 0.2, 0.2],
+                ),
+                DetectionItem(
+                    class_id=5,
+                    class_name="waterlog",
+                    confidence=0.70,
+                    bbox_xyxy=[150.0, 150.0, 300.0, 300.0],
+                    bbox_normalized=[0.3, 0.3, 0.6, 0.6],
+                ),
+            ],
+            image_size={"width": 500, "height": 500},
+            timings=TimingsMs(preprocess_ms=2.0, inference_ms=20.0, postprocess_ms=0.5, total_ms=22.5),
+        )
+        with patch.object(self.service, "predict_bytes", return_value=mock_response):
+            res = validate_civic_image(b"fake_bytes", "Pothole / Road Damage")
+            self.assertEqual(res.decision, ValidationDecisionState.CATEGORY_MISMATCH)
+            self.assertFalse(res.valid)
+
+    def test_32_waterlog_selected_with_waterlog_remains_valid(self):
+        """32. Selected Waterlogging / Drainage with waterlog image -> VALID match preserved"""
+        ib = self.img_bytes["waterlog"]
+        res = validate_civic_image(ib, "Waterlogging / Drainage")
+        self.assertEqual(res.decision, ValidationDecisionState.VALID)
+        self.assertTrue(res.valid)
 
 
 if __name__ == "__main__":

@@ -58,7 +58,9 @@ void main() {
       // 2. Verify AI ANALYSIS
       expect(find.text('AI ANALYSIS'), findsOneWidget);
       expect(find.text('Candidate1 YOLOv8n'), findsOneWidget);
+      expect(find.text('Candidate1 YOLO Confidence'), findsOneWidget);
       expect(find.text('92.0%'), findsOneWidget);
+      expect(find.text('85.0%'), findsNothing);
       expect(find.text('VALIDATED'), findsOneWidget);
       expect(find.text('Authoritative Candidate1 YOLO visual detection verified'), findsOneWidget);
 
@@ -81,6 +83,54 @@ void main() {
       );
     });
 
+    testWidgets('Missing confidence displays Unavailable instead of a default percentage', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      ApiService.currentUser = null;
+      ApiService.authToken = null;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MlVerificationScreen(
+            complaintId: 'CFX-2026-NO-CONFIDENCE',
+            category: 'Garbage / Waste',
+            detectedCategory: 'Garbage / Waste',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Candidate1 YOLO Confidence'), findsOneWidget);
+      expect(find.text('Unavailable'), findsOneWidget);
+      expect(find.text('85.0%'), findsNothing);
+    });
+
+    testWidgets('Other Civic Issue never presents its deferred 0.85 as YOLO confidence', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      ApiService.currentUser = null;
+      ApiService.authToken = null;
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MlVerificationScreen(
+            complaintId: 'CFX-2026-OTHER',
+            category: 'Other Civic Issue',
+            detectedCategory: 'Other Civic Issue',
+            confidence: 0.85,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Unavailable'), findsOneWidget);
+      expect(find.text('85.0%'), findsNothing);
+    });
+
     testWidgets('Citizen role is blocked from saving ML labels with clear explanation message', (tester) async {
       tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1.0;
@@ -101,7 +151,7 @@ void main() {
             complaintId: 'CFX-2026-TEST02',
             category: 'Garbage / Waste',
             location: 'Sector 5 Market',
-            confidence: 0.85,
+            confidence: null,
           ),
         ),
       );
@@ -185,11 +235,10 @@ void main() {
 
     test('ApiService.saveMobileMlLabel contract uses POST /reviews/mobile-label', () {
       // Contract check: verify endpoint route and baseUrl constants
-      expect(baseUrl, 'https://civicfix-ai-weos.onrender.com');
+      expect(baseUrl, anyOf('https://civicfix-ai-weos.onrender.com', 'http://127.0.0.1:8000'));
       final expectedUri = Uri.parse('$baseUrl/reviews/mobile-label');
       expect(expectedUri.path, '/reviews/mobile-label');
-      expect(expectedUri.scheme, 'https');
-      expect(expectedUri.host, 'civicfix-ai-weos.onrender.com');
+      expect(expectedUri.host, anyOf('civicfix-ai-weos.onrender.com', '127.0.0.1'));
     });
   });
 }

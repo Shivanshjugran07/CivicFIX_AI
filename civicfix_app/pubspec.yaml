@@ -37,7 +37,22 @@ flutter:
   assets:
     - assets/images/logo.png
     - assets/images/login_bg.png
+    - assets/images/logo_transparent.png
+    - assets/images/operational_portal_bg.png
+    - assets/images/operational_portal_logo.png
+    - assets/images/hanging_mascot.png
+    - assets/images/peeking_mascot.png
+    - assets/images/citizen_boy_top.png
+    - assets/images/citizen_boy_right.png
+    - assets/images/citizen_boy_left.png
+    - assets/images/civic_hero_mascot.png
+    - assets/images/civic_hero_wave.png
+    - assets/images/civic_hero_salute.png
+    - assets/images/civic_hero_welcome.png
+    - assets/images/civic_hero_thumbs_up.png
+    - assets/images/civic_hero_idle.png
     - assets/sounds/success.wav
+    - assets/sounds/civic_hero_welcome.wav
 
 flutter_launcher_icons:
   android: true

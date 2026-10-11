@@ -95,9 +95,11 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, equals('High'));
-      expect(result.confidence, equals(0.94));
+      // Candidate1 validation confidence wins over the separate /detect value.
+      expect(result.confidence, equals(0.96));
       expect(result.roadDamageScore, equals(88));
-      expect(result.detectedCategoryTitle, isNull);
+      expect(result.detectedCategoryTitle, equals('Pothole / Road Damage'));
+      expect(result.decision, equals('VALIDATED'));
     });
 
     // ------------------------------------------------------------
@@ -123,6 +125,8 @@ void main() {
 
       expect(result.isValid, isFalse);
       expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
+      expect(result.confidence, equals(0.95));
+      expect(result.decision, equals('CATEGORY_MISMATCH'));
       expect(
         result.message,
         equals('Visible pile of garbage and dumped domestic waste.'),
@@ -132,7 +136,7 @@ void main() {
     // ------------------------------------------------------------
     // 3. Garbage + garbage image → accepted
     // ------------------------------------------------------------
-    test('3. Garbage category + garbage image -> Accepted without fake YOLO metrics', () async {
+    test('3. Garbage category preserves Candidate1 confidence', () async {
       CategoryValidator.categoryValidatorOverride = ({
         required XFile imageFile,
         required String selectedCategory,
@@ -152,9 +156,11 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, isNull);
-      expect(result.confidence, isNull);
+      expect(result.confidence, equals(0.97));
       expect(result.roadDamageScore, isNull);
-      expect(result.detectedCategoryTitle, isNull);
+      expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
+      expect(result.message, equals('Overflowing roadside garbage dumpster.'));
+      expect(result.decision, equals('VALIDATED'));
     });
 
     // ------------------------------------------------------------
@@ -230,7 +236,7 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, isNull);
-      expect(result.confidence, isNull);
+      expect(result.confidence, equals(0.95));
       expect(result.roadDamageScore, isNull);
     });
 
@@ -282,6 +288,7 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, isNull);
+      expect(result.confidence, equals(0.93));
       expect(result.roadDamageScore, isNull);
     });
 
@@ -333,6 +340,7 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, isNull);
+      expect(result.confidence, equals(0.94));
       expect(result.roadDamageScore, isNull);
     });
 
@@ -384,7 +392,9 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, isNull);
+      expect(result.confidence, equals(0.96));
       expect(result.roadDamageScore, isNull);
+      expect(result.detectedCategoryTitle, equals('Traffic Light / Signal'));
     });
 
     // ------------------------------------------------------------
@@ -437,6 +447,8 @@ void main() {
       expect(result.severity, isNull);
       expect(result.confidence, isNull);
       expect(result.roadDamageScore, isNull);
+      expect(result.detectedCategoryTitle, equals('Other Civic Issue'));
+      expect(result.decision, equals('DEFERRED'));
     });
 
     // ------------------------------------------------------------
@@ -542,6 +554,210 @@ void main() {
         ),
         throwsA(isA<CategoryValidationException>()),
       );
+    });
+
+    // ------------------------------------------------------------
+    // 21. Phase 1: Local AI NEEDS_REVIEW allows submission with review status
+    // ------------------------------------------------------------
+    test('21. Local AI NEEDS_REVIEW outcome returns valid result with needsReview status', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.0,
+          'reason': 'No civic defects or relevant infrastructure objects detected in the image.',
+          'can_submit': true,
+          'validation_status': 'NEEDS_REVIEW',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.validationStatus, equals('NEEDS_REVIEW'));
+      expect(result.canSubmit, isTrue);
+      expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
+      expect(result.message, contains('No civic defects'));
+    });
+
+    // ------------------------------------------------------------
+    // 22. Phase 1: Pothole category with NEEDS_REVIEW outcome
+    // ------------------------------------------------------------
+    test('22. Pothole category with NEEDS_REVIEW outcome returns valid result for municipal review', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.22,
+          'reason': 'Low confidence detection below validation threshold.',
+          'can_submit': true,
+          'validation_status': 'NEEDS_REVIEW',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: potholeCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.validationStatus, equals('NEEDS_REVIEW'));
+      expect(result.canSubmit, isTrue);
+    });
+
+    // ------------------------------------------------------------
+    // 23. Phase 1: Local AI MISMATCH outcome returns mismatch result
+    // ------------------------------------------------------------
+    test('23. Local AI MISMATCH outcome returns invalid result with mismatch details', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Pothole / Road Damage',
+          'confidence': 0.85,
+          'reason': 'Conflicting category detected.',
+          'can_submit': false,
+          'validation_status': 'MISMATCH',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isFalse);
+      expect(result.canSubmit, isFalse);
+      expect(result.validationStatus, equals('MISMATCH'));
+      expect(result.detectedCategoryTitle, equals('Pothole / Road Damage'));
+      expect(result.confidence, equals(0.85));
+    });
+
+    // ------------------------------------------------------------
+    // 24. Phase 1: Local AI INVALID outcome returns invalid result
+    // ------------------------------------------------------------
+    test('24. Local AI INVALID outcome returns invalid result with canSubmit false', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.0,
+          'reason': 'Corrupted or undecodable image file.',
+          'can_submit': false,
+          'validation_status': 'INVALID',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: waterLeakageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isFalse);
+      expect(result.canSubmit, isFalse);
+      expect(result.validationStatus, equals('INVALID'));
+    });
+
+    // ------------------------------------------------------------
+    // 25. Legacy 4-field subthreshold matching garbage response -> NEEDS_REVIEW
+    // ------------------------------------------------------------
+    test('25. Legacy 4-field subthreshold matching garbage detection returns NEEDS_REVIEW', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.18,
+          'reason': 'AI confidence (0.18) below required threshold (0.40). Detected: garbage_waste (0.18).',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.canSubmit, isTrue);
+      expect(result.validationStatus, equals('NEEDS_REVIEW'));
+      expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
+      expect(result.confidence, equals(0.18));
+      expect(result.decision, equals('NEEDS_REVIEW'));
+    });
+
+    // ------------------------------------------------------------
+    // 26. Legacy 4-field subthreshold mismatching response -> MISMATCH
+    // ------------------------------------------------------------
+    test('26. Legacy 4-field subthreshold mismatching detection returns MISMATCH', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.18,
+          'reason': 'AI confidence (0.18) below required threshold (0.40). Detected: street_light (0.18).',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isFalse);
+      expect(result.canSubmit, isFalse);
+      expect(result.validationStatus, equals('MISMATCH'));
+    });
+
+    // ------------------------------------------------------------
+    // 27. Updated backend subthreshold matching response -> NEEDS_REVIEW
+    // ------------------------------------------------------------
+    test('27. Updated backend subthreshold matching garbage returns NEEDS_REVIEW and canSubmit true', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Garbage / Waste',
+          'confidence': 0.178,
+          'validation_status': 'NEEDS_REVIEW',
+          'can_submit': true,
+          'severity': 'Low',
+          'road_damage_score': 20,
+          'reason': 'AI confidence (0.18) below threshold (0.40). Preserving detected Garbage / Waste for municipal review.',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.canSubmit, isTrue);
+      expect(result.validationStatus, equals('NEEDS_REVIEW'));
+      expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
+      expect(result.confidence, closeTo(0.178, 0.001));
+      expect(result.decision, equals('NEEDS_REVIEW'));
     });
   });
 }

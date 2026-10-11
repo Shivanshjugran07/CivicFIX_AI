@@ -11,5 +11,15 @@
 /civicfix_phase6_yolov8n_candidate1_best.pt
 /yolov8n-p2.yaml
 /.tempmediaStorage/
+/CivicFix-AI.apk
+/backend/backups/
+/diagnostic_images/
+/*.mp4
+/scene*.jpg
+/frame*.jpg
+/gemini_generated_video_*.jpg
+/scratch_*.json
+/officer_dashboard_preview.html
+/civicfix_candidate2_yolov8n_best.pt
 
 

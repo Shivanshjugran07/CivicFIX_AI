@@ -103,7 +103,9 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, equals('High'));
-      expect(result.confidence, equals(0.95));
+      // Candidate1 validation is authoritative for confidence; /detect still
+      // supplies the pothole severity and road damage score.
+      expect(result.confidence, equals(0.96));
       expect(result.roadDamageScore, equals(88));
 
       // Verify progressive stages were called
@@ -113,7 +115,7 @@ void main() {
       expect(progressStages, contains('Finalizing detection...'));
     });
 
-    test('CategoryValidator logs timing and outputs Category validation for Garbage without fake YOLO metrics', () async {
+    test('CategoryValidator preserves Candidate1 confidence for Garbage', () async {
       CategoryValidator.categoryValidatorOverride = ({
         required XFile imageFile,
         required String selectedCategory,
@@ -135,7 +137,7 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.severity, isNull);
-      expect(result.confidence, isNull);
+      expect(result.confidence, equals(0.97));
       expect(result.roadDamageScore, isNull);
 
       expect(progressStages, contains('Preparing image...'));

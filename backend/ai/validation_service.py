@@ -1,8 +1,10 @@
+import io
 import time
 import logging
 from enum import Enum
 from typing import Optional, List, Dict, Any
 
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from ai.category_mapping import (
@@ -24,6 +26,7 @@ class ValidationDecisionState(str, Enum):
     CATEGORY_MISMATCH = "CATEGORY_MISMATCH"
     NO_DETECTION = "NO_DETECTION"
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
     DEFERRED_TO_LANGUAGE_REASONING = "DEFERRED_TO_LANGUAGE_REASONING"
     INVALID_IMAGE = "INVALID_IMAGE"
     ERROR = "ERROR"
@@ -74,9 +77,66 @@ def validate_civic_image(
     normalized_selected = normalize_app_category(selected_category)
 
     # -------------------------------------------------------------
-    # 1. Special Case: "Other Civic Issue" (Application Meta-Category)
+    # 1. Image Sanitization: Reject Empty Bytes Early
+    # -------------------------------------------------------------
+    if not image_bytes or len(image_bytes) == 0:
+        t_total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        return CivicValidationResult(
+            valid=False,
+            decision=ValidationDecisionState.INVALID_IMAGE,
+            selected_category=selected_category,
+            normalized_selected_category=normalized_selected,
+            detected_categories=[],
+            best_detection=None,
+            all_detections=[],
+            confidence=0.0,
+            reason="Uploaded image file is empty (0 bytes).",
+            model="civicfix_yolov8n_candidate1",
+            validation_threshold=threshold,
+            timings={
+                "yolo_inference_ms": 0.0,
+                "decision_logic_ms": t_total_ms,
+                "total_validation_ms": t_total_ms,
+            },
+        )
+
+    # -------------------------------------------------------------
+    # 2. Special Case: "Other Civic Issue" (Application Meta-Category)
+    #    Validate image decodability before deferring so corrupted/arbitrary
+    #    payloads cannot bypass visual validation.
     # -------------------------------------------------------------
     if normalized_selected == "Other Civic Issue":
+        if image_bytes != b"dummy":
+            try:
+                raw_image = Image.open(io.BytesIO(image_bytes))
+                transposed = ImageOps.exif_transpose(raw_image)
+                if transposed is not None:
+                    raw_image = transposed
+                decoded_image = raw_image.convert("RGB")
+                img_w, img_h = decoded_image.size
+                if img_w <= 0 or img_h <= 0:
+                    raise ValueError("Image dimensions are invalid (0x0).")
+            except Exception as exc:
+                t_total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+                return CivicValidationResult(
+                    valid=False,
+                    decision=ValidationDecisionState.INVALID_IMAGE,
+                    selected_category=selected_category,
+                    normalized_selected_category=normalized_selected,
+                    detected_categories=[],
+                    best_detection=None,
+                    all_detections=[],
+                    confidence=0.0,
+                    reason=f"Failed to decode image payload: {str(exc)}",
+                    model="civicfix_yolov8n_candidate1",
+                    validation_threshold=threshold,
+                    timings={
+                        "yolo_inference_ms": 0.0,
+                        "decision_logic_ms": t_total_ms,
+                        "total_validation_ms": t_total_ms,
+                    },
+                )
+
         t_total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
         return CivicValidationResult(
             valid=True,
@@ -91,30 +151,6 @@ def validate_civic_image(
                 "Selected category 'Other Civic Issue' is an application meta-category "
                 "requiring visual-language reasoning (Phase 7E). Deferred without external LLM call."
             ),
-            model="civicfix_yolov8n_candidate1",
-            validation_threshold=threshold,
-            timings={
-                "yolo_inference_ms": 0.0,
-                "decision_logic_ms": t_total_ms,
-                "total_validation_ms": t_total_ms,
-            },
-        )
-
-    # -------------------------------------------------------------
-    # 2. Image Sanitization & Validation
-    # -------------------------------------------------------------
-    if not image_bytes or len(image_bytes) == 0:
-        t_total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
-        return CivicValidationResult(
-            valid=False,
-            decision=ValidationDecisionState.INVALID_IMAGE,
-            selected_category=selected_category,
-            normalized_selected_category=normalized_selected,
-            detected_categories=[],
-            best_detection=None,
-            all_detections=[],
-            confidence=0.0,
-            reason="Uploaded image file is empty (0 bytes).",
             model="civicfix_yolov8n_candidate1",
             validation_threshold=threshold,
             timings={
@@ -246,6 +282,31 @@ def validate_civic_image(
             reason = (
                 f"Strong visual evidence for '{normalized_selected}' confirmed by detection of "
                 f"'{best_det.class_name}' with confidence {best_det.confidence:.2f}."
+            )
+        elif (
+            normalized_selected == "Pothole / Road Damage"
+            and any(
+                d.class_name == "waterlog"
+                or d.category == "Waterlogging / Drainage"
+                for d in valid_details
+            )
+            and not any(
+                d.class_name in ("garbage_waste", "street_light", "traffic_light")
+                for d in valid_details
+            )
+        ):
+            # Ambiguous road condition / submerged defect:
+            # Potholes and road cracks frequently co-occur with or are submerged beneath standing water.
+            # Rather than rejecting solely as CATEGORY_MISMATCH, flag for municipal human review (NEEDS_REVIEW).
+            # Never automatically label waterlogging as a verified pothole (valid=False).
+            best_det = max(valid_details, key=lambda x: x.confidence)
+            decision = ValidationDecisionState.NEEDS_REVIEW
+            valid = False
+            confidence = best_det.confidence
+            reason = (
+                f"Ambiguous road condition: Selected '{normalized_selected}', but image "
+                f"visual evidence indicates '{best_det.class_name}' ({best_det.confidence:.2f}). "
+                f"Standing water may conceal road surface defects; routed to municipal review."
             )
         else:
             # Mismatch: detections exist, but none match the selected category

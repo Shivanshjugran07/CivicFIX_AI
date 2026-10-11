@@ -18,6 +18,7 @@ Enforces:
 4. LLM Call Audit: Strictly audits and returns llm_call_count (0 or 1).
 """
 
+import io
 import os
 import sys
 import time
@@ -25,6 +26,7 @@ import logging
 from enum import Enum
 from typing import Optional, List, Dict, Any
 
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 # Ensure backend directory is in sys.path
@@ -169,6 +171,41 @@ def validate_civic_report(
             all_detections=[],
             confidence=0.0,
             reason="Uploaded image file is empty (0 bytes).",
+            reasoning_used=False,
+            llm_call_count=0,
+            model="none",
+            needs_human_review=False,
+            visual_evidence_observed=False,
+            textual_evidence_observed=has_user_text,
+            severity="Not analyzed",
+            road_damage_score=0,
+            severity_available=False,
+            timings=timings,
+        )
+
+    # Verify image decodability before proceeding to any category routing
+    try:
+        raw_image = Image.open(io.BytesIO(image_bytes))
+        transposed = ImageOps.exif_transpose(raw_image)
+        if transposed is not None:
+            raw_image = transposed
+        decoded_image = raw_image.convert("RGB")
+        img_w, img_h = decoded_image.size
+        if img_w <= 0 or img_h <= 0:
+            raise ValueError("Image dimensions are invalid (0x0).")
+    except Exception as exc:
+        t_total_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        timings["total_ms"] = t_total_ms
+        return UnifiedValidationResult(
+            valid=False,
+            decision=UnifiedDecisionState.INVALID_IMAGE,
+            selected_category=selected_category,
+            normalized_selected_category=normalized_selected,
+            detected_categories=[],
+            best_detection=None,
+            all_detections=[],
+            confidence=0.0,
+            reason=f"Failed to decode image payload: {str(exc)}",
             reasoning_used=False,
             llm_call_count=0,
             model="none",
@@ -419,6 +456,35 @@ def validate_civic_report(
             timings=timings,
         )
     elif reasoning_res.decision in [ReasoningDecisionState.AMBIGUOUS, ReasoningDecisionState.NEEDS_HUMAN_REVIEW]:
+        # If the reasoning explicitly determined no civic relevance and no visual/textual evidence was observed,
+        # it is not an ambiguous civic issue but a verified non-civic image -> reject strictly.
+        if (
+            not reasoning_res.civic_relevant
+            and not reasoning_res.visual_evidence_observed
+            and not reasoning_res.textual_evidence_observed
+        ):
+            return UnifiedValidationResult(
+                valid=False,
+                decision=UnifiedDecisionState.CATEGORY_MISMATCH,
+                selected_category=selected_category,
+                normalized_selected_category=normalized_selected,
+                detected_categories=[],
+                best_detection=None,
+                all_detections=[],
+                confidence=reasoning_res.confidence,
+                reason=f"No civic defect verified: {reasoning_res.reason}",
+                reasoning_used=reasoning_used,
+                llm_call_count=reasoning_calls,
+                model=f"candidate1+{reasoning_res.provider_used}",
+                needs_human_review=False,
+                visual_evidence_observed=False,
+                textual_evidence_observed=False,
+                severity="Not analyzed",
+                road_damage_score=0,
+                severity_available=False,
+                timings=timings,
+            )
+
         return UnifiedValidationResult(
             valid=False,
             decision=UnifiedDecisionState.AMBIGUOUS,

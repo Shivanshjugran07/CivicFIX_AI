@@ -12,7 +12,6 @@ import 'api_service.dart';
 import 'officer_portal_screens.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_animations.dart';
-import 'core/theme/app_spacing.dart';
 import 'core/theme/app_text_styles.dart';
 import 'core/theme/app_theme.dart';
 import 'widgets/civic_button.dart';
@@ -23,6 +22,9 @@ import 'widgets/civic_entry_transition.dart';
 
 import 'core/theme/theme_controller.dart';
 import 'widgets/civic_rain_painter.dart';
+import 'widgets/operational_portal_ui.dart';
+import 'widgets/citizen_dashboard_mascot.dart';
+import 'civic_hero_welcome_screen.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -48,7 +50,10 @@ Route<T> slideFadeRoute<T>(Widget page, {RouteSettings? settings}) {
     transitionDuration: const Duration(milliseconds: 320),
     reverseTransitionDuration: const Duration(milliseconds: 260),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+      );
       return FadeTransition(
         opacity: curved,
         child: SlideTransition(
@@ -150,7 +155,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
     if (skylineProgress > 0.01) {
       final farOffset = (1.0 - skylineProgress) * 35.0;
       final farPaint = Paint()
-        ..color = primaryColor.withValues(alpha: (0.068 * skylineProgress).clamp(0.0, 1.0))
+        ..color = primaryColor.withValues(
+          alpha: (0.068 * skylineProgress).clamp(0.0, 1.0),
+        )
         ..style = PaintingStyle.fill;
 
       final farPath = Path()..moveTo(0, horizonY + farOffset);
@@ -217,14 +224,22 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final tx = 0.20 * w;
       final ty = horizonY - 110.0 + farOffset;
       final mastPaint = Paint()
-        ..color = primaryColor.withValues(alpha: (0.12 * skylineProgress).clamp(0.0, 1.0))
+        ..color = primaryColor.withValues(
+          alpha: (0.12 * skylineProgress).clamp(0.0, 1.0),
+        )
         ..strokeWidth = 1.6
         ..style = PaintingStyle.stroke;
-      canvas.drawLine(Offset(tx, horizonY + farOffset), Offset(tx, ty), mastPaint);
+      canvas.drawLine(
+        Offset(tx, horizonY + farOffset),
+        Offset(tx, ty),
+        mastPaint,
+      );
       canvas.drawCircle(Offset(tx, ty), 2.2, farPaint);
 
       final bladePaint = Paint()
-        ..color = primaryColor.withValues(alpha: (0.10 * skylineProgress).clamp(0.0, 1.0))
+        ..color = primaryColor.withValues(
+          alpha: (0.10 * skylineProgress).clamp(0.0, 1.0),
+        )
         ..strokeWidth = 1.3
         ..strokeCap = StrokeCap.round;
       canvas.drawLine(Offset(tx, ty), Offset(tx - 13, ty - 8), bladePaint);
@@ -238,7 +253,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
     if (midProgress > 0.01) {
       final midOffset = (1.0 - midProgress) * 45.0;
       final midPaint = Paint()
-        ..color = primaryColor.withValues(alpha: (0.13 * midProgress).clamp(0.0, 1.0))
+        ..color = primaryColor.withValues(
+          alpha: (0.13 * midProgress).clamp(0.0, 1.0),
+        )
         ..style = PaintingStyle.fill;
 
       final midPath = Path()..moveTo(0, horizonY + midOffset);
@@ -286,7 +303,8 @@ class CivicCityBackgroundPainter extends CustomPainter {
           for (int c = 0; c < 3; c++) {
             final wx = bx + c * 9.5;
             final wy = topY + r * 15.0;
-            if (wx + 3.5 < (bxRatio + 0.13) * w && wy < horizonY + midOffset - 12.0) {
+            if (wx + 3.5 < (bxRatio + 0.13) * w &&
+                wy < horizonY + midOffset - 12.0) {
               canvas.drawRRect(
                 RRect.fromRectAndRadius(
                   Rect.fromLTWH(wx, wy, 3.5, 5.5),
@@ -308,7 +326,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
       // Distant rolling terrain embankment integrating with horizon
       final terrainPaint = Paint()
-        ..color = primaryColor.withValues(alpha: (0.10 * roadAlpha).clamp(0.0, 1.0))
+        ..color = primaryColor.withValues(
+          alpha: (0.10 * roadAlpha).clamp(0.0, 1.0),
+        )
         ..style = PaintingStyle.fill;
 
       final terrainPath = Path()
@@ -344,7 +364,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
       // Landscaped Green Verges (Flanking outer sidewalks)
       final vergePaint = Paint()
-        ..color = const Color(0xFF14532D).withValues(alpha: (0.16 * roadAlpha).clamp(0.0, 1.0))
+        ..color = const Color(
+          0xFF14532D,
+        ).withValues(alpha: (0.16 * roadAlpha).clamp(0.0, 1.0))
         ..style = PaintingStyle.fill;
       canvas.drawRect(Rect.fromLTRB(0, vpY, w, h), vergePaint);
 
@@ -354,8 +376,12 @@ class CivicCityBackgroundPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            const Color(0xFF334155).withValues(alpha: (0.09 * roadAlpha).clamp(0.0, 1.0)),
-            const Color(0xFF1E293B).withValues(alpha: (0.18 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(
+              0xFF334155,
+            ).withValues(alpha: (0.09 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(
+              0xFF1E293B,
+            ).withValues(alpha: (0.18 * roadAlpha).clamp(0.0, 1.0)),
           ],
         ).createShader(Rect.fromLTRB(0, vpY, w, h));
 
@@ -377,7 +403,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
       // Subtle Sidewalk Pavement Score Lines (Perspective Joint Lines)
       final jointPaint = Paint()
-        ..color = Colors.white.withValues(alpha: (0.09 * roadAlpha).clamp(0.0, 1.0))
+        ..color = Colors.white.withValues(
+          alpha: (0.09 * roadAlpha).clamp(0.0, 1.0),
+        )
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.9;
 
@@ -388,8 +416,16 @@ class CivicCityBackgroundPainter extends CustomPainter {
         final roadRightX = roadTopR.dx + (roadBotR.dx - roadTopR.dx) * t;
         final swRightX = swTopR.dx + (swBotR.dx - swTopR.dx) * t;
 
-        canvas.drawLine(Offset(swLeftX, curY), Offset(roadLeftX, curY), jointPaint);
-        canvas.drawLine(Offset(roadRightX, curY), Offset(swRightX, curY), jointPaint);
+        canvas.drawLine(
+          Offset(swLeftX, curY),
+          Offset(roadLeftX, curY),
+          jointPaint,
+        );
+        canvas.drawLine(
+          Offset(roadRightX, curY),
+          Offset(swRightX, curY),
+          jointPaint,
+        );
       }
 
       // Natural Asphalt Pavement Surface (Dark neutral asphalt tone with depth variation)
@@ -398,9 +434,15 @@ class CivicCityBackgroundPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            const Color(0xFF262C34).withValues(alpha: (0.85 * roadAlpha).clamp(0.0, 1.0)),
-            const Color(0xFF1B2026).withValues(alpha: (0.92 * roadAlpha).clamp(0.0, 1.0)),
-            const Color(0xFF111418).withValues(alpha: (0.97 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(
+              0xFF262C34,
+            ).withValues(alpha: (0.85 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(
+              0xFF1B2026,
+            ).withValues(alpha: (0.92 * roadAlpha).clamp(0.0, 1.0)),
+            const Color(
+              0xFF111418,
+            ).withValues(alpha: (0.97 * roadAlpha).clamp(0.0, 1.0)),
           ],
         ).createShader(Rect.fromLTRB(roadBotL.dx, vpY, roadBotR.dx, h));
 
@@ -427,30 +469,54 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
       // 3D Curb Edges (Stone bevel profile with shadow and highlight lines)
       final curbShadowPaint = Paint()
-        ..color = const Color(0xFF0F172A).withValues(alpha: (0.65 * roadAlpha).clamp(0.0, 1.0))
+        ..color = const Color(
+          0xFF0F172A,
+        ).withValues(alpha: (0.65 * roadAlpha).clamp(0.0, 1.0))
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.4;
       canvas.drawLine(roadTopL, roadBotL, curbShadowPaint);
       canvas.drawLine(roadTopR, roadBotR, curbShadowPaint);
 
       final curbHighlightPaint = Paint()
-        ..color = const Color(0xFF94A3B8).withValues(alpha: (0.28 * roadAlpha).clamp(0.0, 1.0))
+        ..color = const Color(
+          0xFF94A3B8,
+        ).withValues(alpha: (0.28 * roadAlpha).clamp(0.0, 1.0))
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.1;
-      canvas.drawLine(Offset(roadTopL.dx - 1.2, roadTopL.dy), Offset(roadBotL.dx - 2.8, roadBotL.dy), curbHighlightPaint);
-      canvas.drawLine(Offset(roadTopR.dx + 1.2, roadTopR.dy), Offset(roadBotR.dx + 2.8, roadBotR.dy), curbHighlightPaint);
+      canvas.drawLine(
+        Offset(roadTopL.dx - 1.2, roadTopL.dy),
+        Offset(roadBotL.dx - 2.8, roadBotL.dy),
+        curbHighlightPaint,
+      );
+      canvas.drawLine(
+        Offset(roadTopR.dx + 1.2, roadTopR.dy),
+        Offset(roadBotR.dx + 2.8, roadBotR.dy),
+        curbHighlightPaint,
+      );
 
       // Perspective Solid Outer Fog Lines
       final edgeLinePaint = Paint()
-        ..color = const Color(0xFFF1F5F9).withValues(alpha: (0.42 * roadAlpha).clamp(0.0, 1.0))
+        ..color = const Color(
+          0xFFF1F5F9,
+        ).withValues(alpha: (0.42 * roadAlpha).clamp(0.0, 1.0))
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.3;
-      canvas.drawLine(Offset(roadTopL.dx + 3.0, roadTopL.dy), Offset(roadBotL.dx + 16.0, roadBotL.dy), edgeLinePaint);
-      canvas.drawLine(Offset(roadTopR.dx - 3.0, roadTopR.dy), Offset(roadBotR.dx - 16.0, roadBotR.dy), edgeLinePaint);
+      canvas.drawLine(
+        Offset(roadTopL.dx + 3.0, roadTopL.dy),
+        Offset(roadBotL.dx + 16.0, roadBotL.dy),
+        edgeLinePaint,
+      );
+      canvas.drawLine(
+        Offset(roadTopR.dx - 3.0, roadTopR.dy),
+        Offset(roadBotR.dx - 16.0, roadBotR.dy),
+        edgeLinePaint,
+      );
 
       // Perspective Dashed Road Centerlines (Exponential scaling with depth)
       final dashPaint = Paint()
-        ..color = Colors.white.withValues(alpha: (0.80 * roadAlpha).clamp(0.0, 1.0))
+        ..color = Colors.white.withValues(
+          alpha: (0.80 * roadAlpha).clamp(0.0, 1.0),
+        )
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round;
 
@@ -533,7 +599,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final dAlpha = detailsProgress.clamp(0.0, 1.0);
 
       final lampSteelPaint = Paint()
-        ..color = const Color(0xFF1E293B).withValues(alpha: (0.60 * dAlpha).clamp(0.0, 1.0))
+        ..color = const Color(
+          0xFF1E293B,
+        ).withValues(alpha: (0.60 * dAlpha).clamp(0.0, 1.0))
         ..strokeWidth = 1.8
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round;
@@ -581,47 +649,88 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
         // Modern Luminaire Head Fixture (Dark streamlined housing)
         final headFixturePaint = Paint()
-          ..color = const Color(0xFF0F172A).withValues(alpha: (0.80 * dAlpha).clamp(0.0, 1.0))
+          ..color = const Color(
+            0xFF0F172A,
+          ).withValues(alpha: (0.80 * dAlpha).clamp(0.0, 1.0))
           ..style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(lampHeadX, lampHeadY), (lh * 0.075).clamp(1.6, 3.2), headFixturePaint);
+        canvas.drawCircle(
+          Offset(lampHeadX, lampHeadY),
+          (lh * 0.075).clamp(1.6, 3.2),
+          headFixturePaint,
+        );
 
         // Warm Luminaire Optical Core (#FFFBEB warm-white core + #FFE08A outer ring)
         final bulbOuterPaint = Paint()
           ..color = const Color(0xFFFFE08A)
           ..style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(lampHeadX, lampHeadY + 1.0), (lh * 0.048).clamp(1.1, 2.2), bulbOuterPaint);
+        canvas.drawCircle(
+          Offset(lampHeadX, lampHeadY + 1.0),
+          (lh * 0.048).clamp(1.1, 2.2),
+          bulbOuterPaint,
+        );
 
         final bulbCorePaint = Paint()
           ..color = const Color(0xFFFFFBEB)
           ..style = PaintingStyle.fill;
-        canvas.drawCircle(Offset(lampHeadX, lampHeadY + 1.0), (lh * 0.026).clamp(0.6, 1.3), bulbCorePaint);
+        canvas.drawCircle(
+          Offset(lampHeadX, lampHeadY + 1.0),
+          (lh * 0.026).clamp(0.6, 1.3),
+          bulbCorePaint,
+        );
 
         // Subtle, Natural Warm Yellow Localized Glow (#FFD36A / #FFE08A)
         // Soft and localized around lamp head, illuminating immediate surroundings without neon bloom
         final glowRadius = (lh * 0.44).clamp(5.0, 22.0);
         final lampGlowPaint = Paint()
-          ..shader = RadialGradient(
-            center: Alignment.center,
-            radius: 0.85,
-            colors: [
-              const Color(0xFFFFD36A).withValues(alpha: (0.38 * dAlpha).clamp(0.0, 1.0)),
-              const Color(0xFFFFE08A).withValues(alpha: (0.12 * dAlpha).clamp(0.0, 1.0)),
-              const Color(0xFFFFE08A).withValues(alpha: 0.0),
-            ],
-          ).createShader(Rect.fromCircle(center: Offset(lampHeadX, lampHeadY + 1.0), radius: glowRadius));
+          ..shader =
+              RadialGradient(
+                center: Alignment.center,
+                radius: 0.85,
+                colors: [
+                  const Color(
+                    0xFFFFD36A,
+                  ).withValues(alpha: (0.38 * dAlpha).clamp(0.0, 1.0)),
+                  const Color(
+                    0xFFFFE08A,
+                  ).withValues(alpha: (0.12 * dAlpha).clamp(0.0, 1.0)),
+                  const Color(0xFFFFE08A).withValues(alpha: 0.0),
+                ],
+              ).createShader(
+                Rect.fromCircle(
+                  center: Offset(lampHeadX, lampHeadY + 1.0),
+                  radius: glowRadius,
+                ),
+              );
 
-        canvas.drawCircle(Offset(lampHeadX, lampHeadY + 1.0), glowRadius, lampGlowPaint);
+        canvas.drawCircle(
+          Offset(lampHeadX, lampHeadY + 1.0),
+          glowRadius,
+          lampGlowPaint,
+        );
 
         // Gentle ground light pool on sidewalk beneath lamp head
         final poolPaint = Paint()
-          ..shader = RadialGradient(
-            colors: [
-              const Color(0xFFFFE08A).withValues(alpha: (0.07 * dAlpha).clamp(0.0, 1.0)),
-              const Color(0xFFFFE08A).withValues(alpha: 0.0),
-            ],
-          ).createShader(Rect.fromCenter(center: Offset(lampHeadX, ly), width: lh * 0.65, height: lh * 0.20));
+          ..shader =
+              RadialGradient(
+                colors: [
+                  const Color(
+                    0xFFFFE08A,
+                  ).withValues(alpha: (0.07 * dAlpha).clamp(0.0, 1.0)),
+                  const Color(0xFFFFE08A).withValues(alpha: 0.0),
+                ],
+              ).createShader(
+                Rect.fromCenter(
+                  center: Offset(lampHeadX, ly),
+                  width: lh * 0.65,
+                  height: lh * 0.20,
+                ),
+              );
         canvas.drawOval(
-          Rect.fromCenter(center: Offset(lampHeadX, ly), width: lh * 0.65, height: lh * 0.20),
+          Rect.fromCenter(
+            center: Offset(lampHeadX, ly),
+            width: lh * 0.65,
+            height: lh * 0.20,
+          ),
           poolPaint,
         );
       }
@@ -633,7 +742,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
     // Bird Group 1: 2 birds flying left-to-right across upper sky above logo
     if (bird1Progress > 0.01 && bird1Progress < 0.99) {
       final t = bird1Progress;
-      final baseAlpha = t < 0.14 ? (t / 0.14) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0);
+      final baseAlpha = t < 0.14
+          ? (t / 0.14)
+          : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0);
       final birdColor = const Color(0xFF14532D);
 
       // Lead Bird (Group 1): Flies from left edge across upper sky
@@ -642,7 +753,10 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final b1StartY = h * 0.08;
       final b1EndY = h * 0.15;
       final b1X = b1StartX + (b1EndX - b1StartX) * t;
-      final b1Y = b1StartY + (b1EndY - b1StartY) * t + math.sin(t * math.pi * 1.5) * 4.0;
+      final b1Y =
+          b1StartY +
+          (b1EndY - b1StartY) * t +
+          math.sin(t * math.pi * 1.5) * 4.0;
       final b1Flap = math.sin(t * 22.0);
 
       _drawRealisticBird(
@@ -662,7 +776,10 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final b2StartY = h * 0.05;
       final b2EndY = h * 0.11;
       final b2X = b2StartX + (b2EndX - b2StartX) * t;
-      final b2Y = b2StartY + (b2EndY - b2StartY) * t - math.sin(t * math.pi * 1.5) * 3.5;
+      final b2Y =
+          b2StartY +
+          (b2EndY - b2StartY) * t -
+          math.sin(t * math.pi * 1.5) * 3.5;
       final b2Flap = math.sin(t * 22.0 + 1.2);
 
       _drawRealisticBird(
@@ -680,7 +797,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
     // Bird Group 2: 2 birds flying right-to-left across upper-right sky
     if (bird2Progress > 0.01 && bird2Progress < 0.99) {
       final t = bird2Progress;
-      final baseAlpha = t < 0.14 ? (t / 0.14) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0);
+      final baseAlpha = t < 0.14
+          ? (t / 0.14)
+          : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0);
       final birdColor = const Color(0xFF1E3A2F);
 
       // Lead Bird (Group 2): Flies from right edge toward center-left
@@ -689,7 +808,10 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final b3StartY = h * 0.14;
       final b3EndY = h * 0.21;
       final b3X = b3StartX + (b3EndX - b3StartX) * t;
-      final b3Y = b3StartY + (b3EndY - b3StartY) * t + math.sin(t * math.pi * 1.8) * 4.5;
+      final b3Y =
+          b3StartY +
+          (b3EndY - b3StartY) * t +
+          math.sin(t * math.pi * 1.8) * 4.5;
       final b3Flap = math.sin(t * 20.0);
 
       _drawRealisticBird(
@@ -709,7 +831,10 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final b4StartY = h * 0.17;
       final b4EndY = h * 0.24;
       final b4X = b4StartX + (b4EndX - b4StartX) * t;
-      final b4Y = b4StartY + (b4EndY - b4StartY) * t - math.sin(t * math.pi * 1.8) * 3.0;
+      final b4Y =
+          b4StartY +
+          (b4EndY - b4StartY) * t -
+          math.sin(t * math.pi * 1.8) * 3.0;
       final b4Flap = math.sin(t * 20.0 + 1.4);
 
       _drawRealisticBird(
@@ -735,9 +860,13 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final startY = h * 0.08;
       final endY = h * 0.22;
 
-      final curX = startX + (endX - startX) * t + math.cos(t * math.pi * 1.5) * 6.0;
-      final curY = startY + (endY - startY) * t + math.sin(t * math.pi * 1.5) * 8.0;
-      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) * 0.85;
+      final curX =
+          startX + (endX - startX) * t + math.cos(t * math.pi * 1.5) * 6.0;
+      final curY =
+          startY + (endY - startY) * t + math.sin(t * math.pi * 1.5) * 8.0;
+      final alpha =
+          (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) *
+          0.85;
       final rotation = -0.35 + 0.95 * t + math.sin(t * math.pi * 2.0) * 0.15;
 
       _drawSubtleLeaf(
@@ -759,9 +888,13 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final startY = h * 0.06;
       final endY = h * 0.24;
 
-      final curX = startX + (endX - startX) * t - math.sin(t * math.pi * 1.5) * 6.0;
-      final curY = startY + (endY - startY) * t + math.cos(t * math.pi * 1.5) * 7.0;
-      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) * 0.80;
+      final curX =
+          startX + (endX - startX) * t - math.sin(t * math.pi * 1.5) * 6.0;
+      final curY =
+          startY + (endY - startY) * t + math.cos(t * math.pi * 1.5) * 7.0;
+      final alpha =
+          (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) *
+          0.80;
       final rotation = 0.40 - 1.10 * t + math.sin(t * math.pi * 2.0) * 0.12;
 
       _drawSubtleLeaf(
@@ -783,9 +916,12 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final startY = h * 0.12;
       final endY = horizonY - 12.0;
 
-      final curX = startX + (endX - startX) * t + math.sin(t * math.pi * 2.0) * 8.0;
+      final curX =
+          startX + (endX - startX) * t + math.sin(t * math.pi * 2.0) * 8.0;
       final curY = startY + (endY - startY) * t + math.cos(t * math.pi) * 5.0;
-      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.84 ? ((1.0 - t) / 0.16) : 1.0)) * 0.82;
+      final alpha =
+          (t < 0.16 ? (t / 0.16) : (t > 0.84 ? ((1.0 - t) / 0.16) : 1.0)) *
+          0.82;
       final rotation = -0.20 + 1.25 * t;
 
       _drawSubtleLeaf(
@@ -808,8 +944,11 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final endY = h * 0.30;
 
       final curX = startX + (endX - startX) * t + math.sin(t * math.pi) * 5.0;
-      final curY = startY + (endY - startY) * t + math.cos(t * math.pi * 1.5) * 6.0;
-      final alpha = (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) * 0.72;
+      final curY =
+          startY + (endY - startY) * t + math.cos(t * math.pi * 1.5) * 6.0;
+      final alpha =
+          (t < 0.16 ? (t / 0.16) : (t > 0.82 ? ((1.0 - t) / 0.18) : 1.0)) *
+          0.72;
       final rotation = 0.25 - 0.75 * t;
 
       _drawSubtleLeaf(
@@ -846,7 +985,8 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
     final dir = isFlyingRight ? 1.0 : -1.0;
     final wingTipY = y - (flap * span * 0.45);
-    final wingMidY = y - (flap > 0 ? (flap * span * 0.70) : (flap * span * 0.20));
+    final wingMidY =
+        y - (flap > 0 ? (flap * span * 0.70) : (flap * span * 0.20));
 
     final path = Path();
 
@@ -887,7 +1027,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
       ..style = PaintingStyle.fill;
 
     final veinPaint = Paint()
-      ..color = const Color(0xFF0F291E).withValues(alpha: (opacity * 0.70).clamp(0.0, 1.0))
+      ..color = const Color(
+        0xFF0F291E,
+      ).withValues(alpha: (opacity * 0.70).clamp(0.0, 1.0))
       ..strokeWidth = 0.8
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -905,8 +1047,16 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
     canvas.drawPath(path, leafPaint);
     canvas.drawLine(const Offset(0, -4.8), const Offset(0, 5.0), veinPaint);
-    canvas.drawLine(const Offset(0, -1.0), const Offset(1.6, -2.2), veinPaint..strokeWidth = 0.6);
-    canvas.drawLine(const Offset(0, 1.5), const Offset(-1.6, 0.4), veinPaint..strokeWidth = 0.6);
+    canvas.drawLine(
+      const Offset(0, -1.0),
+      const Offset(1.6, -2.2),
+      veinPaint..strokeWidth = 0.6,
+    );
+    canvas.drawLine(
+      const Offset(0, 1.5),
+      const Offset(-1.6, 0.4),
+      veinPaint..strokeWidth = 0.6,
+    );
 
     canvas.restore();
   }
@@ -941,7 +1091,11 @@ class CivicCityBackgroundPainter extends CustomPainter {
     final crownCenterY = baseY - trunkHeight;
 
     // Main Trunk
-    canvas.drawLine(Offset(baseX, baseY), Offset(baseX, crownCenterY + radius * 0.22), trunkPaint);
+    canvas.drawLine(
+      Offset(baseX, baseY),
+      Offset(baseX, crownCenterY + radius * 0.22),
+      trunkPaint,
+    );
 
     // Subtle Natural Branches inside Canopy
     if (radius > 8.0) {
@@ -954,12 +1108,18 @@ class CivicCityBackgroundPainter extends CustomPainter {
       final branchSide = (seed % 2 == 0) ? 1.0 : -1.0;
       canvas.drawLine(
         Offset(baseX, crownCenterY + radius * 0.32),
-        Offset(baseX + radius * 0.36 * branchSide, crownCenterY - radius * 0.05),
+        Offset(
+          baseX + radius * 0.36 * branchSide,
+          crownCenterY - radius * 0.05,
+        ),
         branchPaint,
       );
       canvas.drawLine(
         Offset(baseX, crownCenterY + radius * 0.28),
-        Offset(baseX - radius * 0.32 * branchSide, crownCenterY + radius * 0.05),
+        Offset(
+          baseX - radius * 0.32 * branchSide,
+          crownCenterY + radius * 0.05,
+        ),
         branchPaint,
       );
     }
@@ -969,7 +1129,11 @@ class CivicCityBackgroundPainter extends CustomPainter {
       ..color = midFoliage.withValues(alpha: (0.34 * scale).clamp(0.0, 1.0))
       ..style = PaintingStyle.fill;
     canvas.drawOval(
-      Rect.fromCenter(center: Offset(baseX, baseY), width: radius * 0.85, height: radius * 0.26),
+      Rect.fromCenter(
+        center: Offset(baseX, baseY),
+        width: radius * 0.85,
+        height: radius * 0.26,
+      ),
       shrubPaint,
     );
 
@@ -1035,7 +1199,9 @@ class CivicCityBackgroundPainter extends CustomPainter {
 
     // Layer C: Sunlit Outer Foliage Highlights (Sunlight from top-right)
     final lightPaint = Paint()
-      ..color = highlightFoliage.withValues(alpha: (0.30 * scale).clamp(0.0, 1.0))
+      ..color = highlightFoliage.withValues(
+        alpha: (0.30 * scale).clamp(0.0, 1.0),
+      )
       ..style = PaintingStyle.fill;
 
     canvas.drawOval(
@@ -1201,7 +1367,9 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _entranceController.forward();
-    _ambientController.repeat();
+    if (!isRunningUnderWidgetTest()) {
+      _ambientController.repeat();
+    }
   }
 
   @override
@@ -1236,10 +1404,8 @@ class _SplashScreenState extends State<SplashScreen>
     return 0.0;
   }
 
-  void _goToLogin(BuildContext context) {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-    );
+  void _goToWelcome(BuildContext context) {
+    Navigator.of(context).push(slideFadeRoute(const CivicHeroWelcomeScreen()));
   }
 
   Widget _buildTaglineWord(
@@ -1306,7 +1472,10 @@ class _SplashScreenState extends State<SplashScreen>
           // 1. CITY COMES ALIVE: Layered Vector Skyline Atmosphere & Infinite Living Ambient Leaves/Birds
           Positioned.fill(
             child: AnimatedBuilder(
-              animation: Listenable.merge([_entranceController, _ambientController]),
+              animation: Listenable.merge([
+                _entranceController,
+                _ambientController,
+              ]),
               builder: (context, _) {
                 return CustomPaint(
                   painter: CivicCityBackgroundPainter(
@@ -1364,222 +1533,247 @@ class _SplashScreenState extends State<SplashScreen>
             ),
           ),
 
-          // 2. Foreground Hero Content & Actions
+          // 2. Foreground Hero Content & Actions (Responsive Layout)
           SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28.0),
-              child: Column(
-                children: [
-                  const Spacer(flex: 2),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final availableHeight = constraints.maxHeight;
+                final availableWidth = constraints.maxWidth;
 
-                  // LOGO HERO (Enlarged C-Emblem with existing natural checkmark asset)
-                  AnimatedBuilder(
-                    animation: _entranceController,
-                    builder: (context, child) {
-                      final progress = _logoAssemblyAnimation.value;
-                      final opacity = progress.clamp(0.0, 1.0);
-                      final scale = 0.88 + (0.12 * progress);
-                      final slideY = -(1.0 - progress) * 38.0;
+                // Responsive vertical spacing:
+                // - Reduces excessive empty space above logo while keeping comfortable breathing room below status bar
+                // - Elevates Get Started button clearly above Android navigation bar
+                final topSpacing = (availableHeight * 0.065).clamp(20.0, 54.0);
+                final bottomSpacing = (availableHeight * 0.055).clamp(
+                  28.0,
+                  48.0,
+                );
+                final horizontalPadding = (availableWidth * 0.07).clamp(
+                  20.0,
+                  32.0,
+                );
 
-                      return Transform.translate(
-                        offset: Offset(0, slideY),
-                        child: Transform.scale(
-                          scale: scale,
-                          child: Opacity(
-                            opacity: opacity,
-                            child: child,
-                          ),
+                return SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: availableHeight,
+                      minWidth: availableWidth,
+                    ),
+                    child: IntrinsicHeight(
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontalPadding,
                         ),
-                      );
-                    },
-                    child: SizedBox(
-                      width: 105.0,
-                      height: 108.0,
-                      child: ClipRect(
-                        child: OverflowBox(
-                          maxWidth: 265.5,
-                          maxHeight: 266.46,
-                          alignment: Alignment.topLeft,
-                          child: Transform.translate(
-                            offset: const Offset(-81.66, -44.22),
-                            child: Image.asset(
-                              'assets/images/logo.png',
-                              width: 265.5,
-                              height: 266.46,
-                              fit: BoxFit.fill,
+                        child: Column(
+                          children: [
+                            SizedBox(height: topSpacing),
+
+                            // LOGO HERO (Enlarged C-Emblem with existing natural checkmark asset)
+                            AnimatedBuilder(
+                              animation: _entranceController,
+                              builder: (context, child) {
+                                final progress = _logoAssemblyAnimation.value;
+                                final opacity = progress.clamp(0.0, 1.0);
+                                final scale = 0.88 + (0.12 * progress);
+                                final slideY = -(1.0 - progress) * 38.0;
+
+                                return Transform.translate(
+                                  offset: Offset(0, slideY),
+                                  child: Transform.scale(
+                                    scale: scale,
+                                    child: Opacity(
+                                      opacity: opacity,
+                                      child: child,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: SizedBox(
+                                width: 105.0,
+                                height: 108.0,
+                                child: ClipRect(
+                                  child: OverflowBox(
+                                    maxWidth: 265.5,
+                                    maxHeight: 266.46,
+                                    alignment: Alignment.topLeft,
+                                    child: Transform.translate(
+                                      offset: const Offset(-81.66, -44.22),
+                                      child: Image.asset(
+                                        'assets/images/logo.png',
+                                        width: 265.5,
+                                        height: 266.46,
+                                        fit: BoxFit.fill,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+
+                            const SizedBox(height: 14),
+
+                            // CIVICFIX BRAND REVEAL & AI BADGE
+                            AnimatedBuilder(
+                              animation: _entranceController,
+                              builder: (context, child) {
+                                final progress = _brandRevealAnimation.value;
+                                final opacity = progress.clamp(0.0, 1.0);
+                                final slideY = (1.0 - progress) * 16.0;
+
+                                return Transform.translate(
+                                  offset: Offset(0, slideY),
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: 'CIVIC',
+                                      style: AppTextStyles.hero.copyWith(
+                                        fontSize: 31,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 2.0,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    TextSpan(
+                                      text: 'FIX',
+                                      style: AppTextStyles.hero.copyWith(
+                                        fontSize: 31,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 2.0,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+
+                            const SizedBox(height: 5),
+
+                            // AI BADGE REVEAL
+                            AnimatedBuilder(
+                              animation: _entranceController,
+                              builder: (context, child) {
+                                final progress = _aiBadgeRevealAnimation.value;
+                                final opacity = progress.clamp(0.0, 1.0);
+                                final slideY = (1.0 - progress) * 10.0;
+
+                                return Transform.translate(
+                                  offset: Offset(0, slideY),
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 26,
+                                    height: 1.5,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withValues(
+                                        alpha: 0.35,
+                                      ),
+                                      borderRadius: BorderRadius.circular(1),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'AI',
+                                    style: AppTextStyles.labelLarge.copyWith(
+                                      color: AppColors.primary,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 2.5,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    width: 26,
+                                    height: 1.5,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primary.withValues(
+                                        alpha: 0.35,
+                                      ),
+                                      borderRadius: BorderRadius.circular(1),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const SizedBox(height: 14),
+
+                            // TAGLINE STAGGER: Report. • Detect. • Resolve.
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  _buildTaglineWord(
+                                    'Report.',
+                                    _taglineWord1Animation,
+                                  ),
+                                  _buildTaglineDot(_taglineDot1Animation),
+                                  _buildTaglineWord(
+                                    'Detect.',
+                                    _taglineWord2Animation,
+                                  ),
+                                  _buildTaglineDot(_taglineDot2Animation),
+                                  _buildTaglineWord(
+                                    'Resolve.',
+                                    _taglineWord3Animation,
+                                    isHighlighted: true,
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            const Spacer(),
+
+                            // CTA ENTRANCE: Get Started
+                            AnimatedBuilder(
+                              animation: _entranceController,
+                              builder: (context, child) {
+                                final progress = _ctaEntranceAnimation.value;
+                                final opacity = progress.clamp(0.0, 1.0);
+                                final slideY = (1.0 - progress) * 20.0;
+
+                                return Transform.translate(
+                                  offset: Offset(0, slideY),
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: CivicButton(
+                                key: const ValueKey('splash_get_started_btn'),
+                                text: 'Get Started',
+                                variant: CivicButtonVariant.primary,
+                                size: CivicButtonSize.large,
+                                fullWidth: true,
+                                onPressed: () => _goToWelcome(context),
+                              ),
+                            ),
+
+                            SizedBox(height: bottomSpacing),
+                          ],
                         ),
                       ),
                     ),
                   ),
-
-                  const SizedBox(height: 14),
-
-                  // CIVICFIX BRAND REVEAL & AI BADGE
-                  AnimatedBuilder(
-                    animation: _entranceController,
-                    builder: (context, child) {
-                      final progress = _brandRevealAnimation.value;
-                      final opacity = progress.clamp(0.0, 1.0);
-                      final slideY = (1.0 - progress) * 16.0;
-
-                      return Transform.translate(
-                        offset: Offset(0, slideY),
-                        child: Opacity(
-                          opacity: opacity,
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: 'CIVIC',
-                            style: AppTextStyles.hero.copyWith(
-                              fontSize: 31,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 2.0,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          TextSpan(
-                            text: 'FIX',
-                            style: AppTextStyles.hero.copyWith(
-                              fontSize: 31,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 2.0,
-                              color: AppColors.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 5),
-
-                  // AI BADGE REVEAL
-                  AnimatedBuilder(
-                    animation: _entranceController,
-                    builder: (context, child) {
-                      final progress = _aiBadgeRevealAnimation.value;
-                      final opacity = progress.clamp(0.0, 1.0);
-                      final slideY = (1.0 - progress) * 10.0;
-
-                      return Transform.translate(
-                        offset: Offset(0, slideY),
-                        child: Opacity(
-                          opacity: opacity,
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 26,
-                          height: 1.5,
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(1),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'AI',
-                          style: AppTextStyles.labelLarge.copyWith(
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 2.5,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          width: 26,
-                          height: 1.5,
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(1),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-
-                  // TAGLINE STAGGER: Report. • Detect. • Resolve.
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _buildTaglineWord('Report.', _taglineWord1Animation),
-                      _buildTaglineDot(_taglineDot1Animation),
-                      _buildTaglineWord('Detect.', _taglineWord2Animation),
-                      _buildTaglineDot(_taglineDot2Animation),
-                      _buildTaglineWord(
-                        'Resolve.',
-                        _taglineWord3Animation,
-                        isHighlighted: true,
-                      ),
-                    ],
-                  ),
-
-                  const Spacer(flex: 3),
-
-                  // CTA ENTRANCE: Get Started & Login / Register
-                  AnimatedBuilder(
-                    animation: _entranceController,
-                    builder: (context, child) {
-                      final progress = _ctaEntranceAnimation.value;
-                      final opacity = progress.clamp(0.0, 1.0);
-                      final slideY = (1.0 - progress) * 20.0;
-
-                      return Transform.translate(
-                        offset: Offset(0, slideY),
-                        child: Opacity(
-                          opacity: opacity,
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        CivicButton(
-                          text: 'Get Started',
-                          variant: CivicButtonVariant.primary,
-                          size: CivicButtonSize.large,
-                          fullWidth: true,
-                          onPressed: () => _goToLogin(context),
-                        ),
-                        const SizedBox(height: 14),
-                        TextButton(
-                          onPressed: () => _goToLogin(context),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.md,
-                              vertical: AppSpacing.sm,
-                            ),
-                          ),
-                          child: Text(
-                            'Login / Register',
-                            style: AppTextStyles.labelLarge.copyWith(
-                              color: AppColors.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 24),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ],
@@ -1594,9 +1788,7 @@ class _SplashScreenState extends State<SplashScreen>
 /// Supports varied natural trajectories (top->bottom, top-left->bottom-right, top-right->bottom-left,
 /// left->right, right->left, and harmonic curved paths) with infinite seamless looping.
 class CivicSubtleLeavesPainter extends CustomPainter {
-  CivicSubtleLeavesPainter({
-    required this.progress,
-  });
+  CivicSubtleLeavesPainter({required this.progress});
 
   final double progress;
 
@@ -1901,7 +2093,8 @@ class CivicSubtleLeavesPainter extends CustomPainter {
     final y = progressY % (h + 60.0) - 30.0;
 
     final rotation = baseRot + math.sin(t * math.pi * (swayFreq * 0.8)) * 0.55;
-    final alpha = (t < 0.08 ? (t / 0.08) : (t > 0.92 ? ((1.0 - t) / 0.08) : 1.0)) * 0.75;
+    final alpha =
+        (t < 0.08 ? (t / 0.08) : (t > 0.92 ? ((1.0 - t) / 0.08) : 1.0)) * 0.75;
 
     if (alpha <= 0.01) return;
 
@@ -1910,7 +2103,9 @@ class CivicSubtleLeavesPainter extends CustomPainter {
       ..style = PaintingStyle.fill;
 
     final veinPaint = Paint()
-      ..color = const Color(0xFF0F291E).withValues(alpha: (alpha * 0.60).clamp(0.0, 1.0))
+      ..color = const Color(
+        0xFF0F291E,
+      ).withValues(alpha: (alpha * 0.60).clamp(0.0, 1.0))
       ..strokeWidth = 0.8
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -1952,6 +2147,7 @@ class _LoginScreenState extends State<LoginScreen>
 
   bool _isRegisterMode = false;
   bool _loading = false;
+  bool _openingOfficerPortal = false;
   bool _obscurePassword = true;
   String? _errorText;
 
@@ -1965,7 +2161,10 @@ class _LoginScreenState extends State<LoginScreen>
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 60),
-    )..repeat();
+    );
+    if (!isRunningUnderWidgetTest()) {
+      _ambientController.repeat();
+    }
   }
 
   @override
@@ -1990,7 +2189,9 @@ class _LoginScreenState extends State<LoginScreen>
     final password = _passwordController.text;
     final name = _nameController.text.trim();
 
-    if (email.isEmpty || password.isEmpty || (_isRegisterMode && name.isEmpty)) {
+    if (email.isEmpty ||
+        password.isEmpty ||
+        (_isRegisterMode && name.isEmpty)) {
       setState(() => _errorText = 'Please fill in all fields.');
       return;
     }
@@ -2012,7 +2213,10 @@ class _LoginScreenState extends State<LoginScreen>
       );
     } catch (e) {
       setState(() {
-        _errorText = ApiService.sanitizeErrorMessage(e, 'Login failed. Please check your credentials and connection.');
+        _errorText = ApiService.sanitizeErrorMessage(
+          e,
+          'Login failed. Please check your credentials and connection.',
+        );
       });
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -2020,9 +2224,9 @@ class _LoginScreenState extends State<LoginScreen>
   }
 
   void _goToHome(BuildContext context) {
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
-    );
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
   }
 
   @override
@@ -2080,7 +2284,10 @@ class _LoginScreenState extends State<LoginScreen>
           SafeArea(
             child: Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24.0,
+                  vertical: 16.0,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2138,7 +2345,10 @@ class _LoginScreenState extends State<LoginScreen>
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6.0,
+                            vertical: 2.0,
+                          ),
                           decoration: BoxDecoration(
                             color: AppColors.primary.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(4),
@@ -2164,7 +2374,10 @@ class _LoginScreenState extends State<LoginScreen>
 
                     // CIVICFIX AI VISION: REPORT -> DETECT -> RESOLVE
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 5.0),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12.0,
+                        vertical: 5.0,
+                      ),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.88),
                         borderRadius: BorderRadius.circular(20),
@@ -2189,7 +2402,9 @@ class _LoginScreenState extends State<LoginScreen>
                             color: AppColors.textSecondary,
                           ),
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6.0,
+                            ),
                             child: Icon(
                               Icons.arrow_forward_rounded,
                               size: 11,
@@ -2202,7 +2417,9 @@ class _LoginScreenState extends State<LoginScreen>
                             color: AppColors.textSecondary,
                           ),
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6.0),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6.0,
+                            ),
                             child: Icon(
                               Icons.arrow_forward_rounded,
                               size: 11,
@@ -2263,12 +2480,17 @@ class _LoginScreenState extends State<LoginScreen>
                           ),
                         ],
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 22.0, vertical: 20.0),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22.0,
+                        vertical: 20.0,
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            _isRegisterMode ? 'Create Account' : 'Welcome Back!',
+                            _isRegisterMode
+                                ? 'Create Account'
+                                : 'Welcome Back!',
                             style: AppTextStyles.headingLarge.copyWith(
                               fontSize: 22,
                               fontWeight: FontWeight.w800,
@@ -2315,8 +2537,9 @@ class _LoginScreenState extends State<LoginScreen>
                                 size: 18,
                                 color: AppColors.textMuted,
                               ),
-                              onPressed: () =>
-                                  setState(() => _obscurePassword = !_obscurePassword),
+                              onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword,
+                              ),
                             ),
                           ),
                           if (!_isRegisterMode)
@@ -2326,13 +2549,18 @@ class _LoginScreenState extends State<LoginScreen>
                                 onPressed: _loading
                                     ? null
                                     : () => Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => const ForgotPasswordScreen(),
-                                          ),
+                                        MaterialPageRoute(
+                                          builder: (_) =>
+                                              const ForgotPasswordScreen(),
                                         ),
+                                      ),
                                 style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 0,
+                                    vertical: 4,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
                                 ),
                                 child: Text(
                                   'Forgot Password?',
@@ -2348,15 +2576,24 @@ class _LoginScreenState extends State<LoginScreen>
                           if (_errorText != null) ...[
                             const SizedBox(height: 10),
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppColors.errorContainer,
                                 borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
+                                border: Border.all(
+                                  color: AppColors.error.withValues(alpha: 0.3),
+                                ),
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.error_outline, size: 16, color: AppColors.error),
+                                  const Icon(
+                                    Icons.error_outline,
+                                    size: 16,
+                                    color: AppColors.error,
+                                  ),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
@@ -2390,11 +2627,14 @@ class _LoginScreenState extends State<LoginScreen>
                               onPressed: _loading
                                   ? null
                                   : () => setState(() {
-                                        _isRegisterMode = !_isRegisterMode;
-                                        _errorText = null;
-                                      }),
+                                      _isRegisterMode = !_isRegisterMode;
+                                      _errorText = null;
+                                    }),
                               style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 4,
+                                ),
                               ),
                               child: Text(
                                 _isRegisterMode
@@ -2411,9 +2651,14 @@ class _LoginScreenState extends State<LoginScreen>
 
                           Center(
                             child: TextButton(
-                              onPressed: _loading ? null : () => _goToHome(context),
+                              onPressed: _loading
+                                  ? null
+                                  : () => _goToHome(context),
                               style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 2,
+                                ),
                               ),
                               child: Text(
                                 'Continue as Guest',
@@ -2430,67 +2675,10 @@ class _LoginScreenState extends State<LoginScreen>
                           // AUTHORIZED OFFICER / MUNICIPAL REVIEWER ENTRY
                           // ==================================================
                           const SizedBox(height: 14),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceSubdued.withValues(alpha: 0.8),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: AppColors.primary.withValues(alpha: 0.3),
-                                width: 1.0,
-                              ),
-                            ),
-                            child: Column(
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    const Icon(Icons.shield_outlined, size: 15, color: AppColors.primary),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      'Authorized Officer',
-                                      style: AppTextStyles.labelMedium.copyWith(
-                                        color: AppColors.textPrimary,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                InkWell(
-                                  onTap: _loading
-                                      ? null
-                                      : () {
-                                          Navigator.of(context).push(
-                                            MaterialPageRoute(
-                                              builder: (_) => const OfficerLoginScreen(),
-                                            ),
-                                          );
-                                        },
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          'Municipal / Reviewer Login',
-                                          style: AppTextStyles.labelMedium.copyWith(
-                                            color: AppColors.primary,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        const Icon(Icons.arrow_forward_rounded, size: 14, color: AppColors.primary),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                          OfficerAccessButton(
+                            onPressed: (_loading || _openingOfficerPortal)
+                                ? null
+                                : _openOfficerPortal,
                           ),
                         ],
                       ),
@@ -2503,6 +2691,37 @@ class _LoginScreenState extends State<LoginScreen>
         ],
       ),
     );
+  }
+
+  void _openOfficerPortal() {
+    if (_openingOfficerPortal || _loading) return;
+    setState(() => _openingOfficerPortal = true);
+
+    Navigator.of(context)
+        .push(
+          PageRouteBuilder<void>(
+            transitionDuration: const Duration(milliseconds: 300),
+            pageBuilder: (_, _, _) => OperationalPortalOpeningSplash(
+              onComplete: (splashContext) {
+                Navigator.of(splashContext).pushReplacement(
+                  PageRouteBuilder<void>(
+                    transitionDuration: const Duration(milliseconds: 400),
+                    pageBuilder: (_, _, _) => const OfficerLoginScreen(),
+                    transitionsBuilder: (_, animation, _, child) =>
+                        FadeTransition(opacity: animation, child: child),
+                  ),
+                );
+              },
+            ),
+            transitionsBuilder: (_, animation, _, child) =>
+                FadeTransition(opacity: animation, child: child),
+          ),
+        )
+        .then((_) {
+          if (mounted) {
+            setState(() => _openingOfficerPortal = false);
+          }
+        });
   }
 
   Widget _buildVisionItem({
@@ -2542,12 +2761,21 @@ class _LoginScreenState extends State<LoginScreen>
       style: AppTextStyles.bodyLarge,
       decoration: InputDecoration(
         labelText: label,
-        labelStyle: AppTextStyles.bodyMedium.copyWith(color: AppColors.textSecondary),
-        prefixIcon: Icon(icon, color: AppColors.primary.withValues(alpha: 0.80), size: 20),
+        labelStyle: AppTextStyles.bodyMedium.copyWith(
+          color: AppColors.textSecondary,
+        ),
+        prefixIcon: Icon(
+          icon,
+          color: AppColors.primary.withValues(alpha: 0.80),
+          size: 20,
+        ),
         suffixIcon: suffixIcon,
         filled: true,
         fillColor: AppColors.surfaceSubdued,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 14,
+        ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: AppColors.border, width: 1.0),
@@ -2641,7 +2869,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _step = 2;
       });
     } catch (e) {
-      setState(() => _errorText = ApiService.sanitizeErrorMessage(e, 'Could not verify password reset code.'));
+      setState(
+        () => _errorText = ApiService.sanitizeErrorMessage(
+          e,
+          'Could not verify password reset code.',
+        ),
+      );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -2650,7 +2883,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   Future<void> _setNewPassword() async {
     final password = _newPasswordController.text;
     if (password.length < 8) {
-      setState(() => _errorText = 'Password must be at least 8 characters long.');
+      setState(
+        () => _errorText = 'Password must be at least 8 characters long.',
+      );
       return;
     }
     if (password != _confirmPasswordController.text) {
@@ -2658,7 +2893,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       return;
     }
     if (_resetToken == null) {
-      setState(() => _errorText = 'Your reset session expired. Please request a new code.');
+      setState(
+        () => _errorText =
+            'Your reset session expired. Please request a new code.',
+      );
       return;
     }
     setState(() {
@@ -2677,7 +2915,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _infoText = message;
       });
     } catch (e) {
-      setState(() => _errorText = ApiService.sanitizeErrorMessage(e, 'Could not reset password.'));
+      setState(
+        () => _errorText = ApiService.sanitizeErrorMessage(
+          e,
+          'Could not reset password.',
+        ),
+      );
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -2685,7 +2928,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final titles = ['Reset Password', 'Verify Reset Code', 'Choose New Password', 'Password Updated'];
+    final titles = [
+      'Reset Password',
+      'Verify Reset Code',
+      'Choose New Password',
+      'Password Updated',
+    ];
     final subtitles = [
       'Enter your email and we will send a reset code.',
       'Enter the 6-digit code sent to your email.',
@@ -2706,24 +2954,48 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 24),
-              Icon(_step == 3 ? Icons.check_circle_outline : Icons.lock_reset_outlined,
-                  color: kPrimaryGreen, size: 54),
+              Icon(
+                _step == 3
+                    ? Icons.check_circle_outline
+                    : Icons.lock_reset_outlined,
+                color: kPrimaryGreen,
+                size: 54,
+              ),
               const SizedBox(height: 18),
-              Text(titles[_step],
-                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kTextDark)),
+              Text(
+                titles[_step],
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: kTextDark,
+                ),
+              ),
               const SizedBox(height: 8),
-              Text(subtitles[_step], style: const TextStyle(fontSize: 15, color: kTextGrey)),
+              Text(
+                subtitles[_step],
+                style: const TextStyle(fontSize: 15, color: kTextGrey),
+              ),
               const SizedBox(height: 30),
               if (_step == 0) _emailField(),
               if (_step == 1) _otpField(),
-              if (_step == 2) ...[_passwordField(_newPasswordController, 'New Password'), const SizedBox(height: 14), _passwordField(_confirmPasswordController, 'Confirm Password')],
+              if (_step == 2) ...[
+                _passwordField(_newPasswordController, 'New Password'),
+                const SizedBox(height: 14),
+                _passwordField(_confirmPasswordController, 'Confirm Password'),
+              ],
               if (_infoText != null) ...[
                 const SizedBox(height: 14),
-                Text(_infoText!, style: const TextStyle(color: kPrimaryGreen, fontSize: 13)),
+                Text(
+                  _infoText!,
+                  style: const TextStyle(color: kPrimaryGreen, fontSize: 13),
+                ),
               ],
               if (_errorText != null) ...[
                 const SizedBox(height: 14),
-                Text(_errorText!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(color: Colors.red, fontSize: 13),
+                ),
               ],
               const SizedBox(height: 24),
               SizedBox(
@@ -2731,26 +3003,60 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 height: 52,
                 child: ElevatedButton(
                   onPressed: _loading || _step == 3
-                      ? (_step == 3 ? () => Navigator.of(context).popUntil((route) => route.isFirst) : null)
-                      : (_step == 0 ? _sendOtp : _step == 1 ? _verifyOtp : _setNewPassword),
+                      ? (_step == 3
+                            ? () => Navigator.of(
+                                context,
+                              ).popUntil((route) => route.isFirst)
+                            : null)
+                      : (_step == 0
+                            ? _sendOtp
+                            : _step == 1
+                            ? _verifyOtp
+                            : _setNewPassword),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: kPrimaryGreen,
                     foregroundColor: Colors.white,
                     disabledBackgroundColor: kPrimaryGreen.withOpacity(0.6),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     elevation: 0,
                   ),
                   child: _loading
-                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5))
-                      : Text(_step == 0 ? 'Send Reset Code' : _step == 1 ? 'Verify Code' : _step == 2 ? 'Update Password' : 'Back to Login',
-                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                          ),
+                        )
+                      : Text(
+                          _step == 0
+                              ? 'Send Reset Code'
+                              : _step == 1
+                              ? 'Verify Code'
+                              : _step == 2
+                              ? 'Update Password'
+                              : 'Back to Login',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
               ),
               if (_step == 1)
                 Center(
                   child: TextButton(
                     onPressed: _loading ? null : _sendOtp,
-                    child: const Text('Resend code', style: TextStyle(color: kPrimaryGreen, fontWeight: FontWeight.w600)),
+                    child: const Text(
+                      'Resend code',
+                      style: TextStyle(
+                        color: kPrimaryGreen,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
             ],
@@ -2761,31 +3067,35 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Widget _emailField() => TextField(
-        controller: _emailController,
-        keyboardType: TextInputType.emailAddress,
-        decoration: _decoration('Email', Icons.email_outlined),
-      );
+    controller: _emailController,
+    keyboardType: TextInputType.emailAddress,
+    decoration: _decoration('Email', Icons.email_outlined),
+  );
 
   Widget _otpField() => TextField(
-        controller: _otpController,
-        keyboardType: TextInputType.number,
-        maxLength: 6,
-        decoration: _decoration('6-digit reset code', Icons.pin_outlined),
-      );
+    controller: _otpController,
+    keyboardType: TextInputType.number,
+    maxLength: 6,
+    decoration: _decoration('6-digit reset code', Icons.pin_outlined),
+  );
 
-  Widget _passwordField(TextEditingController controller, String label) => TextField(
+  Widget _passwordField(TextEditingController controller, String label) =>
+      TextField(
         controller: controller,
         obscureText: true,
         decoration: _decoration(label, Icons.lock_outline),
       );
 
   InputDecoration _decoration(String label, IconData icon) => InputDecoration(
-        labelText: label,
-        prefixIcon: Icon(icon, color: kTextGrey),
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-      );
+    labelText: label,
+    prefixIcon: Icon(icon, color: kTextGrey),
+    filled: true,
+    fillColor: Colors.white,
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide.none,
+    ),
+  );
 }
 
 // ================= OTP VERIFICATION SCREEN =================
@@ -2839,12 +3149,15 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       }());
 
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const HomeScreen()),
-      );
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
     } catch (e) {
       setState(() {
-        _errorText = ApiService.sanitizeErrorMessage(e, 'OTP verification failed. Please try again.');
+        _errorText = ApiService.sanitizeErrorMessage(
+          e,
+          'OTP verification failed. Please try again.',
+        );
       });
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -2862,7 +3175,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       setState(() => _infoText = message);
     } catch (e) {
       setState(() {
-        _errorText = ApiService.sanitizeErrorMessage(e, 'Could not resend OTP. Please try again.');
+        _errorText = ApiService.sanitizeErrorMessage(
+          e,
+          'Could not resend OTP. Please try again.',
+        );
       });
     } finally {
       if (mounted) setState(() => _resending = false);
@@ -2884,14 +3200,20 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.mark_email_read_outlined,
-                  color: kPrimaryGreen, size: 54),
+              const Icon(
+                Icons.mark_email_read_outlined,
+                color: kPrimaryGreen,
+                size: 54,
+              ),
               const SizedBox(height: 20),
-              const Text('Verify Your Email',
-                  style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                      color: kTextDark)),
+              const Text(
+                'Verify Your Email',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: kTextDark,
+                ),
+              ),
               const SizedBox(height: 8),
               Text(
                 'Enter the 6-digit code sent to\n${widget.email}',
@@ -2904,7 +3226,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 maxLength: 6,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                    fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.w700),
+                  fontSize: 22,
+                  letterSpacing: 8,
+                  fontWeight: FontWeight.w700,
+                ),
                 decoration: InputDecoration(
                   counterText: '',
                   hintText: '000000',
@@ -2918,13 +3243,17 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
               ),
               if (_errorText != null) ...[
                 const SizedBox(height: 12),
-                Text(_errorText!,
-                    style: const TextStyle(color: Colors.red, fontSize: 13)),
+                Text(
+                  _errorText!,
+                  style: const TextStyle(color: Colors.red, fontSize: 13),
+                ),
               ],
               if (_infoText != null) ...[
                 const SizedBox(height: 12),
-                Text(_infoText!,
-                    style: const TextStyle(color: kPrimaryGreen, fontSize: 13)),
+                Text(
+                  _infoText!,
+                  style: const TextStyle(color: kPrimaryGreen, fontSize: 13),
+                ),
               ],
               const SizedBox(height: 22),
               SizedBox(
@@ -2936,7 +3265,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                     backgroundColor: kPrimaryGreen,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     elevation: 0,
                   ),
                   child: _loading
@@ -2944,11 +3274,17 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                           width: 22,
                           height: 22,
                           child: CircularProgressIndicator(
-                              color: Colors.white, strokeWidth: 2.5),
+                            color: Colors.white,
+                            strokeWidth: 2.5,
+                          ),
                         )
-                      : const Text('Verify',
+                      : const Text(
+                          'Verify',
                           style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.w600)),
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                 ),
               ),
               const SizedBox(height: 16),
@@ -2958,7 +3294,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                   child: Text(
                     _resending ? 'Resending...' : "Didn't get the code? Resend",
                     style: const TextStyle(
-                        color: kPrimaryGreen, fontWeight: FontWeight.w600),
+                      color: kPrimaryGreen,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ),
@@ -2972,10 +3310,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
 
 // ================= HOME SCREEN (with bottom nav) =================
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({
-    super.key,
-    this.showEntryAnimation = false,
-  });
+  const HomeScreen({super.key, this.showEntryAnimation = false});
 
   /// When true, plays the signature letter-by-letter CivicFIX AI entry transition.
   final bool showEntryAnimation;
@@ -3072,7 +3407,9 @@ class _HomeScreenState extends State<HomeScreen>
           elevation: 4,
           highlightElevation: 8,
           backgroundColor: isDark ? AppDarkColors.primary : AppColors.primary,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
           onPressed: () => _onTabTapped(2),
           tooltip: 'Report Issue',
           child: Container(
@@ -3104,9 +3441,16 @@ class _HomeScreenState extends State<HomeScreen>
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
-          boxShadow: isDark ? AppShadows.darkBottomSheet : AppShadows.bottomSheet,
+          boxShadow: isDark
+              ? AppShadows.darkBottomSheet
+              : AppShadows.bottomSheet,
           border: isDark
-              ? const Border(top: BorderSide(color: AppDarkColors.borderSubtle, width: 1.0))
+              ? const Border(
+                  top: BorderSide(
+                    color: AppDarkColors.borderSubtle,
+                    width: 1.0,
+                  ),
+                )
               : null,
         ),
         child: BottomAppBar(
@@ -3131,9 +3475,7 @@ class _HomeScreenState extends State<HomeScreen>
     );
 
     if (widget.showEntryAnimation) {
-      return CivicFixEntryTransition(
-        child: content,
-      );
+      return CivicFixEntryTransition(child: content);
     }
 
     return content;
@@ -3142,8 +3484,12 @@ class _HomeScreenState extends State<HomeScreen>
   Widget _navItem(IconData icon, String label, int index, bool isDark) {
     final bool selected = _navIndex == index;
     final selectedColor = isDark ? AppDarkColors.primary : AppColors.primary;
-    final unselectedColor = isDark ? AppDarkColors.textMuted : AppColors.textMuted;
-    final selectedTint = isDark ? AppDarkColors.primaryTint : AppColors.primaryTint;
+    final unselectedColor = isDark
+        ? AppDarkColors.textMuted
+        : AppColors.textMuted;
+    final selectedTint = isDark
+        ? AppDarkColors.primaryTint
+        : AppColors.primaryTint;
 
     return Semantics(
       button: true,
@@ -3237,7 +3583,9 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
         ? ApiService.getUnreadNotificationCount()
         : Future.value(0);
     final statsFuture = ApiService.getStats(forceRefresh: forceRefresh);
-    final complaintsFuture = ApiService.getComplaints(forceRefresh: forceRefresh);
+    final complaintsFuture = ApiService.getComplaints(
+      forceRefresh: forceRefresh,
+    );
 
     try {
       final results = await Future.wait([
@@ -3278,9 +3626,9 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
   }
 
   Future<void> _openNotifications() async {
-    await Navigator.of(context).push(
-      slideFadeRoute(const NotificationsScreen()),
-    );
+    await Navigator.of(
+      context,
+    ).push(slideFadeRoute(const NotificationsScreen()));
     _loadUnreadCount();
   }
 
@@ -3306,18 +3654,31 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final displayName = ApiService.currentUser?.name ?? 'Guest';    // Calculate real stats from _stats or fallback to parsed complaints
-    final resolvedCount = _stats?['resolved'] ??
+    final displayName =
+        ApiService.currentUser?.name ??
+        'Guest'; // Calculate real stats from _stats or fallback to parsed complaints
+    final resolvedCount =
+        _stats?['resolved'] ??
         (_recentComplaints?.where((c) => c.status == 'Resolved').length ?? 0);
-    final inProgressCount = _stats?['in_progress'] ??
-        (_recentComplaints?.where((c) => c.status == 'In Progress').length ?? 0);
-    final pendingCount = _stats?['pending'] ??
-        (_recentComplaints?.where((c) => c.status != 'Resolved' && c.status != 'In Progress').length ?? 0);
+    final inProgressCount =
+        _stats?['in_progress'] ??
+        (_recentComplaints?.where((c) => c.status == 'In Progress').length ??
+            0);
+    final pendingCount =
+        _stats?['pending'] ??
+        (_recentComplaints
+                ?.where(
+                  (c) => c.status != 'Resolved' && c.status != 'In Progress',
+                )
+                .length ??
+            0);
     final activeCount = inProgressCount + pendingCount;
     final totalCount = _stats?['total'] ?? (_recentComplaints?.length ?? 0);
 
     final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
-    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final subColor = isDark
+        ? AppDarkColors.textSecondary
+        : AppColors.textSecondary;
     final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
     final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
     final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
@@ -3326,13 +3687,20 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     String dynamicInsight;
     if (_statsLoading && _complaintsLoading) {
       dynamicInsight = 'Analyzing local civic intelligence...';
-    } else if (totalCount == 0 && (_recentComplaints == null || _recentComplaints!.isEmpty)) {
-      dynamicInsight = 'All monitored civic zones are currently clear & operating smoothly.';
+    } else if (totalCount == 0 &&
+        (_recentComplaints == null || _recentComplaints!.isEmpty)) {
+      dynamicInsight =
+          'All monitored civic zones are currently clear & operating smoothly.';
     } else if (activeCount == 0 && totalCount > 0) {
-      dynamicInsight = 'All $totalCount reported civic issues have been successfully resolved.';
+      dynamicInsight =
+          'All $totalCount reported civic issues have been successfully resolved.';
     } else {
-      final activeComplaints = _recentComplaints?.where((c) => c.status != 'Resolved').toList() ?? [];
-      final targetList = activeComplaints.isNotEmpty ? activeComplaints : (_recentComplaints ?? []);
+      final activeComplaints =
+          _recentComplaints?.where((c) => c.status != 'Resolved').toList() ??
+          [];
+      final targetList = activeComplaints.isNotEmpty
+          ? activeComplaints
+          : (_recentComplaints ?? []);
       String? dominantCat;
       int dominantMax = 0;
       if (targetList.isNotEmpty) {
@@ -3348,179 +3716,547 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
         }
       }
       if (dominantCat != null && (dominantMax >= 2 || targetList.length <= 2)) {
-        dynamicInsight = 'Civic activity is currently highest in $dominantCat reports ($dominantMax active).';
+        dynamicInsight =
+            'Civic activity is currently highest in $dominantCat reports ($dominantMax active).';
       } else {
-        dynamicInsight = '$activeCount reported issue${activeCount == 1 ? '' : 's'} in your city currently need attention.';
+        dynamicInsight =
+            '$activeCount reported issue${activeCount == 1 ? '' : 's'} in your city currently need attention.';
       }
     }
 
-    return RefreshIndicator(
-      color: brandPrimary,
-      backgroundColor: surfaceColor,
-      onRefresh: () => _loadAllData(forceRefresh: true),
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 1. HEADER / GREETING ROW
-            _StaggerIn(
-              controller: _entranceController,
-              interval: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '$_greeting $displayName 👋',
-                          style: AppTextStyles.headingMedium.copyWith(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w800,
-                            color: titleColor,
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RefreshIndicator(
+          color: brandPrimary,
+          backgroundColor: surfaceColor,
+          onRefresh: () => _loadAllData(forceRefresh: true),
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1. HEADER / GREETING ROW
+                _StaggerIn(
+                  controller: _entranceController,
+                  interval: const Interval(
+                    0.0,
+                    0.55,
+                    curve: Curves.easeOutCubic,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '$_greeting $displayName 👋',
+                              style: AppTextStyles.headingMedium.copyWith(
+                                fontSize: 21,
+                                fontWeight: FontWeight.w800,
+                                color: titleColor,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              "Let's make our city better together.",
+                              style: AppTextStyles.bodySmall.copyWith(
+                                fontSize: 13,
+                                color: subColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      // Theme Toggle (Light ☀️ / Dark 🌙)
+                      GestureDetector(
+                        key: const ValueKey('home_theme_toggle_button'),
+                        onTap: CivicThemeController.toggle,
+                        child: Tooltip(
+                          message: isDark
+                              ? 'Switch to Light Mode'
+                              : 'Switch to Dark Mode',
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeInOut,
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? AppDarkColors.surfaceElevated
+                                  : AppColors.surfaceSubdued,
+                              shape: BoxShape.circle,
+                              boxShadow: isDark
+                                  ? AppShadows.darkCard
+                                  : AppShadows.subtle,
+                              border: Border.all(
+                                color: isDark
+                                    ? AppDarkColors.border
+                                    : AppColors.borderSubtle,
+                                width: 1.0,
+                              ),
+                            ),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 300),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeInCubic,
+                              transitionBuilder:
+                                  (Widget child, Animation<double> animation) {
+                                    return RotationTransition(
+                                      turns: Tween<double>(
+                                        begin: 0.75,
+                                        end: 1.0,
+                                      ).animate(animation),
+                                      child: FadeTransition(
+                                        opacity: animation,
+                                        child: child,
+                                      ),
+                                    );
+                                  },
+                              child: Icon(
+                                isDark
+                                    ? Icons.dark_mode_rounded
+                                    : Icons.light_mode_rounded,
+                                key: ValueKey<bool>(isDark),
+                                color: isDark
+                                    ? AppDarkColors.primary
+                                    : AppColors.primary,
+                                size: 22,
+                              ),
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          "Let's make our city better together.",
-                          style: AppTextStyles.bodySmall.copyWith(
-                            fontSize: 13,
-                            color: subColor,
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: _openNotifications,
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: surfaceColor,
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: isDark
+                                    ? AppShadows.darkCard
+                                    : AppShadows.subtle,
+                                border: Border.all(
+                                  color: borderColor,
+                                  width: 1.0,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.notifications_outlined,
+                                color: titleColor,
+                                size: 22,
+                              ),
+                            ),
+                            if (_unreadCount > 0)
+                              Positioned(
+                                top: -4,
+                                right: -4,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? AppDarkColors.error
+                                        : AppColors.error,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 1.5,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _unreadCount > 9 ? '9+' : '$_unreadCount',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                // 2. CIVIC IMPACT / CITY HEALTH CARD (Phase 6A.2)
+                _StaggerIn(
+                  controller: _entranceController,
+                  interval: const Interval(
+                    0.12,
+                    0.65,
+                    curve: Curves.easeOutCubic,
+                  ),
+                  child: InkWell(
+                    borderRadius: AppRadius.allXxl,
+                    onTap: () => Navigator.of(
+                      context,
+                    ).push(slideFadeRoute(const CivicImpactScreen())),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: isDark
+                            ? const LinearGradient(
+                                colors: [Color(0xFF102A4A), Color(0xFF09172A)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              )
+                            : const LinearGradient(
+                                colors: [
+                                  AppColors.primary,
+                                  AppColors.primaryDark,
+                                ],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
+                        borderRadius: AppRadius.allXxl,
+                        border: isDark
+                            ? Border.all(
+                                color: const Color(0x331687FF),
+                                width: 1.0,
+                              )
+                            : null,
+                        boxShadow: isDark
+                            ? AppShadows.darkPrimaryGlow
+                            : AppShadows.primaryGlow,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(6),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? const Color(0x281687FF)
+                                          : Colors.white.withValues(
+                                              alpha: 0.18,
+                                            ),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Icon(
+                                      Icons.eco_rounded,
+                                      color: isDark
+                                          ? const Color(0xFF60A5FA)
+                                          : Colors.white,
+                                      size: 16,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text(
+                                    'Civic Impact',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0x281687FF)
+                                      : Colors.white.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Details',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    SizedBox(width: 2),
+                                    Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: Colors.white,
+                                      size: 14,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+
+                          // Metrics Row (Real counts with subtle count-up)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              _buildStatColumn(
+                                label: 'Active',
+                                count: activeCount,
+                                isLoading: _statsLoading && _complaintsLoading,
+                              ),
+                              Container(
+                                width: 1,
+                                height: 36,
+                                color: isDark
+                                    ? const Color(0x331687FF)
+                                    : Colors.white.withValues(alpha: 0.20),
+                              ),
+                              _buildStatColumn(
+                                label: 'In Progress',
+                                count: inProgressCount,
+                                isLoading: _statsLoading && _complaintsLoading,
+                              ),
+                              Container(
+                                width: 1,
+                                height: 36,
+                                color: isDark
+                                    ? const Color(0x331687FF)
+                                    : Colors.white.withValues(alpha: 0.20),
+                              ),
+                              _buildStatColumn(
+                                label: 'Resolved',
+                                count: resolvedCount,
+                                isLoading: _statsLoading && _complaintsLoading,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // 3. CIVICFIX AI INSIGHT (Phase 6A.1)
+                _StaggerIn(
+                  controller: _entranceController,
+                  interval: const Interval(
+                    0.20,
+                    0.72,
+                    curve: Curves.easeOutCubic,
+                  ),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: surfaceColor,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: isDark
+                            ? const Color(0x331687FF)
+                            : AppColors.primaryLight,
+                        width: 1.2,
+                      ),
+                      boxShadow: isDark
+                          ? AppShadows.darkCard
+                          : AppShadows.subtle,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0x281687FF)
+                                : AppColors.primaryLight,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            color: brandPrimary,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    'CivicFix AI',
+                                    style: AppTextStyles.labelLarge.copyWith(
+                                      color: brandPrimary,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? AppDarkColors.primaryTint
+                                          : AppColors.primaryTint,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'Live Intelligence',
+                                      style: AppTextStyles.caption.copyWith(
+                                        color: isDark
+                                            ? const Color(0xFF60A5FA)
+                                            : AppColors.primaryDark,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                dynamicInsight,
+                                style: AppTextStyles.bodyMedium.copyWith(
+                                  fontSize: 12.5,
+                                  color: titleColor,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  // Theme Toggle (Light ☀️ / Dark 🌙)
-                  GestureDetector(
-                    key: const ValueKey('home_theme_toggle_button'),
-                    onTap: CivicThemeController.toggle,
-                    child: Tooltip(
-                      message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 300),
-                        curve: Curves.easeInOut,
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
-                          shape: BoxShape.circle,
-                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
-                          border: Border.all(
-                            color: isDark ? AppDarkColors.border : AppColors.borderSubtle,
-                            width: 1.0,
-                          ),
-                        ),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 300),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: (Widget child, Animation<double> animation) {
-                            return RotationTransition(
-                              turns: Tween<double>(begin: 0.75, end: 1.0).animate(animation),
-                              child: FadeTransition(
-                                opacity: animation,
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: Icon(
-                            isDark ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                            key: ValueKey<bool>(isDark),
-                            color: isDark ? AppDarkColors.primary : AppColors.primary,
-                            size: 22,
-                          ),
+                ),
+                const SizedBox(height: 18),
+
+                // 4. CATEGORY DISTRIBUTION SECTION (Phase 6A.3)
+                if ((_recentComplaints?.isNotEmpty ?? false))
+                  _buildCategoryDistribution(isDark),
+
+                // 5. QUICK ACTIONS GRID
+                _StaggerIn(
+                  controller: _entranceController,
+                  interval: const Interval(
+                    0.26,
+                    0.82,
+                    curve: Curves.easeOutCubic,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Quick Actions',
+                        style: AppTextStyles.cardTitle.copyWith(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          color: titleColor,
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: _openNotifications,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: surfaceColor,
-                            borderRadius: BorderRadius.circular(14),
-                            boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
-                            border: Border.all(
-                              color: borderColor,
-                              width: 1.0,
-                            ),
-                          ),
-                          child: Icon(
-                            Icons.notifications_outlined,
-                            color: titleColor,
-                            size: 22,
-                          ),
-                        ),
-                        if (_unreadCount > 0)
-                          Positioned(
-                            top: -4,
-                            right: -4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isDark ? AppDarkColors.error : AppColors.error,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: Colors.white, width: 1.5),
-                              ),
-                              child: Text(
-                                _unreadCount > 9 ? '9+' : '$_unreadCount',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
+                      const SizedBox(height: 12),
+                      GridView.count(
+                        crossAxisCount: 3,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        mainAxisSpacing: 12,
+                        crossAxisSpacing: 12,
+                        childAspectRatio: 0.95,
+                        children: [
+                          _QuickAction(
+                            icon: Icons.add_a_photo_rounded,
+                            label: 'Report Issue',
+                            iconColor: brandPrimary,
+                            containerColor: isDark
+                                ? AppDarkColors.primaryLight
+                                : AppColors.primaryLight,
+                            onTap: () => Navigator.of(context).push(
+                              slideFadeRoute(
+                                const ReportIssueScreen(),
+                                settings: const RouteSettings(
+                                  name: 'ReportIssue',
                                 ),
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-
-            // 2. CIVIC IMPACT / CITY HEALTH CARD (Phase 6A.2)
-            _StaggerIn(
-              controller: _entranceController,
-              interval: const Interval(0.12, 0.65, curve: Curves.easeOutCubic),
-              child: InkWell(
-                borderRadius: AppRadius.allXxl,
-                onTap: () => Navigator.of(context).push(
-                  slideFadeRoute(const CivicImpactScreen()),
-                ),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    gradient: isDark
-                        ? const LinearGradient(
-                            colors: [Color(0xFF102A4A), Color(0xFF09172A)],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          )
-                        : const LinearGradient(
-                            colors: [AppColors.primary, AppColors.primaryDark],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                          _QuickAction(
+                            icon: Icons.near_me_rounded,
+                            label: 'Nearby Issues',
+                            iconColor: const Color(0xFF1A73E8),
+                            containerColor: const Color(0xFFE8F0FE),
+                            onTap: () => Navigator.of(
+                              context,
+                            ).push(slideFadeRoute(const NearbyIssuesScreen())),
                           ),
-                    borderRadius: AppRadius.allXxl,
-                    border: isDark ? Border.all(color: const Color(0x331687FF), width: 1.0) : null,
-                    boxShadow: isDark ? AppShadows.darkPrimaryGlow : AppShadows.primaryGlow,
+                          _QuickAction(
+                            icon: Icons.assignment_outlined,
+                            label: 'My Complaints',
+                            iconColor: const Color(0xFFE08E1D),
+                            containerColor: const Color(0xFFFEF7E0),
+                            onTap: () => Navigator.of(
+                              context,
+                            ).push(slideFadeRoute(const MyComplaintsScreen())),
+                          ),
+                          const _QuickAction(
+                            icon: Icons.alt_route_rounded,
+                            label: 'Smart Route',
+                            iconColor: Color(0xFF8E8E93),
+                            containerColor: Color(0xFFF2F2F7),
+                            comingSoon: true,
+                          ),
+                          _QuickAction(
+                            icon: Icons.emoji_events_rounded,
+                            label: 'Rewards',
+                            iconColor: const Color(0xFF8E24AA),
+                            containerColor: const Color(0xFFF3E8FD),
+                            onTap: () => Navigator.of(
+                              context,
+                            ).push(slideFadeRoute(const RewardsScreen())),
+                          ),
+                          _QuickAction(
+                            icon: Icons.person_rounded,
+                            label: 'Profile',
+                            iconColor: brandPrimary,
+                            containerColor: isDark
+                                ? AppDarkColors.primaryLight
+                                : AppColors.primaryLight,
+                            onTap: () => Navigator.of(
+                              context,
+                            ).push(slideFadeRoute(const ProfileScreen())),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                // 6. RECENT ACTIVITY (Phase 6A.4)
+                _StaggerIn(
+                  controller: _entranceController,
+                  interval: const Interval(
+                    0.36,
+                    1.0,
+                    curve: Curves.easeOutCubic,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -3528,336 +4264,48 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(6),
-                                decoration: BoxDecoration(
-                                  color: isDark
-                                      ? const Color(0x281687FF)
-                                      : Colors.white.withValues(alpha: 0.18),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Icon(
-                                  Icons.eco_rounded,
-                                  color: isDark ? const Color(0xFF60A5FA) : Colors.white,
-                                  size: 16,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              const Text(
-                                'Civic Impact',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.3,
-                                ),
-                              ),
-                            ],
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? const Color(0x281687FF)
-                                  : Colors.white.withValues(alpha: 0.18),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Details',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                SizedBox(width: 2),
-                                Icon(
-                                  Icons.chevron_right_rounded,
-                                  color: Colors.white,
-                                  size: 14,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 18),
-
-                      // Metrics Row (Real counts with subtle count-up)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          _buildStatColumn(
-                            label: 'Active',
-                            count: activeCount,
-                            isLoading: _statsLoading && _complaintsLoading,
-                          ),
-                          Container(
-                            width: 1,
-                            height: 36,
-                            color: isDark
-                                ? const Color(0x331687FF)
-                                : Colors.white.withValues(alpha: 0.20),
-                          ),
-                          _buildStatColumn(
-                            label: 'In Progress',
-                            count: inProgressCount,
-                            isLoading: _statsLoading && _complaintsLoading,
-                          ),
-                          Container(
-                            width: 1,
-                            height: 36,
-                            color: isDark
-                                ? const Color(0x331687FF)
-                                : Colors.white.withValues(alpha: 0.20),
-                          ),
-                          _buildStatColumn(
-                            label: 'Resolved',
-                            count: resolvedCount,
-                            isLoading: _statsLoading && _complaintsLoading,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // 3. CIVICFIX AI INSIGHT (Phase 6A.1)
-            _StaggerIn(
-              controller: _entranceController,
-              interval: const Interval(0.20, 0.72, curve: Curves.easeOutCubic),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: surfaceColor,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: isDark ? const Color(0x331687FF) : AppColors.primaryLight,
-                    width: 1.2,
-                  ),
-                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0x281687FF) : AppColors.primaryLight,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.auto_awesome_rounded,
-                        color: brandPrimary,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                'CivicFix AI',
-                                style: AppTextStyles.labelLarge.copyWith(
-                                  color: brandPrimary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: isDark
-                                      ? AppDarkColors.primaryTint
-                                      : AppColors.primaryTint,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  'Live Intelligence',
-                                  style: AppTextStyles.caption.copyWith(
-                                    color: isDark
-                                        ? const Color(0xFF60A5FA)
-                                        : AppColors.primaryDark,
-                                    fontSize: 9.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
                           Text(
-                            dynamicInsight,
-                            style: AppTextStyles.bodyMedium.copyWith(
-                              fontSize: 12.5,
+                            'Recent Activity',
+                            style: AppTextStyles.cardTitle.copyWith(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w700,
                               color: titleColor,
-                              fontWeight: FontWeight.w500,
                             ),
                           ),
+                          if ((_recentComplaints?.length ?? 0) > 0)
+                            TextButton(
+                              onPressed: () => Navigator.of(context).push(
+                                slideFadeRoute(const MyComplaintsScreen()),
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(
+                                'See All',
+                                style: AppTextStyles.labelMedium.copyWith(
+                                  color: brandPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      _buildRecentActivityList(isDark),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(height: 18),
-
-            // 4. CATEGORY DISTRIBUTION SECTION (Phase 6A.3)
-            if ((_recentComplaints?.isNotEmpty ?? false))
-              _buildCategoryDistribution(isDark),
-
-            // 5. QUICK ACTIONS GRID
-            _StaggerIn(
-              controller: _entranceController,
-              interval: const Interval(0.26, 0.82, curve: Curves.easeOutCubic),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Quick Actions',
-                    style: AppTextStyles.cardTitle.copyWith(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w700,
-                      color: titleColor,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  GridView.count(
-                    crossAxisCount: 3,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 0.95,
-                    children: [
-                      _QuickAction(
-                        icon: Icons.add_a_photo_rounded,
-                        label: 'Report Issue',
-                        iconColor: brandPrimary,
-                        containerColor: isDark
-                            ? AppDarkColors.primaryLight
-                            : AppColors.primaryLight,
-                        onTap: () => Navigator.of(context).push(
-                          slideFadeRoute(
-                            const ReportIssueScreen(),
-                            settings: const RouteSettings(name: 'ReportIssue'),
-                          ),
-                        ),
-                      ),
-                      _QuickAction(
-                        icon: Icons.near_me_rounded,
-                        label: 'Nearby Issues',
-                        iconColor: const Color(0xFF1A73E8),
-                        containerColor: const Color(0xFFE8F0FE),
-                        onTap: () => Navigator.of(context)
-                            .push(slideFadeRoute(const NearbyIssuesScreen())),
-                      ),
-                      _QuickAction(
-                        icon: Icons.assignment_outlined,
-                        label: 'My Complaints',
-                        iconColor: const Color(0xFFE08E1D),
-                        containerColor: const Color(0xFFFEF7E0),
-                        onTap: () => Navigator.of(context)
-                            .push(slideFadeRoute(const MyComplaintsScreen())),
-                      ),
-                      const _QuickAction(
-                        icon: Icons.alt_route_rounded,
-                        label: 'Smart Route',
-                        iconColor: Color(0xFF8E8E93),
-                        containerColor: Color(0xFFF2F2F7),
-                        comingSoon: true,
-                      ),
-                      _QuickAction(
-                        icon: Icons.emoji_events_rounded,
-                        label: 'Rewards',
-                        iconColor: const Color(0xFF8E24AA),
-                        containerColor: const Color(0xFFF3E8FD),
-                        onTap: () => Navigator.of(context)
-                            .push(slideFadeRoute(const RewardsScreen())),
-                      ),
-                      _QuickAction(
-                        icon: Icons.person_rounded,
-                        label: 'Profile',
-                        iconColor: brandPrimary,
-                        containerColor: isDark
-                            ? AppDarkColors.primaryLight
-                            : AppColors.primaryLight,
-                        onTap: () => Navigator.of(context)
-                            .push(slideFadeRoute(const ProfileScreen())),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            // 6. RECENT ACTIVITY (Phase 6A.4)
-            _StaggerIn(
-              controller: _entranceController,
-              interval: const Interval(0.36, 1.0, curve: Curves.easeOutCubic),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Recent Activity',
-                        style: AppTextStyles.cardTitle.copyWith(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w700,
-                          color: titleColor,
-                        ),
-                      ),
-                      if ((_recentComplaints?.length ?? 0) > 0)
-                        TextButton(
-                          onPressed: () => Navigator.of(context).push(
-                            slideFadeRoute(const MyComplaintsScreen()),
-                          ),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: Text(
-                            'See All',
-                            style: AppTextStyles.labelMedium.copyWith(
-                              color: brandPrimary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  _buildRecentActivityList(isDark),
-                ],
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
+        const CitizenDashboardMascot(),
+      ],
     );
   }
 
@@ -3914,7 +4362,9 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
             ),
             const SizedBox(height: 12),
             ...topCategories.map((entry) {
-              final pct = complaints.isNotEmpty ? (entry.value / complaints.length) : 0.0;
+              final pct = complaints.isNotEmpty
+                  ? (entry.value / complaints.length)
+                  : 0.0;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 10.0),
                 child: Column(
@@ -4015,7 +4465,9 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
     final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
     final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
-    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final subColor = isDark
+        ? AppDarkColors.textSecondary
+        : AppColors.textSecondary;
 
     if (_complaintsLoading) {
       return Center(
@@ -4056,9 +4508,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
             Text(
               'Tap Report Issue to submit your first civic complaint.',
               textAlign: TextAlign.center,
-              style: AppTextStyles.caption.copyWith(
-                color: subColor,
-              ),
+              style: AppTextStyles.caption.copyWith(color: subColor),
             ),
           ],
         ),
@@ -4087,13 +4537,23 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
         Color statusBg;
         Color statusFg;
         if (c.status == 'Resolved') {
-          statusBg = isDark ? AppDarkColors.successContainer : AppColors.successContainer;
-          statusFg = isDark ? AppDarkColors.textOnSuccess : AppColors.textOnSuccess;
+          statusBg = isDark
+              ? AppDarkColors.successContainer
+              : AppColors.successContainer;
+          statusFg = isDark
+              ? AppDarkColors.textOnSuccess
+              : AppColors.textOnSuccess;
         } else if (c.status == 'In Progress') {
-          statusBg = isDark ? AppDarkColors.warningContainer : AppColors.warningContainer;
-          statusFg = isDark ? AppDarkColors.textOnWarning : AppColors.textOnWarning;
+          statusBg = isDark
+              ? AppDarkColors.warningContainer
+              : AppColors.warningContainer;
+          statusFg = isDark
+              ? AppDarkColors.textOnWarning
+              : AppColors.textOnWarning;
         } else {
-          statusBg = isDark ? AppDarkColors.infoContainer : AppColors.infoContainer;
+          statusBg = isDark
+              ? AppDarkColors.infoContainer
+              : AppColors.infoContainer;
           statusFg = isDark ? AppDarkColors.textOnInfo : AppColors.textOnInfo;
         }
 
@@ -4106,9 +4566,9 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
             status: c.status,
             statusColor: statusFg,
             statusBgColor: statusBg,
-            onTap: () => Navigator.of(context).push(
-              slideFadeRoute(TimelineScreen(complaintId: c.id)),
-            ),
+            onTap: () => Navigator.of(
+              context,
+            ).push(slideFadeRoute(TimelineScreen(complaintId: c.id))),
           ),
         );
       }).toList(),
@@ -4191,10 +4651,14 @@ class _QuickActionState extends State<_QuickAction> {
         : (isDark ? AppDarkColors.textPrimary : AppColors.textDark);
     final iconBoxColor = widget.comingSoon
         ? (isDark ? const Color(0xFF162536) : Colors.grey.shade100)
-        : (isDark ? widget.containerColor.withValues(alpha: 0.22) : widget.containerColor);
+        : (isDark
+              ? widget.containerColor.withValues(alpha: 0.22)
+              : widget.containerColor);
     final iconColor = widget.comingSoon
         ? (isDark ? const Color(0xFF708090) : Colors.grey.shade400)
-        : (isDark && widget.iconColor == AppColors.primary ? AppDarkColors.primary : widget.iconColor);
+        : (isDark && widget.iconColor == AppColors.primary
+              ? AppDarkColors.primary
+              : widget.iconColor);
 
     return Semantics(
       button: true,
@@ -4217,14 +4681,14 @@ class _QuickActionState extends State<_QuickAction> {
                   color: cardBg,
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: cardShadow,
-                  border: Border.all(
-                    color: cardBorder,
-                    width: 1.0,
-                  ),
+                  border: Border.all(color: cardBorder, width: 1.0),
                 ),
                 child: Center(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 8,
+                    ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -4236,11 +4700,7 @@ class _QuickActionState extends State<_QuickAction> {
                             color: iconBoxColor,
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: Icon(
-                            widget.icon,
-                            color: iconColor,
-                            size: 22,
-                          ),
+                          child: Icon(widget.icon, color: iconColor, size: 22),
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -4265,9 +4725,14 @@ class _QuickActionState extends State<_QuickAction> {
                   top: -5,
                   right: -5,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E334D) : Colors.grey.shade400,
+                      color: isDark
+                          ? const Color(0xFF1E334D)
+                          : Colors.grey.shade400,
                       borderRadius: BorderRadius.circular(8),
                       boxShadow: [
                         BoxShadow(
@@ -4323,7 +4788,9 @@ class _ActivityTile extends StatelessWidget {
     final iconBg = isDark ? const Color(0x281687FF) : AppColors.primaryTint;
     final iconFg = isDark ? AppDarkColors.primary : AppColors.primary;
     final titleFg = isDark ? AppDarkColors.textPrimary : AppColors.textDark;
-    final subFg = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final subFg = isDark
+        ? AppDarkColors.textSecondary
+        : AppColors.textSecondary;
 
     return Semantics(
       button: true,
@@ -4339,10 +4806,7 @@ class _ActivityTile extends StatelessWidget {
               color: cardBg,
               borderRadius: BorderRadius.circular(16),
               boxShadow: cardShadow,
-              border: Border.all(
-                color: cardBorder,
-                width: 1.0,
-              ),
+              border: Border.all(color: cardBorder, width: 1.0),
             ),
             child: Row(
               children: [
@@ -4385,7 +4849,10 @@ class _ActivityTile extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
                   decoration: BoxDecoration(
                     color: statusBgColor,
                     borderRadius: BorderRadius.circular(8),
@@ -4535,9 +5002,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     }
 
     if (n.complaintId.isNotEmpty) {
-      Navigator.of(context).push(
-        slideFadeRoute(TimelineScreen(complaintId: n.complaintId)),
-      );
+      Navigator.of(
+        context,
+      ).push(slideFadeRoute(TimelineScreen(complaintId: n.complaintId)));
     }
   }
 
@@ -4558,11 +5025,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (time == null) return 'Earlier';
     final now = DateTime.now();
     final localTime = time.toLocal();
-    if (localTime.year == now.year && localTime.month == now.month && localTime.day == now.day) {
+    if (localTime.year == now.year &&
+        localTime.month == now.month &&
+        localTime.day == now.day) {
       return 'Today';
     }
     final yesterday = now.subtract(const Duration(days: 1));
-    if (localTime.year == yesterday.year && localTime.month == yesterday.month && localTime.day == yesterday.day) {
+    if (localTime.year == yesterday.year &&
+        localTime.month == yesterday.month &&
+        localTime.day == yesterday.day) {
       return 'Yesterday';
     }
     return 'Earlier';
@@ -4570,28 +5041,40 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   _NotificationStyle _getNotificationVisual(String message, bool isDark) {
     final msg = message.toLowerCase();
-    if (msg.contains('resolved') || msg.contains('fixed') || msg.contains('completed')) {
+    if (msg.contains('resolved') ||
+        msg.contains('fixed') ||
+        msg.contains('completed')) {
       return _NotificationStyle(
         icon: Icons.task_alt_rounded,
         color: isDark ? AppDarkColors.success : AppColors.success,
-        bgColor: isDark ? AppDarkColors.successContainer : AppColors.successContainer,
+        bgColor: isDark
+            ? AppDarkColors.successContainer
+            : AppColors.successContainer,
         title: 'Complaint Resolved',
       );
-    } else if (msg.contains('in progress') || msg.contains('working') || msg.contains('underway')) {
+    } else if (msg.contains('in progress') ||
+        msg.contains('working') ||
+        msg.contains('underway')) {
       return _NotificationStyle(
         icon: Icons.autorenew_rounded,
         color: isDark ? AppDarkColors.warning : AppColors.warning,
-        bgColor: isDark ? AppDarkColors.warningContainer : AppColors.warningContainer,
+        bgColor: isDark
+            ? AppDarkColors.warningContainer
+            : AppColors.warningContainer,
         title: 'In Progress Update',
       );
-    } else if (msg.contains('assigned') || msg.contains('officer') || msg.contains('department')) {
+    } else if (msg.contains('assigned') ||
+        msg.contains('officer') ||
+        msg.contains('department')) {
       return _NotificationStyle(
         icon: Icons.badge_outlined,
         color: isDark ? AppDarkColors.info : AppColors.info,
         bgColor: isDark ? AppDarkColors.infoContainer : AppColors.infoContainer,
         title: 'Department Assigned',
       );
-    } else if (msg.contains('verified') || msg.contains('ai') || msg.contains('detection')) {
+    } else if (msg.contains('verified') ||
+        msg.contains('ai') ||
+        msg.contains('detection')) {
       return _NotificationStyle(
         icon: Icons.auto_awesome_rounded,
         color: isDark ? const Color(0xFF818CF8) : const Color(0xFF4F46E5),
@@ -4602,7 +5085,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return _NotificationStyle(
       icon: Icons.notifications_active_rounded,
       color: isDark ? AppDarkColors.primary : AppColors.primary,
-      bgColor: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+      bgColor: isDark
+          ? AppDarkColors.surfaceElevated
+          : AppColors.surfaceSubdued,
       title: 'Civic Update',
     );
   }
@@ -4612,8 +5097,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bgColor = isDark ? AppDarkColors.background : AppColors.background;
     final surfaceColor = isDark ? AppDarkColors.surface : AppColors.surface;
-    final titleColor = isDark ? AppDarkColors.textPrimary : AppColors.textPrimary;
-    final subColor = isDark ? AppDarkColors.textSecondary : AppColors.textSecondary;
+    final titleColor = isDark
+        ? AppDarkColors.textPrimary
+        : AppColors.textPrimary;
+    final subColor = isDark
+        ? AppDarkColors.textSecondary
+        : AppColors.textSecondary;
     final brandPrimary = isDark ? AppDarkColors.primary : AppColors.primary;
     final borderColor = isDark ? AppDarkColors.border : AppColors.borderSubtle;
 
@@ -4821,13 +5310,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             height: 34,
             decoration: BoxDecoration(
               color: hasUnread
-                  ? (isDark ? AppDarkColors.primaryLight : AppColors.primaryLight)
-                  : (isDark ? AppDarkColors.successContainer : AppColors.successContainer),
+                  ? (isDark
+                        ? AppDarkColors.primaryLight
+                        : AppColors.primaryLight)
+                  : (isDark
+                        ? AppDarkColors.successContainer
+                        : AppColors.successContainer),
               shape: BoxShape.circle,
             ),
             child: Icon(
-              hasUnread ? Icons.mark_email_unread_rounded : Icons.check_circle_outline_rounded,
-              color: hasUnread ? brandPrimary : (isDark ? AppDarkColors.success : AppColors.success),
+              hasUnread
+                  ? Icons.mark_email_unread_rounded
+                  : Icons.check_circle_outline_rounded,
+              color: hasUnread
+                  ? brandPrimary
+                  : (isDark ? AppDarkColors.success : AppColors.success),
               size: 18,
             ),
           ),
@@ -4909,19 +5406,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               },
               showCheckmark: false,
               selectedColor: brandPrimary,
-              backgroundColor: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+              backgroundColor: isDark
+                  ? AppDarkColors.surfaceElevated
+                  : AppColors.surfaceSubdued,
               labelStyle: TextStyle(
                 fontSize: 12.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 color: isSelected
                     ? Colors.white
-                    : (isDark ? AppDarkColors.textPrimary : AppColors.textPrimary),
+                    : (isDark
+                          ? AppDarkColors.textPrimary
+                          : AppColors.textPrimary),
               ),
               side: BorderSide(
                 color: isSelected ? brandPrimary : borderColor,
                 width: 1,
               ),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             ),
           );
@@ -4953,7 +5456,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     int globalIndex = 0;
     for (final groupName in order) {
-      if (!grouped.containsKey(groupName) || grouped[groupName]!.isEmpty) continue;
+      if (!grouped.containsKey(groupName) || grouped[groupName]!.isEmpty) {
+        continue;
+      }
 
       final groupItems = grouped[groupName]!;
 
@@ -4968,7 +5473,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 style: TextStyle(
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
-                  color: isDark ? AppDarkColors.textSecondary : AppColors.textSecondary,
+                  color: isDark
+                      ? AppDarkColors.textSecondary
+                      : AppColors.textSecondary,
                   letterSpacing: 0.3,
                 ),
               ),
@@ -5039,7 +5546,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             decoration: BoxDecoration(
               color: isUnread
                   ? surfaceColor
-                  : (isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued),
+                  : (isDark
+                        ? AppDarkColors.surfaceElevated
+                        : AppColors.surfaceSubdued),
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
                 color: isUnread
@@ -5108,7 +5617,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         notification.message,
                         style: TextStyle(
                           fontSize: 12.5,
-                          fontWeight: isUnread ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight: isUnread
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                           color: isUnread ? titleColor : subColor,
                           height: 1.35,
                         ),
@@ -5120,11 +5631,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         Row(
                           children: [
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
                               decoration: BoxDecoration(
-                                color: isDark ? AppDarkColors.background : AppColors.background,
+                                color: isDark
+                                    ? AppDarkColors.background
+                                    : AppColors.background,
                                 borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: borderColor, width: 0.8),
+                                border: Border.all(
+                                  color: borderColor,
+                                  width: 0.8,
+                                ),
                               ),
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -5138,7 +5657,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                                     ),
                                   ),
                                   const SizedBox(width: 4),
-                                  Icon(Icons.arrow_forward_rounded, size: 11, color: brandPrimary),
+                                  Icon(
+                                    Icons.arrow_forward_rounded,
+                                    size: 11,
+                                    color: brandPrimary,
+                                  ),
                                 ],
                               ),
                             ),
@@ -5159,7 +5682,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   // ============================================================
   // EMPTY STATES
   // ============================================================
-  Widget _buildZeroNotificationsEmptyState(bool isDark, Color titleColor, Color subColor) {
+  Widget _buildZeroNotificationsEmptyState(
+    bool isDark,
+    Color titleColor,
+    Color subColor,
+  ) {
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -5169,7 +5696,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             height: 72,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+              color: isDark
+                  ? AppDarkColors.surfaceElevated
+                  : AppColors.surfaceSubdued,
             ),
             child: Icon(
               Icons.notifications_none_rounded,
@@ -5211,7 +5740,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             const SizedBox(height: 12),
             Text(
               'No $_activeFilter notifications',
-              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: titleColor),
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: titleColor,
+              ),
             ),
             const SizedBox(height: 4),
             Text(
@@ -5258,7 +5791,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                    color: isDark
+                        ? const Color(0xFF162536)
+                        : Colors.grey.shade200,
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
@@ -5270,19 +5805,25 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                       Container(
                         width: 120,
                         height: 13,
-                        color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                        color: isDark
+                            ? const Color(0xFF162536)
+                            : Colors.grey.shade200,
                       ),
                       const SizedBox(height: 8),
                       Container(
                         width: double.infinity,
                         height: 11,
-                        color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                        color: isDark
+                            ? const Color(0xFF162536)
+                            : Colors.grey.shade200,
                       ),
                       const SizedBox(height: 4),
                       Container(
                         width: 160,
                         height: 11,
-                        color: isDark ? const Color(0xFF162536) : Colors.grey.shade200,
+                        color: isDark
+                            ? const Color(0xFF162536)
+                            : Colors.grey.shade200,
                       ),
                     ],
                   ),
@@ -5314,13 +5855,17 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
-              isNotLoggedIn ? Icons.lock_outline_rounded : Icons.error_outline_rounded,
+              isNotLoggedIn
+                  ? Icons.lock_outline_rounded
+                  : Icons.error_outline_rounded,
               size: 48,
               color: isNotLoggedIn ? brandPrimary : AppColors.error,
             ),
             const SizedBox(height: 16),
             Text(
-              isNotLoggedIn ? 'Sign In to View Notifications' : "Couldn't load notifications.",
+              isNotLoggedIn
+                  ? 'Sign In to View Notifications'
+                  : "Couldn't load notifications.",
               style: AppTextStyles.headingMedium.copyWith(
                 fontWeight: FontWeight.w700,
                 color: titleColor,
@@ -5336,11 +5881,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
             const SizedBox(height: 20),
             ElevatedButton.icon(
-              icon: Icon(isNotLoggedIn ? Icons.login_rounded : Icons.refresh_rounded, size: 16),
+              icon: Icon(
+                isNotLoggedIn ? Icons.login_rounded : Icons.refresh_rounded,
+                size: 16,
+              ),
               label: Text(isNotLoggedIn ? 'Log In' : 'Try Again'),
               onPressed: () {
                 if (isNotLoggedIn) {
-                  Navigator.of(context).push(slideFadeRoute(const LoginScreen()));
+                  Navigator.of(
+                    context,
+                  ).push(slideFadeRoute(const LoginScreen()));
                 } else {
                   _loadNotifications();
                 }
@@ -5348,7 +5898,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               style: ElevatedButton.styleFrom(
                 backgroundColor: brandPrimary,
                 foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ),
           ],
@@ -5376,10 +5928,7 @@ class _NotificationStyle {
 class MapScreen extends StatefulWidget {
   final Future<List<Complaint>> Function()? customComplaintsLoader;
 
-  const MapScreen({
-    super.key,
-    this.customComplaintsLoader,
-  });
+  const MapScreen({super.key, this.customComplaintsLoader});
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -5452,29 +6001,30 @@ class _MapScreenState extends State<MapScreen> {
         accuracy: LocationAccuracy.medium,
         distanceFilter: 10,
       );
-      _positionStreamSub = Geolocator.getPositionStream(
-        locationSettings: locationSettings,
-      ).listen((Position position) {
-        if (!mounted) return;
-        final bool hadLocation = _latitude != null && _longitude != null;
-        setState(() {
-          _latitude = position.latitude;
-          _longitude = position.longitude;
-          _loadingLocation = false;
-        });
-        if (!hadLocation) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              try {
-                _mapController.move(
-                  LatLng(position.latitude, position.longitude),
-                  15,
-                );
-              } catch (_) {}
+      _positionStreamSub =
+          Geolocator.getPositionStream(
+            locationSettings: locationSettings,
+          ).listen((Position position) {
+            if (!mounted) return;
+            final bool hadLocation = _latitude != null && _longitude != null;
+            setState(() {
+              _latitude = position.latitude;
+              _longitude = position.longitude;
+              _loadingLocation = false;
+            });
+            if (!hadLocation) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  try {
+                    _mapController.move(
+                      LatLng(position.latitude, position.longitude),
+                      15,
+                    );
+                  } catch (_) {}
+                }
+              });
             }
-          });
-        }
-      }, onError: (_) {});
+          }, onError: (_) {});
     } catch (_) {}
   }
 
@@ -5517,10 +6067,7 @@ class _MapScreenState extends State<MapScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           try {
-            _mapController.move(
-              LatLng(result.latitude, result.longitude),
-              15,
-            );
+            _mapController.move(LatLng(result.latitude, result.longitude), 15);
           } catch (_) {}
         }
       });
@@ -5543,10 +6090,7 @@ class _MapScreenState extends State<MapScreen> {
     }
 
     try {
-      _mapController.move(
-        LatLng(_latitude!, _longitude!),
-        16,
-      );
+      _mapController.move(LatLng(_latitude!, _longitude!), 16);
     } catch (_) {}
   }
 
@@ -5635,10 +6179,7 @@ class _MapScreenState extends State<MapScreen> {
               _loadCurrentLocation();
               _loadComplaints();
             },
-            icon: Icon(
-              Icons.refresh_rounded,
-              color: titleColor,
-            ),
+            icon: Icon(Icons.refresh_rounded, color: titleColor),
           ),
         ],
       ),
@@ -5662,10 +6203,8 @@ class _MapScreenState extends State<MapScreen> {
             ),
             children: [
               TileLayer(
-                urlTemplate:
-                    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName:
-                    'com.civicfix.civicfix_app',
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.civicfix.civicfix_app',
               ),
 
               // Marker Layer for GPS and Real Complaints
@@ -5681,10 +6220,7 @@ class _MapScreenState extends State<MapScreen> {
                         decoration: BoxDecoration(
                           color: brandPrimary,
                           shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white,
-                            width: 3.5,
-                          ),
+                          border: Border.all(color: Colors.white, width: 3.5),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black.withValues(alpha: 0.25),
@@ -5761,42 +6297,60 @@ class _MapScreenState extends State<MapScreen> {
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Row(
-                    children: [
-                      'All',
-                      'Pothole',
-                      'Garbage Overflow',
-                      'Water Leakage',
-                      'Street Light',
-                      'Traffic / Signage',
-                    ].map((cat) {
-                      final isSelected = _selectedCategory == cat;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 8.0),
-                        child: FilterChip(
-                          label: Text(cat),
-                          selected: isSelected,
-                          onSelected: (selected) {
-                            setState(() => _selectedCategory = selected ? cat : 'All');
-                          },
-                          backgroundColor: surfaceColor.withValues(alpha: 0.95),
-                          selectedColor: isDark ? AppDarkColors.primaryLight : AppColors.primaryLight,
-                          labelStyle: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                            color: isSelected
-                                ? (isDark ? Colors.white : brandPrimary)
-                                : (isDark ? AppDarkColors.textSecondary : kTextDark),
-                          ),
-                          side: BorderSide(
-                            color: isSelected ? brandPrimary : borderColor,
-                            width: 1,
-                          ),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                          showCheckmark: false,
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                        ),
-                      );
-                    }).toList(),
+                    children:
+                        [
+                          'All',
+                          'Pothole',
+                          'Garbage Overflow',
+                          'Water Leakage',
+                          'Street Light',
+                          'Traffic / Signage',
+                        ].map((cat) {
+                          final isSelected = _selectedCategory == cat;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 8.0),
+                            child: FilterChip(
+                              label: Text(cat),
+                              selected: isSelected,
+                              onSelected: (selected) {
+                                setState(
+                                  () => _selectedCategory = selected
+                                      ? cat
+                                      : 'All',
+                                );
+                              },
+                              backgroundColor: surfaceColor.withValues(
+                                alpha: 0.95,
+                              ),
+                              selectedColor: isDark
+                                  ? AppDarkColors.primaryLight
+                                  : AppColors.primaryLight,
+                              labelStyle: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: isSelected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: isSelected
+                                    ? (isDark ? Colors.white : brandPrimary)
+                                    : (isDark
+                                          ? AppDarkColors.textSecondary
+                                          : kTextDark),
+                              ),
+                              side: BorderSide(
+                                color: isSelected ? brandPrimary : borderColor,
+                                width: 1,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              showCheckmark: false,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                            ),
+                          );
+                        }).toList(),
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -5807,12 +6361,9 @@ class _MapScreenState extends State<MapScreen> {
                   physics: const BouncingScrollPhysics(),
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Row(
-                    children: [
-                      'All',
-                      'Active',
-                      'In Progress',
-                      'Resolved',
-                    ].map((status) {
+                    children: ['All', 'Active', 'In Progress', 'Resolved'].map((
+                      status,
+                    ) {
                       final isSelected = _selectedStatus == status;
                       return Padding(
                         padding: const EdgeInsets.only(right: 8.0),
@@ -5820,26 +6371,43 @@ class _MapScreenState extends State<MapScreen> {
                           label: Text(status),
                           selected: isSelected,
                           onSelected: (selected) {
-                            setState(() => _selectedStatus = selected ? status : 'All');
+                            setState(
+                              () => _selectedStatus = selected ? status : 'All',
+                            );
                           },
                           backgroundColor: surfaceColor.withValues(alpha: 0.95),
-                          selectedColor: isDark ? const Color(0x331687FF) : const Color(0xFFE8F0FE),
+                          selectedColor: isDark
+                              ? const Color(0x331687FF)
+                              : const Color(0xFFE8F0FE),
                           labelStyle: TextStyle(
                             fontSize: 11,
-                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                            fontWeight: isSelected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
                             color: isSelected
-                                ? (isDark ? AppDarkColors.primary : const Color(0xFF1A73E8))
-                                : (isDark ? AppDarkColors.textMuted : AppColors.textSecondary),
+                                ? (isDark
+                                      ? AppDarkColors.primary
+                                      : const Color(0xFF1A73E8))
+                                : (isDark
+                                      ? AppDarkColors.textMuted
+                                      : AppColors.textSecondary),
                           ),
                           side: BorderSide(
                             color: isSelected
-                                ? (isDark ? AppDarkColors.primary : const Color(0xFF1A73E8))
+                                ? (isDark
+                                      ? AppDarkColors.primary
+                                      : const Color(0xFF1A73E8))
                                 : borderColor,
                             width: 1,
                           ),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                           showCheckmark: false,
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 0,
+                          ),
                         ),
                       );
                     }).toList(),
@@ -5878,7 +6446,9 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                     const SizedBox(width: 12),
                     Text(
-                      _loadingLocation ? 'Finding your GPS location...' : 'Loading civic issues...',
+                      _loadingLocation
+                          ? 'Finding your GPS location...'
+                          : 'Loading civic issues...',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -5895,7 +6465,10 @@ class _MapScreenState extends State<MapScreen> {
               left: 16,
               right: 16,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: surfaceColor.withValues(alpha: 0.95),
                   borderRadius: BorderRadius.circular(12),
@@ -5912,11 +6485,10 @@ class _MapScreenState extends State<MapScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        _locationError ?? _complaintsError ?? 'Showing city map',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: subColor,
-                        ),
+                        _locationError ??
+                            _complaintsError ??
+                            'Showing city map',
+                        style: TextStyle(fontSize: 12, color: subColor),
                       ),
                     ),
                     InkWell(
@@ -5947,10 +6519,7 @@ class _MapScreenState extends State<MapScreen> {
               backgroundColor: surfaceColor,
               elevation: 4,
               onPressed: _goToCurrentLocation,
-              child: Icon(
-                Icons.my_location_rounded,
-                color: brandPrimary,
-              ),
+              child: Icon(Icons.my_location_rounded, color: brandPrimary),
             ),
           ),
 
@@ -6006,7 +6575,9 @@ class _MapScreenState extends State<MapScreen> {
                 decoration: BoxDecoration(
                   color: surfaceColor,
                   borderRadius: BorderRadius.circular(20),
-                  boxShadow: isDark ? AppShadows.darkBottomSheet : AppShadows.bottomSheet,
+                  boxShadow: isDark
+                      ? AppShadows.darkBottomSheet
+                      : AppShadows.bottomSheet,
                   border: Border.all(color: borderColor, width: 1.2),
                 ),
                 child: Column(
@@ -6048,7 +6619,9 @@ class _MapScreenState extends State<MapScreen> {
                                   'ID: ${_selectedComplaint!.id}',
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: isDark ? AppDarkColors.textMuted : AppColors.textMuted,
+                                    color: isDark
+                                        ? AppDarkColors.textMuted
+                                        : AppColors.textMuted,
                                   ),
                                 ),
                               ],
@@ -6069,7 +6642,11 @@ class _MapScreenState extends State<MapScreen> {
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        const Icon(Icons.location_on_rounded, size: 14, color: Color(0xFF1A73E8)),
+                        const Icon(
+                          Icons.location_on_rounded,
+                          size: 14,
+                          color: Color(0xFF1A73E8),
+                        ),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
@@ -6085,9 +6662,15 @@ class _MapScreenState extends State<MapScreen> {
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
-                            color: _getStatusColor(_selectedComplaint!.status, isDark).withValues(alpha: isDark ? 0.22 : 0.12),
+                            color: _getStatusColor(
+                              _selectedComplaint!.status,
+                              isDark,
+                            ).withValues(alpha: isDark ? 0.22 : 0.12),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -6095,15 +6678,23 @@ class _MapScreenState extends State<MapScreen> {
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: _getStatusColor(_selectedComplaint!.status, isDark),
+                              color: _getStatusColor(
+                                _selectedComplaint!.status,
+                                isDark,
+                              ),
                             ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
                           decoration: BoxDecoration(
-                            color: isDark ? const Color(0x281687FF) : const Color(0xFFE8F0FE),
+                            color: isDark
+                                ? const Color(0x281687FF)
+                                : const Color(0xFFE8F0FE),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
@@ -6111,7 +6702,9 @@ class _MapScreenState extends State<MapScreen> {
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: isDark ? AppDarkColors.primary : const Color(0xFF1A73E8),
+                              color: isDark
+                                  ? AppDarkColors.primary
+                                  : const Color(0xFF1A73E8),
                             ),
                           ),
                         ),
@@ -6139,6 +6732,7 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 }
+
 class PlaceholderTab extends StatelessWidget {
   final String title;
   const PlaceholderTab({super.key, required this.title});
