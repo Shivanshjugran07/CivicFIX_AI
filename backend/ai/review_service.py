@@ -229,7 +229,12 @@ def resolve_review(
     - Records final_priority and human_review_required for ML ground-truth dataset collection.
     """
     from main import ComplaintAIReviewDB, ComplaintDB
-    from ai.category_mapping import CANONICAL_APP_CATEGORIES, CATEGORY_ALIAS_MAP, normalize_app_category
+    from ai.category_mapping import (
+        CANONICAL_APP_CATEGORIES,
+        CATEGORY_ALIAS_MAP,
+        normalize_app_category,
+        is_recognized_category,
+    )
 
     review = db.query(ComplaintAIReviewDB).filter(ComplaintAIReviewDB.id == review_id).first()
     if not review:
@@ -263,11 +268,18 @@ def resolve_review(
             raise ValueError("A valid defect report requires a specified final_category.")
         
         final_cat_clean = final_category.strip()
-        if final_cat_clean not in CANONICAL_APP_CATEGORIES and final_cat_clean.lower() not in CATEGORY_ALIAS_MAP:
+        # Verify category is a canonical category or a recognized alias before persistence
+        if not is_recognized_category(final_cat_clean):
             raise ValueError(
                 f"Invalid category '{final_category}'. Must be one of canonical categories: {CANONICAL_APP_CATEGORIES}"
             )
+
+        # Normalize alias to canonical category BEFORE validation and database persistence
         normalized_cat = normalize_app_category(final_category)
+        if normalized_cat not in CANONICAL_APP_CATEGORIES:
+            raise ValueError(
+                f"Invalid category '{final_category}'. Must be one of canonical categories: {CANONICAL_APP_CATEGORIES}"
+            )
 
         if not final_severity or final_severity not in VALID_SEVERITIES:
             raise ValueError(
@@ -316,6 +328,20 @@ def resolve_review(
     # A reviewer CANNOT alter: user identity, GPS, image storage, duplicate parent, or reported_at.
     complaint = db.query(ComplaintDB).filter(ComplaintDB.id == review.complaint_id).first()
     if complaint:
+        # Preserve original citizen category and review audit context in audit_metadata
+        meta = {}
+        if review.audit_metadata:
+            try:
+                meta = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else dict(review.audit_metadata)
+            except Exception:
+                meta = {}
+        if "original_citizen_category" not in meta:
+            meta["original_citizen_category"] = complaint.category
+        if "original_yolo_category" not in meta:
+            meta["original_yolo_category"] = review.ai_category
+        meta["officer_corrected_category"] = normalized_cat
+        review.audit_metadata = json.dumps(meta)
+
         if is_valid:
             complaint.category = normalized_cat
             complaint.severity = final_severity

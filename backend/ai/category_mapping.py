@@ -66,6 +66,10 @@ CATEGORY_ALIAS_MAP: Dict[str, str] = {
     "garbage/waste": "Garbage / Waste",
     "garbage_waste": "Garbage / Waste",
     "garbage-waste": "Garbage / Waste",
+    "garbage / waste dump": "Garbage / Waste",
+    "garbage/waste dump": "Garbage / Waste",
+    "garbage waste dump": "Garbage / Waste",
+    "waste dump": "Garbage / Waste",
     # Street Light
     "street_light": "Street Light",
     "streetlight": "Street Light",
@@ -74,6 +78,11 @@ CATEGORY_ALIAS_MAP: Dict[str, str] = {
     "lamp": "Street Light",
     "street lamp": "Street Light",
     "street_lamp": "Street Light",
+    "streetlight outage / dark spot": "Street Light",
+    "streetlight outage/dark spot": "Street Light",
+    "streetlight outage": "Street Light",
+    "street light outage": "Street Light",
+    "dark spot": "Street Light",
     # Water Leakage
     "water_leak": "Water Leakage",
     "water_leakage": "Water Leakage",
@@ -83,6 +92,10 @@ CATEGORY_ALIAS_MAP: Dict[str, str] = {
     "water-leakage": "Water Leakage",
     "pipe_leak": "Water Leakage",
     "pipe leak": "Water Leakage",
+    "water supply / leakage": "Water Leakage",
+    "water supply/leakage": "Water Leakage",
+    "water supply leakage": "Water Leakage",
+    "water supply": "Water Leakage",
     # Waterlogging / Drainage
     "waterlog": "Waterlogging / Drainage",
     "waterlogging": "Waterlogging / Drainage",
@@ -91,6 +104,11 @@ CATEGORY_ALIAS_MAP: Dict[str, str] = {
     "waterlogging / drainage": "Waterlogging / Drainage",
     "waterlogging/drainage": "Waterlogging / Drainage",
     "waterlogging_drainage": "Waterlogging / Drainage",
+    "drainage / sewage overflow": "Waterlogging / Drainage",
+    "drainage/sewage overflow": "Waterlogging / Drainage",
+    "drainage sewage overflow": "Waterlogging / Drainage",
+    "drainage / sewage": "Waterlogging / Drainage",
+    "sewage overflow": "Waterlogging / Drainage",
     # Traffic Light / Signal
     "traffic_light": "Traffic Light / Signal",
     "traffic_signal": "Traffic Light / Signal",
@@ -101,6 +119,14 @@ CATEGORY_ALIAS_MAP: Dict[str, str] = {
     "traffic light / signal": "Traffic Light / Signal",
     "traffic light/signal": "Traffic Light / Signal",
     "traffic_light_signal": "Traffic Light / Signal",
+    "traffic light malfunction": "Traffic Light / Signal",
+    "traffic light malfunction / outage": "Traffic Light / Signal",
+    "traffic light outage": "Traffic Light / Signal",
+    "traffic signal malfunction": "Traffic Light / Signal",
+    "traffic light issue": "Traffic Light / Signal",
+    "traffic light broken": "Traffic Light / Signal",
+    "traffic signal broken": "Traffic Light / Signal",
+    "traffic signal outage": "Traffic Light / Signal",
     # Other Civic Issue & 8th Category (Construction / Public Works / Open Manhole)
     "other": "Other Civic Issue",
     "other_civic_hazard": "Other Civic Issue",
@@ -130,7 +156,11 @@ def normalize_app_category(category_input: Optional[str]) -> str:
     if not category_input:
         return "Other Civic Issue"
 
-    cleaned = category_input.strip().lower()
+    raw = category_input.strip()
+    if raw in CANONICAL_APP_CATEGORIES:
+        return raw
+
+    cleaned = raw.lower()
     if not cleaned:
         return "Other Civic Issue"
 
@@ -159,3 +189,23 @@ def normalize_app_category(category_input: Optional[str]) -> str:
         return "Traffic Light / Signal"
 
     return "Other Civic Issue"
+
+
+def is_recognized_category(category_input: Optional[str]) -> bool:
+    """
+    Determines whether a category input is an exact canonical category
+    or an authoritative recognized alias.
+    """
+    if not category_input:
+        return False
+    raw = category_input.strip()
+    if raw in CANONICAL_APP_CATEGORIES:
+        return True
+    cleaned = raw.lower()
+    if cleaned in CATEGORY_ALIAS_MAP:
+        return True
+    spaced = " ".join(cleaned.replace("-", " ").replace("_", " ").replace("/", " ").split())
+    if spaced in CATEGORY_ALIAS_MAP:
+        return True
+    return False
+

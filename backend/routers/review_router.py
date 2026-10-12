@@ -6,6 +6,7 @@ and administrators to triage, claim, inspect, resolve, escalate, and adjudicate
 AI review tickets with strict server-side RBAC and contract validation.
 """
 
+import os
 import json
 from datetime import datetime
 from typing import Optional, List, Dict, Any
@@ -102,13 +103,19 @@ def _candidate1_confidence(r: Any) -> Optional[float]:
     return float(confidence) if confidence is not None else None
 
 
-def _build_image_url(image_storage_path: Optional[str]) -> Optional[str]:
-    if not image_storage_path:
-        return None
-    if image_storage_path.startswith("http"):
+def _build_image_url(image_storage_path: Optional[str], complaint_id: Optional[str] = None) -> Optional[str]:
+    if image_storage_path and image_storage_path.startswith("http"):
         return image_storage_path
-    if main.SUPABASE_URL:
-        return f"{main.SUPABASE_URL}/storage/v1/object/public/{main.SUPABASE_STORAGE_BUCKET}/{image_storage_path}"
+
+    # If an image reference exists or local file is available, return the authenticated backend endpoint
+    if complaint_id or image_storage_path:
+        target_id = complaint_id if complaint_id else os.path.splitext(os.path.basename(image_storage_path))[0]
+        if image_storage_path:
+            return f"/complaints/{target_id}/image"
+        if complaint_id:
+            for ext in [".jpg", ".png", ".jpeg"]:
+                if os.path.isfile(os.path.join(main.COMPLAINT_IMAGES_DIR, f"{complaint_id}{ext}")):
+                    return f"/complaints/{complaint_id}/image"
     return None
 
 
@@ -125,7 +132,7 @@ def _serialize_review(r: Any, complaint: Optional[Any] = None) -> Dict[str, Any]
     complaint_data = None
     image_url = None
     if complaint:
-        image_url = _build_image_url(complaint.image_storage_path)
+        image_url = _build_image_url(complaint.image_storage_path, complaint.id)
         complaint_data = {
             "id": complaint.id,
             "category": complaint.category,
@@ -391,6 +398,25 @@ def get_complaint_review_info(
         .first()
     )
 
+    if not review:
+        try:
+            from ai.review_service import create_review_candidate
+            review = create_review_candidate(
+                db=db,
+                complaint_id=complaint.id,
+                reason="SUPERVISION_REVIEW",
+                ai_category=complaint.category,
+                ai_severity=complaint.severity or "Medium",
+                ai_confidence=0.0,
+                ai_reasoning_decision="SUPERVISION_INSPECTION",
+                audit_metadata={"user_description": ""},
+            )
+            if review:
+                db.commit()
+                db.refresh(review)
+        except Exception:
+            db.rollback()
+
     citizen_desc = None
     if review and review.audit_metadata:
         try:
@@ -402,12 +428,7 @@ def get_complaint_review_info(
 
     is_labeled = (review.status == "RESOLVED" and review.final_severity is not None) if review else False
 
-    image_url = None
-    if complaint.image_storage_path:
-        if complaint.image_storage_path.startswith("http"):
-            image_url = complaint.image_storage_path
-        elif main.SUPABASE_URL:
-            image_url = f"{main.SUPABASE_URL}/storage/v1/object/public/{main.SUPABASE_STORAGE_BUCKET}/{complaint.image_storage_path}"
+    image_url = _build_image_url(complaint.image_storage_path, complaint.id)
 
     return {
         "complaint_id": complaint.id,
@@ -629,12 +650,7 @@ def list_officer_complaints(
         ai_decision = r.ai_reasoning_decision if r else "VALIDATED"
         ai_confidence = _candidate1_confidence(r)
 
-        image_url = None
-        if c.image_storage_path:
-            if c.image_storage_path.startswith("http"):
-                image_url = c.image_storage_path
-            elif main.SUPABASE_URL:
-                image_url = f"{main.SUPABASE_URL}/storage/v1/object/public/{main.SUPABASE_STORAGE_BUCKET}/{c.image_storage_path}"
+        image_url = _build_image_url(c.image_storage_path, c.id)
 
         enriched.append({
             "id": c.id,
@@ -680,7 +696,7 @@ def list_officer_complaints(
 
     # 3. Apply Filter
     flt = (filter or "all").lower().replace(" ", "_")
-    if flt in ("pending_review", "pending"):
+    if flt in ("pending_review", "pending", "pending_municipal_review"):
         enriched = [c for c in enriched if c["status"] in ("Submitted", "Pending") or not c["is_labeled"]]
     elif flt == "in_progress":
         enriched = [c for c in enriched if c["status"].lower() == "in progress"]
@@ -692,7 +708,7 @@ def list_officer_complaints(
         enriched = [c for c in enriched if c["severity"].lower() == "high"]
     elif flt == "human_review_required":
         enriched = [c for c in enriched if c["human_review_required"] is True or not c["is_labeled"]]
-    elif flt == "ai_validated":
+    elif flt in ("ai_validated", "verified"):
         enriched = [c for c in enriched if c["ai_validation_status"] in ("VALIDATED", "VALID")]
 
     # 4. Sorting

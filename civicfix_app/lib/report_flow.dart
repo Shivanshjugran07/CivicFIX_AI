@@ -1763,6 +1763,30 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
     final road = _selectedRoad;
     if (road == null) return;
 
+    // For Pending Municipal Review cases ONLY, bypass the category-specific
+    // "What is the issue?" subcategory selection step and navigate directly
+    // to the Additional Details step.
+    if (widget.isNeedsReview) {
+      Navigator.of(context).push(
+        slideFadeRoute(
+          _DetailsStepScreen(
+            category: widget.category,
+            imageFile: widget.imageFile,
+            latitude: road.latitude,
+            longitude: road.longitude,
+            location: road.name,
+            road: road,
+            severity: widget.severity,
+            confidence: widget.confidence,
+            roadDamageScore: widget.roadDamageScore,
+            isNeedsReview: true,
+          ),
+        ),
+      );
+      return;
+    }
+
+    // Normal Verified Flow: retain category-specific issue type subcategory step.
     Navigator.of(context).push(
       slideFadeRoute(
         _IssueTypeStepScreen(
@@ -4096,7 +4120,7 @@ class _DetailsStepScreen extends StatefulWidget {
   final double longitude;
   final String location;
   final NearbyRoad road;
-  final String issueType;
+  final String? issueType;
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
@@ -4109,7 +4133,7 @@ class _DetailsStepScreen extends StatefulWidget {
     required this.longitude,
     required this.location,
     required this.road,
-    required this.issueType,
+    this.issueType,
     this.severity,
     this.confidence,
     this.roadDamageScore,
@@ -4130,6 +4154,9 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
   }
 
   void _continue() {
+    final effectiveIssueType = widget.issueType ??
+        (widget.isNeedsReview ? 'Pending Verification' : widget.category.title);
+
     Navigator.of(context).push(
       slideFadeRoute(
         _ReviewStepScreen(
@@ -4140,7 +4167,7 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
             longitude: widget.longitude,
             location: widget.location,
             road: widget.road,
-            issueType: widget.issueType,
+            issueType: effectiveIssueType,
             details: _controller.text.trim(),
             severity: widget.severity,
             confidence: widget.confidence,
@@ -4167,7 +4194,7 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
         backgroundColor: bgColor,
         elevation: 0,
         title: Text(
-          widget.category.title,
+          widget.isNeedsReview ? 'Pending Municipal Review' : widget.category.title,
           style: TextStyle(
             color: titleColor,
             fontWeight: FontWeight.w700,
@@ -4202,6 +4229,37 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
                       style: TextStyle(fontSize: 13.5, color: subColor, height: 1.35),
                     ),
                     const SizedBox(height: 16),
+                    if (widget.isNeedsReview) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD97706).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFFD97706).withValues(alpha: 0.3),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.info_outline_rounded, color: Color(0xFFD97706), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Category classification will be finalized by a municipal officer during review.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: isDark ? AppDarkColors.textPrimary : const Color(0xFF92400E),
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Container(
                       decoration: BoxDecoration(
                         color: cardColor,
@@ -4880,24 +4938,32 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
                             ],
                           ),
                           const SizedBox(height: 12),
-                          _reviewRow('Category', widget.draft.category.title),
-                          _reviewRow('Issue Type', widget.draft.issueType),
-                          if (hasSeverity)
-                            _reviewRow('Severity', widget.draft.severity!),
-                          if (hasConfidence)
-                            _reviewRow(
-                              'AI Confidence',
-                              '${(widget.draft.confidence! * 100).toStringAsFixed(0)}%',
-                            ),
-                          if (hasRoadDamage)
-                            _reviewRow(
-                              'Road Damage',
-                              '${widget.draft.roadDamageScore} / 100',
-                            ),
-                          if (widget.draft.isNeedsReview)
-                            _reviewRow('AI Status', 'Pending Municipal Review')
-                          else if (!hasSeverity && !hasConfidence)
-                            _reviewRow('AI Status', 'Verified for Processing'),
+                          if (widget.draft.isNeedsReview) ...[
+                            _reviewRow('Citizen Selected Category', widget.draft.category.title),
+                            _reviewRow('AI Status', 'Pending Municipal Review'),
+                            if (hasConfidence)
+                              _reviewRow(
+                                'AI Confidence',
+                                '${(widget.draft.confidence! * 100).toStringAsFixed(0)}%',
+                              ),
+                          ] else ...[
+                            _reviewRow('Category', widget.draft.category.title),
+                            _reviewRow('Issue Type', widget.draft.issueType),
+                            if (hasSeverity)
+                              _reviewRow('Severity', widget.draft.severity!),
+                            if (hasConfidence)
+                              _reviewRow(
+                                'AI Confidence',
+                                '${(widget.draft.confidence! * 100).toStringAsFixed(0)}%',
+                              ),
+                            if (hasRoadDamage)
+                              _reviewRow(
+                                'Road Damage',
+                                '${widget.draft.roadDamageScore} / 100',
+                              ),
+                            if (!hasSeverity && !hasConfidence)
+                              _reviewRow('AI Status', 'Verified for Processing'),
+                          ],
                         ]),
                         const SizedBox(height: 14),
 
@@ -5107,6 +5173,69 @@ Widget createReviewStepScreenForTesting({
     isNeedsReview: isNeedsReview,
   );
   return _ReviewStepScreen(draft: draft);
+}
+
+/// Helper for widget tests to construct and test _ExactLocationStepScreen.
+@visibleForTesting
+Widget createExactLocationStepScreenForTesting({
+  required XFile imageFile,
+  required CivicCategory category,
+  String? severity,
+  double? confidence,
+  int? roadDamageScore,
+  bool isNeedsReview = false,
+  double latitude = 30.2899,
+  double longitude = 78.1067,
+  String currentAddress = 'Test Road, City',
+}) {
+  return _ExactLocationStepScreen(
+    category: category,
+    imageFile: imageFile,
+    latitude: latitude,
+    longitude: longitude,
+    currentAddress: currentAddress,
+    severity: severity,
+    confidence: confidence,
+    roadDamageScore: roadDamageScore,
+    isNeedsReview: isNeedsReview,
+  );
+}
+
+/// Helper for widget tests to construct and test _DetailsStepScreen.
+@visibleForTesting
+Widget createDetailsStepScreenForTesting({
+  required XFile imageFile,
+  required CivicCategory category,
+  String? issueType,
+  String? severity,
+  double? confidence,
+  int? roadDamageScore,
+  bool isNeedsReview = false,
+  double latitude = 30.2899,
+  double longitude = 78.1067,
+  String location = 'Main Road',
+  NearbyRoad? road,
+}) {
+  return _DetailsStepScreen(
+    category: category,
+    imageFile: imageFile,
+    latitude: latitude,
+    longitude: longitude,
+    location: location,
+    road: road ??
+        NearbyRoad(
+          name: 'Main Road',
+          roadType: 'road',
+          distanceMeters: 5.0,
+          latitude: latitude,
+          longitude: longitude,
+        ),
+    issueType: issueType,
+    severity: severity,
+    confidence: confidence,
+    roadDamageScore: roadDamageScore,
+    isNeedsReview: isNeedsReview,
+  );
 }
 
 // ============================================================
@@ -5319,7 +5448,10 @@ class _ComplaintSuccessStepScreenState
                               height: 1,
                             ),
                             const SizedBox(height: 12),
-                            _reviewRow('Category', widget.draft.category.title),
+                            _reviewRow(
+                              widget.draft.isNeedsReview ? 'Citizen Selected Category' : 'Category',
+                              widget.draft.category.title,
+                            ),
                             _reviewRow('Location', widget.draft.location),
                           ],
                         ),
@@ -5344,62 +5476,6 @@ class _ComplaintSuccessStepScreenState
                           ),
                         );
                       },
-                    ),
-                    const SizedBox(height: 10),
-                    _Pressable(
-                      onTap: widget.complaintId.isEmpty
-                          ? null
-                          : () {
-                              Navigator.of(context).push(
-                                slideFadeRoute(
-                                  MlVerificationScreen(
-                                    complaintId: widget.complaintId,
-                                    category: widget.draft.category.title,
-                                    location: widget.draft.location,
-                                    description: widget.draft.details,
-                                    imageFile: widget.draft.imageFile,
-                                    confidence: widget.draft.confidence,
-                                    detectedCategory: widget.draft.category.title,
-                                    aiDecision: 'VALIDATED',
-                                    aiReason: 'Visual civic issue detection and category validation completed',
-                                    submittedAt: DateTime.now(),
-                                  ),
-                                ),
-                              );
-                            },
-                      child: Container(
-                        width: double.infinity,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: isDark ? AppDarkColors.surface : Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: brandPrimary.withValues(alpha: 0.6),
-                            width: 1.5,
-                          ),
-                          boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              Icons.fact_check_rounded,
-                              color: brandPrimary,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Verify ML Data',
-                              style: TextStyle(
-                                color: brandPrimary,
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.2,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
                     ),
                     const SizedBox(height: 10),
                     SizedBox(

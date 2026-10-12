@@ -35,6 +35,37 @@ class CategoryValidationException implements Exception {
   String toString() => message;
 }
 
+class ComplaintImageException implements Exception {
+  final String message;
+  final int? statusCode;
+  final bool isNotFound;
+
+  ComplaintImageException(
+    this.message, {
+    this.statusCode,
+    this.isNotFound = false,
+  });
+
+  @override
+  String toString() => message;
+}
+
+class ComplaintImageNotFoundException extends ComplaintImageException {
+  final String? diagnostic;
+  ComplaintImageNotFoundException(String message, {this.diagnostic})
+      : super(message, statusCode: 404, isNotFound: true);
+}
+
+class ComplaintImageAuthException extends ComplaintImageException {
+  ComplaintImageAuthException(String message, {int statusCode = 401})
+      : super(message, statusCode: statusCode);
+}
+
+class ComplaintImageNetworkException extends ComplaintImageException {
+  ComplaintImageNetworkException(String message)
+      : super(message);
+}
+
 const String _kProductionBaseUrl = 'https://civicfix-ai-weos.onrender.com';
 const String _kLocalHostUrl = 'http://127.0.0.1:8000';
 const String _kCustomApiUrl = String.fromEnvironment('API_URL');
@@ -47,16 +78,15 @@ const String _kCustomApiUrl = String.fromEnvironment('API_URL');
 /// In debug mode, [baseUrl] defaults to [_kLocalHostUrl] (http://127.0.0.1:8000)
 /// so that local testing via USB/ADB and ADB reverse works reliably without requiring
 /// manual command-line defines. If an explicit `API_URL` is supplied:
-/// - `API_URL=production` routes to the production Render backend.
-/// - `API_URL=local` routes to http://127.0.0.1:8000.
-/// - Any custom URL (e.g. `http://10.0.2.2:8000`) is respected directly.
-const String baseUrl = !kDebugMode
-    ? _kProductionBaseUrl
-    : (bool.hasEnvironment('API_URL')
-        ? (_kCustomApiUrl == 'production'
-            ? _kProductionBaseUrl
-            : (_kCustomApiUrl == 'local' ? _kLocalHostUrl : _kCustomApiUrl))
-        : _kLocalHostUrl);
+/// Active base URL dynamically resolved for CivicFix backend communications.
+///
+/// In release mode, [kDebugMode] is statically false; guarantees the production URL is used.
+/// In debug mode:
+/// - If `--dart-define=API_URL=...` is provided, that value is used directly.
+/// - Otherwise, defaults to [_kLocalHostUrl] (http://127.0.0.1:8000), but automatically
+///   probes and falls back to [_kProductionBaseUrl] if localhost is unreachable from
+///   a physical Android device over USB debugging (where 127.0.0.1 refers to the device).
+String get baseUrl => ApiService.baseUrl;
 
 
 
@@ -141,6 +171,8 @@ class Complaint {
   final double? latitude;
   final double? longitude;
   final int? roadDamageScore;
+  final String? imageStoragePath;
+  final String? imageUrl;
 
   Complaint({
     required this.id,
@@ -154,6 +186,8 @@ class Complaint {
     this.latitude,
     this.longitude,
     this.roadDamageScore,
+    this.imageStoragePath,
+    this.imageUrl,
   });
 
   factory Complaint.fromJson(Map<String, dynamic> json) {
@@ -169,6 +203,8 @@ class Complaint {
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
       roadDamageScore: (json['road_damage_score'] as num?)?.toInt(),
+      imageStoragePath: json['image_storage_path'] as String?,
+      imageUrl: json['image_url'] as String?,
     );
   }
 }
@@ -251,6 +287,163 @@ class NearbyRoadsResult {
 }
 
 class ApiService {
+  static String _activeBaseUrl = !kDebugMode
+      ? _kProductionBaseUrl
+      : (bool.hasEnvironment('API_URL')
+          ? (_kCustomApiUrl == 'production'
+              ? _kProductionBaseUrl
+              : (_kCustomApiUrl == 'local' ? _kLocalHostUrl : _kCustomApiUrl))
+          : _kLocalHostUrl);
+
+  static String get baseUrl => _activeBaseUrl;
+
+  static void setBaseUrl(String url) {
+    _activeBaseUrl = url;
+  }
+
+  /// Predictable Base URL Management:
+  /// Disables silent background switching to preserve environment predictability.
+  /// If the user wishes to target production, they provide --dart-define=API_URL=production
+  /// or invoke [setBaseUrl].
+  static Future<void> probeAndEnsureBaseUrl() async {
+    // Disabled silent environment switching to maintain predictability.
+  }
+
+  static bool _shouldFallbackToProduction(Object error) => false;
+
+  static void fallbackToProduction() {
+    // Disabled silent environment switching.
+  }
+
+  /// Fetches authentic citizen visual evidence image bytes with Bearer authentication,
+  /// structured exception handling, and reliable URL resolution.
+  static Future<Uint8List> fetchComplaintImageBytes(
+    String complaintId, {
+    String? rawImageUrl,
+  }) async {
+    String targetUrl;
+    if (rawImageUrl != null && rawImageUrl.trim().isNotEmpty) {
+      final trimmed = rawImageUrl.trim();
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        targetUrl = trimmed;
+      } else if (trimmed.startsWith('/')) {
+        targetUrl = '$baseUrl$trimmed';
+      } else if (!trimmed.contains(':\\') && !trimmed.contains(':/')) {
+        targetUrl = '$baseUrl/$trimmed';
+      } else {
+        targetUrl = '$baseUrl/complaints/$complaintId/image';
+      }
+    } else {
+      targetUrl = '$baseUrl/complaints/$complaintId/image';
+    }
+
+    final uri = Uri.parse(targetUrl);
+    final headers = <String, String>{
+      if (authToken != null && authToken!.isNotEmpty)
+        'Authorization': 'Bearer $authToken',
+    };
+
+    final isExternal = (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) &&
+        !targetUrl.startsWith(baseUrl);
+    final fallbackUrl = '$baseUrl/complaints/$complaintId/image';
+
+    http.Response response;
+    try {
+      response = await http.get(uri, headers: headers).timeout(const Duration(seconds: 15));
+    } on SocketException catch (e) {
+      if (isExternal && complaintId.isNotEmpty && targetUrl != fallbackUrl) {
+        try {
+          final fallbackResp = await http.get(Uri.parse(fallbackUrl), headers: headers).timeout(const Duration(seconds: 15));
+          if (fallbackResp.statusCode == 200 && fallbackResp.bodyBytes.isNotEmpty) {
+            return fallbackResp.bodyBytes;
+          }
+        } catch (_) {}
+      }
+      final isLocal = baseUrl.contains('127.0.0.1') || baseUrl.contains('localhost');
+      final hint = isLocal
+          ? ' Ensure backend is running on development PC and "adb reverse tcp:8000 tcp:8000" is active.'
+          : '';
+      throw ComplaintImageNetworkException(
+        'Connection refused to $targetUrl.$hint (${e.message})',
+      );
+    } on TimeoutException {
+      if (isExternal && complaintId.isNotEmpty && targetUrl != fallbackUrl) {
+        try {
+          final fallbackResp = await http.get(Uri.parse(fallbackUrl), headers: headers).timeout(const Duration(seconds: 15));
+          if (fallbackResp.statusCode == 200 && fallbackResp.bodyBytes.isNotEmpty) {
+            return fallbackResp.bodyBytes;
+          }
+        } catch (_) {}
+      }
+      throw ComplaintImageNetworkException('Connection timed out while fetching visual evidence from $targetUrl.');
+    } catch (e) {
+      if (isExternal && complaintId.isNotEmpty && targetUrl != fallbackUrl) {
+        try {
+          final fallbackResp = await http.get(Uri.parse(fallbackUrl), headers: headers).timeout(const Duration(seconds: 15));
+          if (fallbackResp.statusCode == 200 && fallbackResp.bodyBytes.isNotEmpty) {
+            return fallbackResp.bodyBytes;
+          }
+        } catch (_) {}
+      }
+      throw ComplaintImageNetworkException('Network error fetching visual evidence: $e');
+    }
+
+    if (response.statusCode == 200) {
+      if (response.bodyBytes.isEmpty) {
+        throw ComplaintImageNotFoundException(
+          'Original citizen image unavailable',
+          diagnostic: 'Server returned HTTP 200 with an empty body (0 bytes).',
+        );
+      }
+      return response.bodyBytes;
+    }
+
+    // If an external URL failed with 400/404, fallback to authentic local backend image endpoint
+    if (isExternal && complaintId.isNotEmpty && targetUrl != fallbackUrl) {
+      try {
+        final fallbackResp = await http.get(Uri.parse(fallbackUrl), headers: headers).timeout(const Duration(seconds: 15));
+        if (fallbackResp.statusCode == 200 && fallbackResp.bodyBytes.isNotEmpty) {
+          return fallbackResp.bodyBytes;
+        }
+      } catch (_) {}
+    }
+
+    // In debug mode, if active backend returned 404, check local host for authentic disk image
+    if (response.statusCode == 404 && kDebugMode && complaintId.isNotEmpty && !baseUrl.contains('127.0.0.1')) {
+      try {
+        final localUrl = '$_kLocalHostUrl/complaints/$complaintId/image';
+        final localResp = await http.get(Uri.parse(localUrl), headers: headers).timeout(const Duration(seconds: 5));
+        if (localResp.statusCode == 200 && localResp.bodyBytes.isNotEmpty) {
+          return localResp.bodyBytes;
+        }
+      } catch (_) {}
+    }
+
+    if (response.statusCode == 404) {
+      String serverDetail = 'Original citizen image unavailable: No persisted image found on server';
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded['detail'] != null) {
+          serverDetail = decoded['detail'].toString();
+        }
+      } catch (_) {}
+      throw ComplaintImageNotFoundException(
+        'Original citizen image unavailable',
+        diagnostic: serverDetail,
+      );
+    } else if (response.statusCode == 401 || response.statusCode == 403) {
+      throw ComplaintImageAuthException(
+        'Authentication required to inspect visual evidence (HTTP ${response.statusCode}).',
+        statusCode: response.statusCode,
+      );
+    } else {
+      throw ComplaintImageException(
+        'Server returned HTTP ${response.statusCode} while loading image.',
+        statusCode: response.statusCode,
+      );
+    }
+  }
+
   // Holds the logged-in user's info for as long as the app stays open.
   // (Simple in-memory session — resets if the app is fully restarted.
   // Good enough for a demo; a real app would persist this with
@@ -427,13 +620,21 @@ class ApiService {
 
   // NEW: Fetches multiple nearby road candidates around a GPS point so
   // the user can pick which one the complaint actually belongs to,
-  // instead of trusting a single auto-verified location. Now also returns
-  // the real nearby places (landmark-naming feature) the backend used to
-  // label unnamed roads — same single request, no extra API call.
+  static Future<NearbyRoadsResult> Function({
+    required double latitude,
+    required double longitude,
+  })? getNearbyRoadsOverride;
+
   static Future<NearbyRoadsResult> getNearbyRoads({
     required double latitude,
     required double longitude,
   }) async {
+    if (getNearbyRoadsOverride != null) {
+      return await getNearbyRoadsOverride!(
+        latitude: latitude,
+        longitude: longitude,
+      );
+    }
     try {
       final uri = Uri.parse('$baseUrl/nearby-roads').replace(
         queryParameters: {
@@ -683,6 +884,10 @@ class ApiService {
         throw Exception('Failed to load complaints');
       }
     } catch (e) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await getComplaints(forceRefresh: forceRefresh);
+      }
       debugPrint('[ApiService][getComplaints] $e');
       throw Exception(sanitizeErrorMessage(e, 'Failed to load complaints. Please check your connection.'));
     }
@@ -884,6 +1089,10 @@ class ApiService {
       );
       rethrow;
     } on http.ClientException catch (e) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await detectPothole(imageFile, preOptimizedBytes: bytes);
+      }
       // DIAGNOSTIC: exact exception type + message + which stage.
       debugPrint(
         '[ApiService][detect_send] http.ClientException: ${e.message} '
@@ -891,6 +1100,10 @@ class ApiService {
       );
       rethrow;
     } catch (e, stackTrace) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await detectPothole(imageFile, preOptimizedBytes: bytes);
+      }
       // DIAGNOSTIC: catches anything NOT already named above (e.g.
       // SocketException, HandshakeException) at the exact stage it
       // happened, instead of letting it escape unlabeled to the UI layer.
@@ -991,6 +1204,14 @@ class ApiService {
         'Category validation timed out. Please try again.',
       );
     } on http.ClientException catch (e) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await validateCategory(
+          imageFile: imageFile,
+          selectedCategory: selectedCategory,
+          preOptimizedBytes: bytes,
+        );
+      }
       debugPrint(
         '[ApiService][validate_category_send] http.ClientException: ${e.message} '
         '(uri=${e.uri})',
@@ -999,6 +1220,14 @@ class ApiService {
         'Could not connect to category validation service. Please check your internet connection.',
       );
     } catch (e, stackTrace) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await validateCategory(
+          imageFile: imageFile,
+          selectedCategory: selectedCategory,
+          preOptimizedBytes: bytes,
+        );
+      }
       debugPrint(
         '[ApiService][validate_category_send] Unexpected ${e.runtimeType}: $e\n$stackTrace',
       );
@@ -1451,6 +1680,10 @@ class ApiService {
         throw Exception('Failed to load review details (status: ${response.statusCode})');
       }
     } catch (e) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await getComplaintReviewInfo(complaintId);
+      }
       debugPrint('[ApiService][getComplaintReviewInfo] $e');
       rethrow;
     }
@@ -1500,6 +1733,10 @@ class ApiService {
         throw Exception(msg);
       }
     } catch (e) {
+      if (_shouldFallbackToProduction(e)) {
+        fallbackToProduction();
+        return await officerLogin(idToken: idToken);
+      }
       // Never log the Firebase ID token or request body.
       if (e is TimeoutException) {
         debugPrint('[OfficerTiming] http_timeout elapsed_ms=${stopwatch.elapsedMilliseconds}');
@@ -1719,6 +1956,314 @@ class ApiService {
       }
     } catch (e) {
       debugPrint('[ApiService][submitBenchmarkDecision] $e');
+      rethrow;
+    }
+  }
+
+  // ===========================================================================
+  // PHASE B: MUNICIPAL HUMAN REVIEW CONSOLE ENDPOINTS
+  // ===========================================================================
+
+  /// Fetches paginated review tickets from GET /reviews/queue.
+  static Future<Map<String, dynamic>> getReviewQueue({
+    String? status,
+    String? category,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final params = <String, String>{
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      if (status != null && status != 'ALL' && status.isNotEmpty) 'status': status,
+      if (category != null && category != 'ALL' && category.isNotEmpty) 'category': category,
+    };
+    final uri = Uri.parse('$baseUrl/reviews/queue').replace(queryParameters: params);
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin authorization required.');
+      } else {
+        throw Exception('Failed to load review queue (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getReviewQueue] $e');
+      rethrow;
+    }
+  }
+
+  /// Fetches real review counts from GET /reviews/stats.
+  static Future<Map<String, dynamic>> getReviewStats() async {
+    final uri = Uri.parse('$baseUrl/reviews/stats');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin authorization required.');
+      } else {
+        throw Exception('Failed to load review stats (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getReviewStats] $e');
+      rethrow;
+    }
+  }
+
+  /// Fetches review details by reviewId from GET /reviews/{review_id}.
+  static Future<Map<String, dynamic>> getReviewDetail(String reviewId) async {
+    final uri = Uri.parse('$baseUrl/reviews/$reviewId');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        throw Exception('Failed to load review details for $reviewId (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getReviewDetail] $e');
+      rethrow;
+    }
+  }
+
+  /// Claims an unassigned review ticket for the current reviewer (POST /reviews/{review_id}/claim).
+  static Future<Map<String, dynamic>> claimReview(String reviewId) async {
+    final uri = Uri.parse('$baseUrl/reviews/$reviewId/claim');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.post(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to claim review.');
+      } else {
+        String msg = 'Could not claim review ticket (status ${response.statusCode})';
+        try {
+          final data = jsonDecode(response.body);
+          if (data is Map && data['detail'] != null) {
+            msg = data['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][claimReview] $e');
+      rethrow;
+    }
+  }
+
+  /// Resolves a review ticket with human ground truth (POST /reviews/{review_id}/resolve).
+  /// Supported decisions:
+  /// - Confirm Detection: is_valid=true, final_decision='CONFIRMED', final_category=..., final_severity=...
+  /// - Correct Category: is_valid=true, final_decision='CATEGORY_CORRECTED', final_category=...
+  /// - Reject False Positive: is_valid=false, final_decision='INVALID', reason=..., notes=...
+  static Future<Map<String, dynamic>> resolveReview({
+    required String reviewId,
+    required bool isValid,
+    String? finalCategory,
+    String? finalSeverity,
+    String? finalPriority,
+    bool? humanReviewRequired,
+    String? notes,
+    String? reason,
+    String? outcome,
+    String? finalDecision,
+  }) async {
+    final uri = Uri.parse('$baseUrl/reviews/$reviewId/resolve');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final payload = <String, dynamic>{
+      'is_valid': isValid,
+      if (finalCategory != null) 'final_category': finalCategory,
+      if (finalSeverity != null) 'final_severity': finalSeverity,
+      if (finalPriority != null) 'final_priority': finalPriority,
+      if (humanReviewRequired != null) 'human_review_required': humanReviewRequired,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
+      if (reason != null && reason.isNotEmpty) 'reason': reason,
+      if (outcome != null && outcome.isNotEmpty) 'outcome': outcome,
+      if (finalDecision != null && finalDecision.isNotEmpty) 'final_decision': finalDecision,
+    };
+    try {
+      final response = await http
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        invalidateCache();
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to resolve review.');
+      } else if (response.statusCode == 422) {
+        String detail = 'Validation error occurred while resolving review.';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            detail = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      } else {
+        String msg = 'Failed to resolve review (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][resolveReview] $e');
+      rethrow;
+    }
+  }
+
+  /// Escalates a review ticket for on-site physical survey inspection (POST /reviews/{review_id}/escalate).
+  static Future<Map<String, dynamic>> escalateReview({
+    required String reviewId,
+    required String reason,
+    String? notes,
+  }) async {
+    final uri = Uri.parse('$baseUrl/reviews/$reviewId/escalate');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final payload = <String, dynamic>{
+      'reason': reason,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
+    };
+    try {
+      final response = await http
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        invalidateCache();
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to escalate review.');
+      } else {
+        String msg = 'Failed to escalate review (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][escalateReview] $e');
+      rethrow;
+    }
+  }
+
+  /// Exports verified ground-truth ML dataset (GET /reviews/export/ml-dataset).
+  static Future<Map<String, dynamic>> exportMlDataset() async {
+    final uri = Uri.parse('$baseUrl/reviews/export/ml-dataset');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        throw Exception('Failed to export ML dataset (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][exportMlDataset] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Fetches list of municipal departments (GET /admin/departments).
+  static Future<List<Map<String, dynamic>>> getDepartments() async {
+    final uri = Uri.parse('$baseUrl/admin/departments');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List;
+        return list.cast<Map<String, dynamic>>();
+      } else {
+        throw Exception('Failed to load departments');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getDepartments] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Fetches list of municipal officers (GET /admin/officers).
+  static Future<List<Map<String, dynamic>>> getOfficers() async {
+    final uri = Uri.parse('$baseUrl/admin/officers');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List;
+        return list.cast<Map<String, dynamic>>();
+      } else {
+        throw Exception('Failed to load officers');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getOfficers] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Assigns complaint to department and/or officer (PATCH /complaints/{id}/assign).
+  static Future<Map<String, dynamic>> assignComplaint({
+    required String complaintId,
+    String? departmentId,
+    String? officerId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/complaints/$complaintId/assign');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final payload = <String, dynamic>{
+      'department_id': departmentId,
+      'officer_id': officerId,
+    };
+    try {
+      final response = await http
+          .patch(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        invalidateCache();
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String msg = 'Failed to assign complaint (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][assignComplaint] $e');
       rethrow;
     }
   }

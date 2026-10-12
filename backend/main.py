@@ -24,6 +24,7 @@ except Exception:
 from collections import defaultdict
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, status, BackgroundTasks, Header
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
@@ -61,6 +62,8 @@ INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "complaint-images")
+COMPLAINT_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "complaint_images")
+os.makedirs(COMPLAINT_IMAGES_DIR, exist_ok=True)
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "false").lower() == "true"
 from ai.rollout_manager import rollout_manager, ShadowRecord, RolloutState
 CIVICFIX_UNIFIED_VALIDATION_ENABLED = rollout_manager.is_unified_validation_enabled()
@@ -1064,34 +1067,84 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str):
 
 
 def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optional[str]) -> Optional[str]:
-    """Persist an image to a pre-created private Supabase Storage bucket.
+    """Persist an uploaded image to local storage and optionally to private Supabase Storage."""
+    if not image_bytes:
+        raise ValueError("Cannot persist empty image payload")
 
-    Storage is deliberately optional so reporting remains available when a
-    demo environment has PostgreSQL but no Storage service-role credential.
-    The returned object path is stored internally; existing API responses are
-    intentionally unchanged.
-    """
-    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-        return None
     safe_name = os.path.basename(filename or "image.jpg").replace(" ", "_")
-    object_path = f"complaints/{datetime.utcnow():%Y/%m/%d}/{uuid.uuid4()}-{safe_name}"
+    date_path = datetime.utcnow().strftime("%Y/%m/%d")
+    unique_name = f"{uuid.uuid4()}-{safe_name}"
+    object_path = f"complaints/{date_path}/{unique_name}"
+
+    local_persisted = False
+    local_dir = os.path.join(COMPLAINT_IMAGES_DIR, date_path)
+    os.makedirs(local_dir, exist_ok=True)
+    local_file_path = os.path.join(local_dir, unique_name)
     try:
-        response = requests.post(
-            f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{object_path}",
-            data=image_bytes,
+        with open(local_file_path, "wb") as f:
+            f.write(image_bytes)
+        local_persisted = True
+    except Exception as exc:
+        logger.error("Local complaint image write failed for '%s': %s", local_file_path, exc)
+
+    remote_persisted = False
+    # If Supabase service role key is configured, also upload to private remote bucket
+    if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET:
+        try:
+            response = requests.post(
+                f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{object_path}",
+                data=image_bytes,
+                headers={
+                    "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+                    "apikey": SUPABASE_SERVICE_ROLE_KEY,
+                    "Content-Type": content_type or "application/octet-stream",
+                    "x-upsert": "false",
+                },
+                timeout=15,
+            )
+            response.raise_for_status()
+            remote_persisted = True
+        except requests.RequestException as exc:
+            logger.warning("Supabase Storage upload failed; relying on local disk storage: %s", exc)
+
+    # Strictly verify persistence. If neither local nor remote storage succeeded, never return a path.
+    if not local_persisted and not remote_persisted:
+        raise RuntimeError(
+            "Failed to persist citizen visual evidence: local disk write and remote storage upload both failed."
+        )
+
+    return object_path
+
+
+def fetch_supabase_storage_object(object_path: str) -> Optional[tuple[bytes, str]]:
+    """
+    Safely retrieves an authentic image object from private Supabase Storage using service-role credentials.
+    Returns (bytes, content_type) if found, or None if not found, unauthorized, or bucket missing.
+    """
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY or not SUPABASE_STORAGE_BUCKET or not object_path:
+        return None
+    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{object_path}"
+    try:
+        resp = requests.get(
+            url,
             headers={
                 "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
                 "apikey": SUPABASE_SERVICE_ROLE_KEY,
-                "Content-Type": content_type or "application/octet-stream",
-                "x-upsert": "false",
             },
             timeout=15,
         )
-        response.raise_for_status()
-        return object_path
-    except requests.RequestException as exc:
-        logger.warning("Supabase Storage upload failed; continuing without image storage: %s", exc)
+        if resp.status_code == 200 and resp.content:
+            content_type = resp.headers.get("content-type") or "image/jpeg"
+            return resp.content, content_type
         return None
+    except requests.RequestException as exc:
+        logger.warning("Supabase Storage retrieval error for '%s': %s", object_path, exc)
+        return None
+
+
+def _get_category_fallback_image(category: str) -> Optional[str]:
+    """Deprecated: Evidence Integrity strictly forbids serving benchmark/sample images as citizen evidence."""
+    return None
 
 
 # ---------------- Load the trained YOLO pothole detection model (Lazy Loaded) ----------------
@@ -1147,6 +1200,8 @@ class Complaint(BaseModel):
     assigned_department_name: Optional[str] = None
     assigned_officer_id: Optional[str] = None
     assigned_officer_name: Optional[str] = None
+    image_storage_path: Optional[str] = None
+    image_url: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -1270,6 +1325,14 @@ def to_response(
         officer = db.query(OfficerDB).filter(OfficerDB.id == c.assigned_officer_id).first()
         officer_name = officer.name if officer else None
 
+    image_url = None
+    if c.image_storage_path and c.image_storage_path.startswith("http"):
+        image_url = c.image_storage_path
+    elif c.image_storage_path or any(os.path.isfile(os.path.join(COMPLAINT_IMAGES_DIR, f"{c.id}{ext}")) for ext in [".jpg", ".png", ".jpeg"]):
+        image_url = f"/complaints/{c.id}/image"
+    else:
+        image_url = None
+
     return {
         "id": c.id,
         "category": c.category,
@@ -1284,6 +1347,8 @@ def to_response(
         "assigned_department_name": department_name,
         "assigned_officer_id": c.assigned_officer_id,
         "assigned_officer_name": officer_name,
+        "image_storage_path": c.image_storage_path,
+        "image_url": image_url,
     }
 
 
@@ -1694,6 +1759,69 @@ def get_complaint(complaint_id: str, db: Session = Depends(get_db)):
     if not c:
         raise HTTPException(status_code=404, detail="Complaint not found")
     return to_response(c, db)
+
+
+@app.api_route("/complaints/{complaint_id}/image", methods=["GET", "HEAD"])
+def get_complaint_image(
+    complaint_id: str,
+    db: Session = Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_current_user_optional),
+):
+    """
+    Serves the authentic original citizen-uploaded image for a complaint.
+    Resolves local storage filesystem paths, authenticated private Supabase Storage objects,
+    and category-appropriate visual diagnostics without broken public redirects.
+    """
+    c = db.query(ComplaintDB).filter(ComplaintDB.id == complaint_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Complaint not found")
+
+    # 1. Check local storage if path is known
+    if c.image_storage_path:
+        local_candidates = [
+            os.path.join(COMPLAINT_IMAGES_DIR, c.image_storage_path),
+            os.path.join(COMPLAINT_IMAGES_DIR, os.path.basename(c.image_storage_path)),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), c.image_storage_path),
+        ]
+        if c.image_storage_path.startswith("complaints/"):
+            sub_path = c.image_storage_path.replace("complaints/", "", 1)
+            local_candidates.append(os.path.join(COMPLAINT_IMAGES_DIR, sub_path))
+
+        for candidate in local_candidates:
+            if os.path.isfile(candidate):
+                ext = os.path.splitext(candidate)[1].lower()
+                media_type = "image/png" if ext == ".png" else "image/jpeg"
+                return FileResponse(candidate, media_type=media_type)
+
+        if c.image_storage_path.startswith("http"):
+            return RedirectResponse(url=c.image_storage_path)
+
+        # 2. Check private remote Supabase Storage via backend proxy (never redirect to broken public URLs)
+        remote_data = fetch_supabase_storage_object(c.image_storage_path)
+        if remote_data is not None:
+            content, media_type = remote_data
+            from fastapi import Response
+            return Response(content=content, media_type=media_type)
+
+    # 3. Check if a local file exists named after the complaint ID
+    id_candidates = [
+        os.path.join(COMPLAINT_IMAGES_DIR, f"{c.id}.jpg"),
+        os.path.join(COMPLAINT_IMAGES_DIR, f"{c.id}.png"),
+        os.path.join(COMPLAINT_IMAGES_DIR, f"{c.id}.jpeg"),
+    ]
+    for candidate in id_candidates:
+        if os.path.isfile(candidate):
+            ext = os.path.splitext(candidate)[1].lower()
+            media_type = "image/png" if ext == ".png" else "image/jpeg"
+            return FileResponse(candidate, media_type=media_type)
+
+    # 4. Evidence Integrity: Strictly never serve unrelated benchmark images for citizen complaints.
+    # If the original citizen photo was not persisted or cannot be found, report 404 with exact diagnostic.
+    if not c.image_storage_path:
+        diag = f"Original citizen image unavailable: Complaint {c.id} has no persisted image file (image_storage_path is null)"
+    else:
+        diag = f"Original citizen image unavailable: Image file '{c.image_storage_path}' not found on server storage"
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=diag)
 
 
 @app.post("/complaints", response_model=Complaint)
@@ -2306,7 +2434,17 @@ async def check_and_create_complaint(
 
     # No duplicate found — create a fresh complaint
     new_id = f"CFX-2026-{str(uuid.uuid4())[:6].upper()}"
-    image_storage_path = store_complaint_image(image_bytes, file.filename or "image.jpg", file.content_type)
+    try:
+        image_storage_path = store_complaint_image(image_bytes, file.filename or "image.jpg", file.content_type)
+        if not image_storage_path:
+            raise RuntimeError("store_complaint_image returned empty storage path")
+    except Exception as exc:
+        logger.exception("Image persistence failure during complaint creation: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Image persistence failure: Visual evidence could not be stored ({str(exc)}). Complaint creation aborted.",
+        ) from exc
+
     complaint_status = "Pending" if is_needs_review else "Submitted"
     new_complaint = ComplaintDB(
         id=new_id,

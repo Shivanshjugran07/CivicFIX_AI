@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -1475,7 +1476,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                 icon: Icons.hourglass_top_rounded,
                 isSelected: _activeFilter == 'pending_review' || _activeFilter == 'pending',
                 lightTheme: true,
-                onTap: () => _onStatisticTapped('pending_review'),
+                onTap: () => _onStatisticTapped('pending'),
               ),
               const SizedBox(width: 6),
               OperationalMetricModule(
@@ -1518,9 +1519,11 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                 count: attention['needs_human_review'] ?? 0,
                 color: opMutedGold,
                 icon: Icons.person_pin_rounded,
-                isSelected: _activeFilter == 'human_review_required' || _activeFilter == 'human_review',
+                isSelected: _activeFilter == 'pending_municipal_review' ||
+                    _activeFilter == 'human_review_required' ||
+                    _activeFilter == 'human_review',
                 lightTheme: true,
-                onTap: () => _onStatisticTapped('human_review_required'),
+                onTap: () => _onStatisticTapped('pending_municipal_review'),
               ),
               const SizedBox(width: 6),
               OperationalMetricModule(
@@ -1714,7 +1717,9 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
             child: Row(
               children: [
                 _buildFilterChip('all', 'All'),
-                _buildFilterChip('pending_review', 'Pending'),
+                _buildFilterChip('pending', 'Pending'),
+                _buildFilterChip('pending_municipal_review', 'Pending Municipal Review'),
+                _buildFilterChip('verified', 'Verified'),
                 _buildFilterChip('in_progress', 'In Progress'),
                 _buildFilterChip('resolved', 'Resolved'),
                 _buildFilterChip('high_priority', 'High Priority'),
@@ -2158,17 +2163,63 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                     ],
                   ),
 
-                  if (reportedAt != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Reported: ${reportedAt.day}/${reportedAt.month}/${reportedAt.year} ${reportedAt.hour.toString().padLeft(2, '0')}:${reportedAt.minute.toString().padLeft(2, '0')}',
-                      style: const TextStyle(
-                        fontSize: 10,
-                        color: opSlateText,
-                        fontWeight: FontWeight.w500,
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      if (c['assigned_officer_name'] != null || c['assigned_department_name'] != null)
+                        Expanded(
+                          child: Text(
+                            'Assigned: ${c['assigned_officer_name'] ?? c['assigned_department_name']}',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              color: opActiveBlue,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )
+                      else if (reportedAt != null)
+                        Text(
+                          'Reported: ${reportedAt.day}/${reportedAt.month}/${reportedAt.year} ${reportedAt.hour.toString().padLeft(2, '0')}:${reportedAt.minute.toString().padLeft(2, '0')}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: opSlateText,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        )
+                      else
+                        const SizedBox.shrink(),
+                      InkWell(
+                        onTap: () => _showAssignComplaintSheet(context, id),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: opForestGreen.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: opForestGreen.withValues(alpha: 0.25)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: const [
+                              Icon(Icons.person_add_alt_1_rounded, size: 12, color: opForestGreen),
+                              SizedBox(width: 4),
+                              Text(
+                                'Assign',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: opForestGreen,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -2815,6 +2866,15 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
+                CivicButton(
+                  text: 'Export Verified ML Dataset',
+                  icon: Icons.download_rounded,
+                  variant: CivicButtonVariant.primary,
+                  size: CivicButtonSize.medium,
+                  fullWidth: true,
+                  onPressed: _showExportDatasetDialog,
+                ),
               ],
             ),
           ),
@@ -3093,6 +3153,317 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
       ],
     );
   }
+
+  Future<void> _showExportDatasetDialog() async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => const Center(
+        child: CircularProgressIndicator(color: opForestGreen),
+      ),
+    );
+
+    try {
+      final dataset = await ApiService.exportMlDataset();
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+
+      final total = dataset['total_verified_records'] ?? 0;
+      final records = dataset['records'] as List<dynamic>? ?? [];
+      final lowSev = records.where((r) => r['final_severity'] == 'Low').length;
+      final medSev = records.where((r) => r['final_severity'] == 'Medium').length;
+      final highSev = records.where((r) => r['final_severity'] == 'High').length;
+
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: opSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: opBorder),
+          ),
+          title: Row(
+            children: const [
+              Icon(Icons.dataset_outlined, color: opForestGreen),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Supervised ML Dataset Export',
+                  style: TextStyle(
+                    color: opForestGreen,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: opBrandGreen.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: opBrandGreen.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_rounded, color: opBrandGreen, size: 20),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '$total Verified Ground-Truth Records',
+                            style: const TextStyle(
+                              color: opBrandGreen,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Severity Distribution:',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                  ),
+                  const SizedBox(height: 4),
+                  Text('• Low: $lowSev records', style: const TextStyle(fontSize: 12, color: opDarkText)),
+                  Text('• Medium: $medSev records', style: const TextStyle(fontSize: 12, color: opDarkText)),
+                  Text('• High: $highSev records', style: const TextStyle(fontSize: 12, color: opDarkText)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '22 Feature Snapshot per Record: Included',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: opSlateText),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Close', style: TextStyle(color: opSlateText)),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: opForestGreen,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              icon: const Icon(Icons.copy_rounded, size: 16),
+              label: const Text('Copy JSON'),
+              onPressed: () {
+                final jsonStr = jsonEncode(dataset);
+                Clipboard.setData(ClipboardData(text: jsonStr));
+                Navigator.of(ctx).pop();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Dataset JSON copied to clipboard.'),
+                    backgroundColor: opBrandGreen,
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.of(context, rootNavigator: true).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to export dataset: $e'),
+          backgroundColor: opHighRed,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showAssignComplaintSheet(BuildContext context, String complaintId) async {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: opSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalCtx) {
+        String? selectedDepartmentId;
+        String? selectedOfficerId;
+        bool loading = true;
+        bool assigning = false;
+        String? errorMsg;
+        List<Map<String, dynamic>> departments = [];
+        List<Map<String, dynamic>> officers = [];
+
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (loading) {
+              Future.wait([
+                ApiService.getDepartments(),
+                ApiService.getOfficers(),
+              ]).then((results) {
+                setModalState(() {
+                  departments = results[0];
+                  officers = results[1];
+                  loading = false;
+                });
+              }).catchError((err) {
+                setModalState(() {
+                  errorMsg = err.toString().replaceFirst('Exception: ', '');
+                  loading = false;
+                });
+              });
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Assign Complaint $complaintId',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: opForestGreen,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: opSlateText),
+                        onPressed: () => Navigator.of(modalCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Delegate resolution to municipal department and field officer.',
+                    style: TextStyle(fontSize: 12, color: opSlateText),
+                  ),
+                  const SizedBox(height: 16),
+                  if (loading)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: CircularProgressIndicator(color: opForestGreen),
+                      ),
+                    )
+                  else if (errorMsg != null)
+                    Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Text(errorMsg!, style: const TextStyle(color: opHighRed)),
+                    )
+                  else ...[
+                    const Text('Department:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: selectedDepartmentId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: opSurfaceElevated,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+                      ),
+                      hint: const Text('Select Municipal Department'),
+                      items: departments.map((d) {
+                        return DropdownMenuItem<String>(
+                          value: d['id']?.toString(),
+                          child: Text(d['name']?.toString() ?? 'Department'),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        setModalState(() {
+                          selectedDepartmentId = val;
+                          selectedOfficerId = null;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Field Officer:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: selectedOfficerId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: opSurfaceElevated,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+                      ),
+                      hint: const Text('Select Field Officer (Optional)'),
+                      items: officers
+                          .where((o) => selectedDepartmentId == null || o['department_id'] == selectedDepartmentId)
+                          .map((o) {
+                        return DropdownMenuItem<String>(
+                          value: o['id']?.toString(),
+                          child: Text('${o['name']} (${o['role'] ?? 'Officer'})'),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        setModalState(() {
+                          selectedOfficerId = val;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                    CivicButton(
+                      text: 'Confirm Assignment',
+                      isLoading: assigning,
+                      fullWidth: true,
+                      onPressed: (selectedDepartmentId == null && selectedOfficerId == null) || assigning
+                          ? null
+                          : () async {
+                              setModalState(() => assigning = true);
+                              try {
+                                await ApiService.assignComplaint(
+                                  complaintId: complaintId,
+                                  departmentId: selectedDepartmentId,
+                                  officerId: selectedOfficerId,
+                                );
+                                if (!mounted) return;
+                                Navigator.of(modalCtx).pop();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Complaint successfully assigned.'),
+                                    backgroundColor: opBrandGreen,
+                                  ),
+                                );
+                                _loadDashboardData();
+                              } catch (err) {
+                                setModalState(() {
+                                  errorMsg = err.toString().replaceFirst('Exception: ', '');
+                                  assigning = false;
+                                });
+                              }
+                            },
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 // ============================================================================
@@ -3244,6 +3615,53 @@ class _MonthlyIntakeBarChart extends StatelessWidget {
   }
 }
 
+// Canonical CivicFix categories for operational category correction
+const List<String> kOfficerCanonicalCategories = [
+  'Pothole / Road Damage',
+  'Garbage / Waste',
+  'Street Light',
+  'Water Leakage',
+  'Waterlogging / Drainage',
+  'Traffic Light / Signal',
+  'Other Civic Issue',
+];
+
+// Explicit category aliases to map UI/legacy variations to canonical categories
+const Map<String, String> kOfficerCategoryAliases = {
+  'Traffic Light Malfunction': 'Traffic Light / Signal',
+  'Garbage / Waste Dump': 'Garbage / Waste',
+  'Streetlight Outage / Dark Spot': 'Street Light',
+  'Water Supply / Leakage': 'Water Leakage',
+  'Drainage / Sewage Overflow': 'Waterlogging / Drainage',
+};
+
+String toCanonicalOfficerCategory(String? category) {
+  if (category == null || category.trim().isEmpty) {
+    return kOfficerCanonicalCategories.first;
+  }
+  final trimmed = category.trim();
+  return kOfficerCategoryAliases[trimmed] ?? trimmed;
+}
+
+// Required reasons for rejecting a false positive report
+const List<String> kOfficerRejectionReasons = [
+  'Not a civic defect / Normal pavement',
+  'Duplicate submission',
+  'Image unclear / blur / invalid subject',
+  'Vandalism / Spam',
+  'Outside municipal jurisdiction',
+  'Other',
+];
+
+// Required reasons for dispatching an on-site survey
+const List<String> kOfficerSurveyReasons = [
+  'Visual evidence inconclusive or obscured',
+  'Edge defect requiring physical measurement',
+  'Underground utility / drainage inspection needed',
+  'Multi-issue compound site',
+  'Other',
+];
+
 // ============================================================================
 // 3. COMPLAINT DETAIL & SUPERVISION SCREEN (OPERATIONAL INTELLIGENCE MODULE)
 // ============================================================================
@@ -3265,14 +3683,75 @@ class OfficerComplaintDetailScreen extends StatefulWidget {
 class _OfficerComplaintDetailScreenState
     extends State<OfficerComplaintDetailScreen> {
   Map<String, dynamic>? _detail;
+  Map<String, dynamic>? _reviewTicket;
   bool _loading = true;
   String? _error;
   bool _updatingStatus = false;
+  bool _actionLoading = false;
+  Uint8List? _evidenceImageBytes;
+  bool _loadingImage = false;
+  String? _imageErrorDiagnostic;
+  bool _imageNotFound = false;
 
   @override
   void initState() {
     super.initState();
     _fetchDetail();
+  }
+
+  Future<void> _loadEvidenceImage() async {
+    final rawUrl = _detail?['image_url'] as String?;
+    final imagePath = _detail?['image_storage_path'] as String?;
+
+    if ((rawUrl == null || rawUrl.isEmpty) && (imagePath == null || imagePath.isEmpty)) {
+      if (mounted) {
+        setState(() {
+          _loadingImage = false;
+          _imageNotFound = true;
+          _evidenceImageBytes = null;
+          _imageErrorDiagnostic = 'No image reference exists for complaint ${widget.complaintId} (image_storage_path is null).';
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _loadingImage = true;
+        _imageNotFound = false;
+        _imageErrorDiagnostic = null;
+      });
+    }
+
+    try {
+      final bytes = await ApiService.fetchComplaintImageBytes(
+        widget.complaintId,
+        rawImageUrl: rawUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        _evidenceImageBytes = bytes;
+        _loadingImage = false;
+        _imageNotFound = false;
+        _imageErrorDiagnostic = null;
+      });
+    } on ComplaintImageNotFoundException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingImage = false;
+        _imageNotFound = true;
+        _evidenceImageBytes = null;
+        _imageErrorDiagnostic = e.diagnostic ?? e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingImage = false;
+        _imageNotFound = false;
+        _evidenceImageBytes = null;
+        _imageErrorDiagnostic = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   Future<void> _fetchDetail() async {
@@ -3285,11 +3764,22 @@ class _OfficerComplaintDetailScreenState
       final info = widget.customDetailLoader != null
           ? await widget.customDetailLoader!(widget.complaintId)
           : await ApiService.getComplaintReviewInfo(widget.complaintId);
+
+      Map<String, dynamic>? reviewTicket;
+      final reviewId = info['review_id'] as String?;
+      if (reviewId != null && reviewId.isNotEmpty) {
+        try {
+          reviewTicket = await ApiService.getReviewDetail(reviewId);
+        } catch (_) {}
+      }
+
       if (!mounted) return;
       setState(() {
         _detail = info;
+        _reviewTicket = reviewTicket;
         _loading = false;
       });
+      _loadEvidenceImage();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -3391,6 +3881,7 @@ class _OfficerComplaintDetailScreenState
                               location: _detail?['location'],
                               description: _detail?['citizen_description'],
                               imageUrl: _detail?['image_url'],
+                              imageBytes: _evidenceImageBytes,
                               detectedCategory: ai?['detected_category'],
                               confidence: (ai?['ai_confidence'] as num?)
                                   ?.toDouble(),
@@ -3428,6 +3919,14 @@ class _OfficerComplaintDetailScreenState
 
                 // SECTION 4: ML VERIFICATION RECORD
                 _buildMlRecordCard(),
+                const SizedBox(height: 16),
+
+                // BENCHMARK REVIEW & AI GOVERNANCE
+                _buildBenchmarkReviewCard(),
+                const SizedBox(height: 16),
+
+                // OFFICER DECISION ACTIONS (Confirm, Correct, Reject, Survey, Assign)
+                _buildOfficerReviewActionsCard(),
                 const SizedBox(height: 24),
               ],
             ),
@@ -3538,50 +4037,270 @@ class _OfficerComplaintDetailScreenState
     final lat = _detail?['latitude'];
     final lng = _detail?['longitude'];
     final reportedAt = _detail?['reported_at'] ?? 'UNAVAILABLE';
-    final imageUrl = _detail?['image_url'] as String?;
+    final rawImageUrl = _detail?['image_url'] as String?;
+
+    final String resolvedImageUrl = (rawImageUrl != null && rawImageUrl.isNotEmpty)
+        ? (rawImageUrl.startsWith('http')
+            ? rawImageUrl
+            : (rawImageUrl.startsWith('/') ? '$baseUrl$rawImageUrl' : '$baseUrl/$rawImageUrl'))
+        : '$baseUrl/complaints/${widget.complaintId}/image';
 
     return OperationalCard(
       lightTheme: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'COMPLAINT INFORMATION',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 1.0,
-              color: opSlateText,
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'COMPLAINT INFORMATION',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.0,
+                  color: opSlateText,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                decoration: BoxDecoration(
+                  color: opForestGreen.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: opForestGreen.withValues(alpha: 0.25)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(Icons.photo_camera_rounded, size: 12, color: opForestGreen),
+                    SizedBox(width: 4),
+                    Text(
+                      'Citizen Evidence',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: opForestGreen,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
 
-          // Image Preview
-          if (imageUrl != null && imageUrl.isNotEmpty) ...[
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                height: 180,
-                width: double.infinity,
-                child: Image.network(
-                  imageUrl,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    height: 180,
-                    color: opSurfaceElevated,
-                    child: const Center(
-                      child: Icon(
-                        Icons.broken_image_rounded,
-                        size: 40,
-                        color: opSlateText,
+          // Image Preview with Pinch-to-Zoom inspection & Evidence Integrity
+          if (_imageNotFound) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: const [
+                      Icon(Icons.image_not_supported_outlined, size: 20, color: Color(0xFFD97706)),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Original citizen image unavailable',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _imageErrorDiagnostic ??
+                        'Complaint ${widget.complaintId} has no persisted visual evidence on the server.',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF78350F),
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: const Text(
+                      'Evidence Integrity: Unrelated benchmark photos are never displayed in place of authentic citizen evidence.',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF92400E),
+                        fontStyle: FontStyle.italic,
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
+          ] else ...[
+            GestureDetector(
+              onTap: () => _openImageViewer(context, resolvedImageUrl, imageBytes: _evidenceImageBytes),
+              child: Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      height: 200,
+                      width: double.infinity,
+                      color: opSurfaceElevated,
+                      child: _evidenceImageBytes != null
+                          ? Image.memory(
+                              _evidenceImageBytes!,
+                              fit: BoxFit.contain,
+                            )
+                          : Image.network(
+                              resolvedImageUrl,
+                              fit: BoxFit.contain,
+                              loadingBuilder: (context, child, progress) {
+                                if (progress == null) return child;
+                                return Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      CircularProgressIndicator(
+                                        value: progress.expectedTotalBytes != null
+                                            ? progress.cumulativeBytesLoaded / progress.expectedTotalBytes!
+                                            : null,
+                                        strokeWidth: 2.5,
+                                        color: opForestGreen,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      const Text(
+                                        'Loading authentic evidence...',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: opSlateText,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                              errorBuilder: (_, error, _) => Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.broken_image_rounded,
+                                        size: 38,
+                                        color: opSlateText,
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        _imageErrorDiagnostic ?? 'Visual evidence could not be loaded',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: opSlateText,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      InkWell(
+                                        onTap: () {
+                                          _loadEvidenceImage();
+                                          setState(() {});
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: opForestGreen.withValues(alpha: 0.1),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: const [
+                                              Icon(Icons.refresh_rounded, size: 14, color: opForestGreen),
+                                              SizedBox(width: 4),
+                                              Text(
+                                                'Retry',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: opForestGreen,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          Icon(Icons.zoom_in_rounded, color: Colors.white, size: 14),
+                          SizedBox(width: 4),
+                          Text(
+                            'Pinch to Zoom',
+                            style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_evidenceImageBytes != null)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: const [
+                            Icon(Icons.verified_rounded, color: Color(0xFF4ADE80), size: 13),
+                            SizedBox(width: 4),
+                            Text(
+                              'Citizen Evidence • Authentic Photo',
+                              style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ],
+          const SizedBox(height: 12),
 
           _detailRow('Category', category),
           _detailRow('Location', location),
@@ -3807,6 +4526,1332 @@ class _OfficerComplaintDetailScreenState
           ),
         ],
       ),
+    );
+  }
+
+  void _openImageViewer(BuildContext context, String imageUrl, {Uint8List? imageBytes}) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black.withValues(alpha: 0.95),
+        insetPadding: const EdgeInsets.all(8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Stack(
+            children: [
+              Center(
+                child: InteractiveViewer(
+                  panEnabled: true,
+                  minScale: 0.5,
+                  maxScale: 4.5,
+                  child: imageBytes != null
+                      ? Image.memory(
+                          imageBytes,
+                          fit: BoxFit.contain,
+                        )
+                      : Image.network(
+                          imageUrl,
+                          fit: BoxFit.contain,
+                          loadingBuilder: (context, child, progress) {
+                            if (progress == null) return child;
+                            return const Center(child: CircularProgressIndicator(color: Colors.white70));
+                          },
+                          errorBuilder: (_, _, _) => const Icon(
+                            Icons.broken_image_rounded,
+                            size: 64,
+                            color: Colors.white60,
+                          ),
+                        ),
+                ),
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: CircleAvatar(
+                  backgroundColor: Colors.black.withValues(alpha: 0.6),
+                  child: IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+              ),
+              Positioned(
+                bottom: 14,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      'Pinch to zoom • Drag to inspect evidence',
+                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBenchmarkReviewCard() {
+    final ai = _detail?['ai_analysis'] as Map<String, dynamic>? ?? {};
+    final citizenCat = _detail?['category'] ?? 'Not specified';
+    final aiCat = ai['detected_category'] ?? 'Other Civic Issue';
+    final confVal = (ai['ai_confidence'] as num?)?.toDouble();
+    final confText = (confVal != null && confVal >= 0.0 && confVal <= 1.0)
+        ? '${(confVal * 100).toStringAsFixed(1)}%'
+        : 'Not available / Ambiguous';
+    final reviewReason = ai['ai_reason'] ?? 'Pending Municipal Review';
+    final reviewStatus = _reviewTicket?['status'] ??
+        (_detail?['existing_label']?['is_labeled'] == true ? 'RESOLVED' : 'PENDING');
+    final reviewId = _detail?['review_id'] ?? '—';
+    final reviewerId = _reviewTicket?['reviewer_id'];
+
+    Color statusBadgeColor = opMedAmber;
+    if (reviewStatus == 'RESOLVED') statusBadgeColor = opBrandGreen;
+    if (reviewStatus == 'REJECTED') statusBadgeColor = opHighRed;
+    if (reviewStatus == 'ESCALATED') statusBadgeColor = opFlagSaffron;
+    if (reviewStatus == 'IN_REVIEW' || reviewStatus == 'ASSIGNED') statusBadgeColor = opActiveBlue;
+
+    return OperationalCard(
+      lightTheme: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'BENCHMARK REVIEW & AI GOVERNANCE',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.0,
+                  color: opSlateText,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: statusBadgeColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: statusBadgeColor.withValues(alpha: 0.40)),
+                ),
+                child: Text(
+                  reviewStatus.toString(),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: statusBadgeColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Side-by-side comparison box
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: opSurfaceElevated,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: opBorder),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'CITIZEN REPORTED',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: opSlateText,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            citizenCat,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: opDarkText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(width: 1, height: 40, color: opBorder),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'AI PREDICTED (YOLO)',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: opForestGreen,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            aiCat,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: opForestGreen,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 18, color: opBorder),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'AI Confidence: $confText',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: opSlateText,
+                      ),
+                    ),
+                    Text(
+                      'Decision: ${ai['ai_decision'] ?? 'VALIDATED'}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: opDarkText,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          _detailRow('Review Reason', reviewReason),
+          _detailRow('Review Ticket ID', reviewId),
+          if (reviewerId != null) _detailRow('Reviewer ID', reviewerId.toString()),
+
+          // Claim Ticket CTA if unassigned and not terminal
+          if (reviewStatus != 'RESOLVED' &&
+              reviewStatus != 'REJECTED' &&
+              reviewerId == null &&
+              reviewId != '—') ...[
+            const SizedBox(height: 10),
+            CivicButton(
+              text: 'Claim Review Ticket',
+              icon: Icons.assignment_ind_rounded,
+              size: CivicButtonSize.small,
+              fullWidth: true,
+              isLoading: _actionLoading,
+              onPressed: _claimTicket,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOfficerReviewActionsCard() {
+    final reviewStatus = _reviewTicket?['status'] ??
+        (_detail?['existing_label']?['is_labeled'] == true ? 'RESOLVED' : 'PENDING');
+    final isTerminal = reviewStatus == 'RESOLVED' || reviewStatus == 'REJECTED';
+
+    return OperationalCard(
+      lightTheme: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'OFFICER DECISION ACTIONS',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.0,
+                  color: opSlateText,
+                ),
+              ),
+              if (isTerminal)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: opBrandGreen.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'DECISION RECORDED',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w800,
+                      color: opBrandGreen,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Ground-truth review workflow for uncertain AI predictions & complaint resolution.',
+            style: TextStyle(fontSize: 11, color: opSlateText),
+          ),
+          const SizedBox(height: 14),
+
+          // 1. Confirm Detection
+          CivicButton(
+            text: 'Confirm Detection',
+            icon: Icons.check_circle_outline_rounded,
+            variant: CivicButtonVariant.primary,
+            size: CivicButtonSize.medium,
+            fullWidth: true,
+            isLoading: _actionLoading,
+            onPressed: isTerminal ? null : _showConfirmDetectionDialog,
+          ),
+          const SizedBox(height: 8),
+
+          // 2. Correct Category
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF9333EA),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+            label: const Center(
+              child: Text(
+                'Correct Category',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+            ),
+            onPressed: isTerminal ? null : _showCorrectCategoryDialog,
+          ),
+          const SizedBox(height: 8),
+
+          // Row with Reject and Uncertain / On-Site Survey
+          Row(
+            children: [
+              // 3. Reject False Positive
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFDC2626),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.cancel_outlined, size: 16),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Reject FP',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                  ),
+                  onPressed: isTerminal ? null : _showRejectFalsePositiveDialog,
+                ),
+              ),
+              const SizedBox(width: 8),
+              // 4. Uncertain / On-Site Survey
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD97706),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.help_outline_rounded, size: 16),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'On-Site Survey',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                  ),
+                  onPressed: isTerminal ? null : _showUncertainSurveyDialog,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // Department & Officer Assignment
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: opForestGreen,
+              side: const BorderSide(color: opForestGreen),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
+            label: const Center(
+              child: Text(
+                'Assign Department / Officer',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+              ),
+            ),
+            onPressed: _showAssignDepartmentDialog,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _claimTicket() async {
+    final revId = _detail?['review_id'] as String?;
+    if (revId == null || revId == '—') return;
+    setState(() => _actionLoading = true);
+    try {
+      final res = await ApiService.claimReview(revId);
+      if (!mounted) return;
+      setState(() => _reviewTicket = res);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Review ticket claimed. Assigned to your account.'),
+          backgroundColor: opBrandGreen,
+        ),
+      );
+      await _fetchDetail();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not claim review: $e'),
+          backgroundColor: opHighRed,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionLoading = false);
+    }
+  }
+
+  Future<void> _showConfirmDetectionDialog() async {
+    final revId = _detail?['review_id'] as String?;
+    if (revId == null || revId == '—') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No active AI review ticket found for this complaint.'),
+          backgroundColor: opHighRed,
+        ),
+      );
+      return;
+    }
+
+    final ai = _detail?['ai_analysis'] as Map<String, dynamic>? ?? {};
+    final resolvedCat = ai['detected_category'] ?? _detail?['category'] ?? 'Pothole / Road Damage';
+    String selectedSeverity = ai['ai_severity'] ?? 'Medium';
+    String selectedPriority = 'Medium';
+    bool humanReviewRequired = true;
+    final notesController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: opSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: opBorder),
+          ),
+          title: Row(
+            children: const [
+              Icon(Icons.check_circle_outline_rounded, color: opBrandGreen),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Confirm AI Detection',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    color: opForestGreen,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: opBrandGreen.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: opBrandGreen.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.verified_rounded, size: 16, color: opBrandGreen),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Confirmed Category: $resolvedCat',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12.5,
+                            color: opForestGreen,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Verified Severity:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 4),
+                DropdownButtonFormField<String>(
+                  value: selectedSeverity,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: const ['Low', 'Medium', 'High']
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedSeverity = v ?? 'Medium'),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Verified Priority:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 4),
+                DropdownButtonFormField<String>(
+                  value: selectedPriority,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: const ['Low', 'Medium', 'High']
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedPriority = v ?? 'Medium'),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Checkbox(
+                      value: humanReviewRequired,
+                      activeColor: opForestGreen,
+                      onChanged: (v) => setDlgState(() => humanReviewRequired = v ?? true),
+                    ),
+                    const Expanded(
+                      child: Text(
+                        'Human review was necessary for this defect',
+                        style: TextStyle(fontSize: 12, color: opDarkText),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: notesController,
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    hintText: 'Reviewer rationale / observations (optional)...',
+                    hintStyle: const TextStyle(fontSize: 11.5, color: opSlateText),
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: opSlateText)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: opBrandGreen,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Confirm & Validate'),
+              onPressed: () async {
+                Navigator.of(dlgCtx).pop();
+                setState(() => _actionLoading = true);
+                try {
+                  final notes = notesController.text.trim();
+                  await ApiService.resolveReview(
+                    reviewId: revId,
+                    isValid: true,
+                    finalDecision: 'CONFIRMED',
+                    finalCategory: resolvedCat,
+                    finalSeverity: selectedSeverity,
+                    finalPriority: selectedPriority,
+                    humanReviewRequired: humanReviewRequired,
+                    outcome: 'Confirmed by Municipal Review',
+                    notes: notes.isNotEmpty ? notes : 'Detection confirmed by municipal officer',
+                  );
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('AI Detection confirmed! Complaint status updated to Submitted.'),
+                      backgroundColor: opBrandGreen,
+                    ),
+                  );
+                  await _fetchDetail();
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to confirm detection: $e'),
+                      backgroundColor: opHighRed,
+                    ),
+                  );
+                } finally {
+                  if (mounted) setState(() => _actionLoading = false);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showCorrectCategoryDialog() async {
+    final revId = _detail?['review_id'] as String?;
+    if (revId == null || revId == '—') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No active AI review ticket found for this complaint.'),
+          backgroundColor: opHighRed,
+        ),
+      );
+      return;
+    }
+
+    final rawInitialCat = _detail?['category'] as String?;
+    final initialCat = toCanonicalOfficerCategory(rawInitialCat);
+    String selectedCategory = kOfficerCanonicalCategories.contains(initialCat)
+        ? initialCat
+        : kOfficerCanonicalCategories.first;
+    String selectedSeverity = _detail?['ai_analysis']?['ai_severity'] ?? 'Medium';
+    String selectedPriority = 'Medium';
+    final notesController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: opSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: opBorder),
+          ),
+          title: Row(
+            children: const [
+              Icon(Icons.swap_horiz_rounded, color: Color(0xFF9333EA)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Correct Civic Category',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    color: opForestGreen,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Select Canonical Civic Category:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: selectedCategory,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: kOfficerCanonicalCategories
+                      .map((c) => DropdownMenuItem(
+                            value: c,
+                            child: Text(c, style: const TextStyle(fontSize: 12.5)),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedCategory = v ?? kOfficerCanonicalCategories.first),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Severity:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 4),
+                DropdownButtonFormField<String>(
+                  value: selectedSeverity,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: const ['Low', 'Medium', 'High']
+                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedSeverity = v ?? 'Medium'),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Priority:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 4),
+                DropdownButtonFormField<String>(
+                  value: selectedPriority,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: const ['Low', 'Medium', 'High']
+                      .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedPriority = v ?? 'Medium'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesController,
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    hintText: 'Reason for category adjustment (optional)...',
+                    hintStyle: const TextStyle(fontSize: 11.5, color: opSlateText),
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: opSlateText)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF9333EA),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Apply Correction'),
+              onPressed: () async {
+                Navigator.of(dlgCtx).pop();
+                setState(() => _actionLoading = true);
+                try {
+                  final notes = notesController.text.trim();
+                  final canonicalCategory = toCanonicalOfficerCategory(selectedCategory);
+                  await ApiService.resolveReview(
+                    reviewId: revId,
+                    isValid: true,
+                    finalDecision: 'CATEGORY_CORRECTED',
+                    finalCategory: canonicalCategory,
+                    finalSeverity: selectedSeverity,
+                    finalPriority: selectedPriority,
+                    humanReviewRequired: true,
+                    outcome: 'Category corrected by Municipality',
+                    notes: notes.isNotEmpty ? notes : 'Category corrected to $canonicalCategory',
+                  );
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Category corrected to "$canonicalCategory" successfully.'),
+                      backgroundColor: opBrandGreen,
+                    ),
+                  );
+                  await _fetchDetail();
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to correct category: $e'),
+                      backgroundColor: opHighRed,
+                    ),
+                  );
+                } finally {
+                  if (mounted) setState(() => _actionLoading = false);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showRejectFalsePositiveDialog() async {
+    final revId = _detail?['review_id'] as String?;
+    if (revId == null || revId == '—') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No active AI review ticket found for this complaint.'),
+          backgroundColor: opHighRed,
+        ),
+      );
+      return;
+    }
+
+    String selectedReason = kOfficerRejectionReasons.first;
+    final notesController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: opSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: opBorder),
+          ),
+          title: Row(
+            children: const [
+              Icon(Icons.cancel_outlined, color: opHighRed),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Reject False Positive',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    color: opHighRed,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: opHighRed.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: opHighRed.withValues(alpha: 0.25)),
+                  ),
+                  child: const Text(
+                    'Complaint status will transition to Rejected. The citizen photo and complaint record remain safely preserved for municipal audit.',
+                    style: TextStyle(fontSize: 11.5, color: opDarkText, height: 1.3),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Required Rejection Reason:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: selectedReason,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: kOfficerRejectionReasons
+                      .map((r) => DropdownMenuItem(
+                            value: r,
+                            child: Text(r, style: const TextStyle(fontSize: 12)),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedReason = v ?? kOfficerRejectionReasons.first),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Audit Notes:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: notesController,
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    hintText: 'Provide detailed justification for rejecting this report...',
+                    hintStyle: const TextStyle(fontSize: 11.5, color: opSlateText),
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: opSlateText)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: opHighRed,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Reject Complaint'),
+              onPressed: () async {
+                Navigator.of(dlgCtx).pop();
+                setState(() => _actionLoading = true);
+                try {
+                  final notes = notesController.text.trim();
+                  await ApiService.resolveReview(
+                    reviewId: revId,
+                    isValid: false,
+                    finalDecision: 'INVALID',
+                    reason: selectedReason,
+                    notes: notes.isNotEmpty ? notes : selectedReason,
+                    outcome: 'Rejected as False Positive / Non-Defect',
+                  );
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Complaint marked as False Positive / Invalid. Record preserved.'),
+                      backgroundColor: opBrandGreen,
+                    ),
+                  );
+                  await _fetchDetail();
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to reject complaint: $e'),
+                      backgroundColor: opHighRed,
+                    ),
+                  );
+                } finally {
+                  if (mounted) setState(() => _actionLoading = false);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showUncertainSurveyDialog() async {
+    final revId = _detail?['review_id'] as String?;
+    if (revId == null || revId == '—') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No active AI review ticket found for this complaint.'),
+          backgroundColor: opHighRed,
+        ),
+      );
+      return;
+    }
+
+    String selectedReason = kOfficerSurveyReasons.first;
+    final notesController = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: opSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: opBorder),
+          ),
+          title: Row(
+            children: const [
+              Icon(Icons.help_outline_rounded, color: Color(0xFFD97706)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Mark Uncertain / On-Site Survey',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    color: opForestGreen,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD97706).withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFD97706).withValues(alpha: 0.25)),
+                  ),
+                  child: const Text(
+                    'Ticket will be marked ESCALATED for physical survey inspection. Complaint status remains Pending until survey verification.',
+                    style: TextStyle(fontSize: 11.5, color: opDarkText, height: 1.3),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Survey Reason:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: selectedReason,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                  items: kOfficerSurveyReasons
+                      .map((r) => DropdownMenuItem(
+                            value: r,
+                            child: Text(r, style: const TextStyle(fontSize: 12)),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setDlgState(() => selectedReason = v ?? kOfficerSurveyReasons.first),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Field Inspection Notes:',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opSlateText),
+                ),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: notesController,
+                  maxLines: 2,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: InputDecoration(
+                    hintText: 'Specify instructions for physical site survey...',
+                    hintStyle: const TextStyle(fontSize: 11.5, color: opSlateText),
+                    filled: true,
+                    fillColor: opSurfaceElevated,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: const BorderSide(color: opBorder),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dlgCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: opSlateText)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD97706),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Dispatch On-Site Survey'),
+              onPressed: () async {
+                Navigator.of(dlgCtx).pop();
+                setState(() => _actionLoading = true);
+                try {
+                  final notes = notesController.text.trim();
+                  await ApiService.escalateReview(
+                    reviewId: revId,
+                    reason: 'On-Site Survey Required: $selectedReason',
+                    notes: notes.isNotEmpty ? notes : 'Flagged for municipal physical on-site survey inspection',
+                  );
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Ticket flagged for On-Site Survey. Complaint remains Pending.'),
+                      backgroundColor: opBrandGreen,
+                    ),
+                  );
+                  await _fetchDetail();
+                } catch (e) {
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Failed to flag for on-site survey: $e'),
+                      backgroundColor: opHighRed,
+                    ),
+                  );
+                } finally {
+                  if (mounted) setState(() => _actionLoading = false);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAssignDepartmentDialog() async {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: opSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (modalCtx) {
+        String? selectedDepartmentId;
+        String? selectedOfficerId;
+        bool loading = true;
+        bool assigning = false;
+        String? errorMsg;
+        List<Map<String, dynamic>> departments = [];
+        List<Map<String, dynamic>> officers = [];
+
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (loading) {
+              Future.wait([
+                ApiService.getDepartments(),
+                ApiService.getOfficers(),
+              ]).then((results) {
+                setModalState(() {
+                  departments = results[0];
+                  officers = results[1];
+                  loading = false;
+                });
+              }).catchError((err) {
+                setModalState(() {
+                  errorMsg = err.toString().replaceFirst('Exception: ', '');
+                  loading = false;
+                });
+              });
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Assign Complaint ${widget.complaintId}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: opForestGreen,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: opSlateText),
+                        onPressed: () => Navigator.of(modalCtx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Delegate resolution to municipal department and field officer.',
+                    style: TextStyle(fontSize: 12, color: opSlateText),
+                  ),
+                  const SizedBox(height: 16),
+                  if (loading)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: CircularProgressIndicator(color: opForestGreen),
+                      ),
+                    )
+                  else if (errorMsg != null)
+                    Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Text(errorMsg!, style: const TextStyle(color: opHighRed)),
+                    )
+                  else ...[
+                    const Text('Department:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: selectedDepartmentId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: opSurfaceElevated,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: opBorder),
+                        ),
+                      ),
+                      hint: const Text('Select Municipal Department'),
+                      items: departments.map((d) {
+                        return DropdownMenuItem<String>(
+                          value: d['id']?.toString(),
+                          child: Text(d['name']?.toString() ?? 'Department'),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        setModalState(() {
+                          selectedDepartmentId = val;
+                          selectedOfficerId = null;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Field Officer:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    DropdownButtonFormField<String>(
+                      value: selectedOfficerId,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                        filled: true,
+                        fillColor: opSurfaceElevated,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: opBorder),
+                        ),
+                      ),
+                      hint: const Text('Select Field Officer (Optional)'),
+                      items: officers
+                          .where((o) => selectedDepartmentId == null || o['department_id'] == selectedDepartmentId)
+                          .map((o) {
+                        return DropdownMenuItem<String>(
+                          value: o['id']?.toString(),
+                          child: Text('${o['name']} (${o['role'] ?? 'Officer'})'),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        setModalState(() {
+                          selectedOfficerId = val;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 20),
+                    CivicButton(
+                      text: 'Confirm Assignment',
+                      isLoading: assigning,
+                      fullWidth: true,
+                      onPressed: (selectedDepartmentId == null && selectedOfficerId == null) || assigning
+                          ? null
+                          : () async {
+                              setModalState(() => assigning = true);
+                              try {
+                                await ApiService.assignComplaint(
+                                  complaintId: widget.complaintId,
+                                  departmentId: selectedDepartmentId,
+                                  officerId: selectedOfficerId,
+                                );
+                                if (!mounted) return;
+                                Navigator.of(modalCtx).pop();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Complaint successfully assigned.'),
+                                    backgroundColor: opBrandGreen,
+                                  ),
+                                );
+                                await _fetchDetail();
+                              } catch (err) {
+                                setModalState(() {
+                                  errorMsg = err.toString().replaceFirst('Exception: ', '');
+                                  assigning = false;
+                                });
+                              }
+                            },
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

@@ -21,5 +21,8 @@
 /scratch_*.json
 /officer_dashboard_preview.html
 /civicfix_candidate2_yolov8n_best.pt
+.vscode/
+**/backend/data/complaint_images/
+civicfix_app/.vscode/
 
 

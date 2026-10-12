@@ -431,15 +431,19 @@ class _MlVerificationScreenState extends State<MlVerificationScreen> {
               ),
             ),
             const SizedBox(height: 14),
-          ] else if (widget.imageUrl != null && widget.imageUrl!.isNotEmpty) ...[
+          ] else ...[
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
               child: SizedBox(
                 height: 180,
                 width: double.infinity,
                 child: Image.network(
-                  widget.imageUrl!,
-                  fit: BoxFit.cover,
+                  (widget.imageUrl != null && widget.imageUrl!.isNotEmpty)
+                      ? (widget.imageUrl!.startsWith('http')
+                          ? widget.imageUrl!
+                          : (widget.imageUrl!.startsWith('/') ? '$baseUrl${widget.imageUrl}' : '$baseUrl/${widget.imageUrl}'))
+                      : '$baseUrl/complaints/${widget.complaintId}/image',
+                  fit: BoxFit.contain,
                   errorBuilder: (_, _, _) => _buildImagePlaceholder(isDark),
                 ),
               ),
@@ -461,10 +465,48 @@ class _MlVerificationScreenState extends State<MlVerificationScreen> {
 
   Widget _buildImagePlaceholder(bool isDark) {
     return Container(
-      height: 120,
-      color: isDark ? const Color(0xFF162536) : const Color(0xFFEFF2EE),
-      child: Center(
-        child: Icon(Icons.image_outlined, size: 36, color: Colors.grey.shade500),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFFDE68A),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.image_not_supported_outlined,
+            size: 24,
+            color: isDark ? Colors.amber.shade300 : const Color(0xFFD97706),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Original citizen image unavailable',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white : const Color(0xFF92400E),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Evidence Integrity: Unrelated images are not displayed.',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: isDark ? Colors.grey.shade400 : const Color(0xFF78350F),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
