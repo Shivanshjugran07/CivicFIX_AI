@@ -102,7 +102,17 @@ def _candidate1_confidence(r: Any) -> Optional[float]:
     return float(confidence) if confidence is not None else None
 
 
-def _serialize_review(r: Any) -> Dict[str, Any]:
+def _build_image_url(image_storage_path: Optional[str]) -> Optional[str]:
+    if not image_storage_path:
+        return None
+    if image_storage_path.startswith("http"):
+        return image_storage_path
+    if main.SUPABASE_URL:
+        return f"{main.SUPABASE_URL}/storage/v1/object/public/{main.SUPABASE_STORAGE_BUCKET}/{image_storage_path}"
+    return None
+
+
+def _serialize_review(r: Any, complaint: Optional[Any] = None) -> Dict[str, Any]:
     citizen_desc = None
     if getattr(r, "audit_metadata", None):
         try:
@@ -111,6 +121,24 @@ def _serialize_review(r: Any) -> Dict[str, Any]:
                 citizen_desc = meta.get("user_description")
         except Exception:
             pass
+
+    complaint_data = None
+    image_url = None
+    if complaint:
+        image_url = _build_image_url(complaint.image_storage_path)
+        complaint_data = {
+            "id": complaint.id,
+            "category": complaint.category,
+            "severity": complaint.severity,
+            "status": complaint.status,
+            "location": complaint.location,
+            "latitude": complaint.latitude,
+            "longitude": complaint.longitude,
+            "road_damage_score": complaint.road_damage_score or 0,
+            "reported_at": complaint.reported_at.isoformat() if complaint.reported_at else None,
+            "image_storage_path": complaint.image_storage_path,
+            "image_url": image_url,
+        }
 
     return {
         "id": r.id,
@@ -136,6 +164,13 @@ def _serialize_review(r: Any) -> Dict[str, Any]:
         "notes": r.notes,
         "outcome": r.outcome,
         "citizen_description": citizen_desc,
+        # Real enriched complaint context fields
+        "image_url": image_url,
+        "location": complaint.location if complaint else None,
+        "complaint_category": complaint.category if complaint else None,
+        "complaint_status": complaint.status if complaint else None,
+        "reported_at": complaint.reported_at.isoformat() if (complaint and complaint.reported_at) else None,
+        "complaint": complaint_data,
     }
 
 
@@ -149,7 +184,7 @@ def list_reviews(
     current_user: Any = Depends(require_reviewer_user),
     db: Session = Depends(main.get_db),
 ):
-    from main import ComplaintAIReviewDB
+    from main import ComplaintAIReviewDB, ComplaintDB
     query = db.query(ComplaintAIReviewDB)
     if status:
         query = query.filter(ComplaintAIReviewDB.status == status)
@@ -158,11 +193,16 @@ def list_reviews(
     total = query.count()
     # Deterministic sorting on created_at DESC, id DESC
     items = query.order_by(ComplaintAIReviewDB.created_at.desc(), ComplaintAIReviewDB.id.desc()).offset(offset).limit(limit).all()
+
+    complaint_ids = [r.complaint_id for r in items if r.complaint_id]
+    complaints = db.query(ComplaintDB).filter(ComplaintDB.id.in_(complaint_ids)).all() if complaint_ids else []
+    complaint_map = {c.id: c for c in complaints}
+
     return {
         "total": total,
         "limit": limit,
         "offset": offset,
-        "reviews": [_serialize_review(r) for r in items],
+        "reviews": [_serialize_review(r, complaint=complaint_map.get(r.complaint_id)) for r in items],
     }
 
 
@@ -689,7 +729,7 @@ def get_review(
     current_user: Any = Depends(require_reviewer_user),
     db: Session = Depends(main.get_db),
 ):
-    from main import ComplaintAIReviewDB
+    from main import ComplaintAIReviewDB, ComplaintDB
     if review_id in {"mobile-label"}:
         raise HTTPException(
             status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
@@ -699,7 +739,8 @@ def get_review(
     r = db.query(ComplaintAIReviewDB).filter(ComplaintAIReviewDB.id == review_id).first()
     if not r:
         raise HTTPException(status_code=404, detail=f"Review ticket '{review_id}' not found")
-    return _serialize_review(r)
+    complaint = db.query(ComplaintDB).filter(ComplaintDB.id == r.complaint_id).first()
+    return _serialize_review(r, complaint=complaint)
 
 
 @review_router.post("/{review_id}/claim")
@@ -709,9 +750,11 @@ def claim_review_endpoint(
     db: Session = Depends(main.get_db),
 ):
     from ai.review_service import claim_review
+    from main import ComplaintDB
     try:
         updated = claim_review(db, review_id, current_user)
-        return _serialize_review(updated)
+        complaint = db.query(ComplaintDB).filter(ComplaintDB.id == updated.complaint_id).first()
+        return _serialize_review(updated, complaint=complaint)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -724,6 +767,7 @@ def resolve_review_endpoint(
     db: Session = Depends(main.get_db),
 ):
     from ai.review_service import resolve_review
+    from main import ComplaintDB
     try:
         updated = resolve_review(
             db=db,
@@ -741,7 +785,8 @@ def resolve_review_endpoint(
             final_priority=payload.final_priority,
             human_review_required=payload.human_review_required,
         )
-        return _serialize_review(updated)
+        complaint = db.query(ComplaintDB).filter(ComplaintDB.id == updated.complaint_id).first()
+        return _serialize_review(updated, complaint=complaint)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -754,6 +799,7 @@ def escalate_review_endpoint(
     db: Session = Depends(main.get_db),
 ):
     from ai.review_service import escalate_review
+    from main import ComplaintDB
     try:
         updated = escalate_review(
             db=db,
@@ -762,7 +808,8 @@ def escalate_review_endpoint(
             reason=payload.reason,
             notes=payload.notes,
         )
-        return _serialize_review(updated)
+        complaint = db.query(ComplaintDB).filter(ComplaintDB.id == updated.complaint_id).first()
+        return _serialize_review(updated, complaint=complaint)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -775,6 +822,7 @@ def adjudicate_review_endpoint(
     db: Session = Depends(main.get_db),
 ):
     from ai.review_service import adjudicate_review
+    from main import ComplaintDB
     if getattr(current_user, "role", None) != "admin":
         raise HTTPException(status_code=403, detail="Only an administrator can perform multi-annotator adjudication.")
     try:
@@ -790,7 +838,8 @@ def adjudicate_review_endpoint(
             updated.final_priority = payload.final_priority
             db.commit()
             db.refresh(updated)
-        return _serialize_review(updated)
+        complaint = db.query(ComplaintDB).filter(ComplaintDB.id == updated.complaint_id).first()
+        return _serialize_review(updated, complaint=complaint)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 

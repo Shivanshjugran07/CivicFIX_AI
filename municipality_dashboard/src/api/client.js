@@ -213,6 +213,10 @@ export async function exportMlDataset() {
   return apiFetch('/reviews/export/ml-dataset');
 }
 
+export async function fetchComplaintReviewInfo(complaintId) {
+  return apiFetch(`/reviews/complaint/${encodeURIComponent(complaintId)}`);
+}
+
 // ---------------- Existing Complaints & Municipal Endpoints ----------------
 export async function fetchComplaints() {
   return apiFetch('/complaints');

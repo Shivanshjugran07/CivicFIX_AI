@@ -1054,6 +1054,98 @@ class ApiService {
     }
   }
 
+  // Phase 2: Duplicate check and complaint submission test overrides
+  static Future<Map<String, dynamic>> Function({
+    required XFile imageFile,
+    required String category,
+    required double latitude,
+    required double longitude,
+    Uint8List? preOptimizedBytes,
+  })? checkNearbyDuplicateOverride;
+
+  static Future<Map<String, dynamic>> Function({
+    required XFile imageFile,
+    required String category,
+    String? severity,
+    int? roadDamageScore,
+    required double latitude,
+    required double longitude,
+    required String location,
+    String? userDescription,
+    Uint8List? preOptimizedBytes,
+    bool confirmDifferentIssue,
+  })? checkAndCreateComplaintOverride;
+
+  /// Phase 2: Pre-submission check for nearby duplicate or recurring complaints.
+  /// Inspects perceptual hash, GPS distance, and category matching.
+  static Future<Map<String, dynamic>> checkNearbyDuplicate({
+    required XFile imageFile,
+    required String category,
+    required double latitude,
+    required double longitude,
+    Uint8List? preOptimizedBytes,
+  }) async {
+    if (checkNearbyDuplicateOverride != null) {
+      return await checkNearbyDuplicateOverride!(
+        imageFile: imageFile,
+        category: category,
+        latitude: latitude,
+        longitude: longitude,
+        preOptimizedBytes: preOptimizedBytes,
+      );
+    }
+
+    final uri = Uri.parse('$baseUrl/complaints/check-duplicate');
+    final request = http.MultipartRequest('POST', uri);
+    if (authToken != null) {
+      request.headers['Authorization'] = 'Bearer $authToken';
+    }
+    final bytes = preOptimizedBytes ?? await optimizeImageBytes(imageFile);
+    request.files.add(
+      http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
+    );
+    request.fields['category'] = category;
+    request.fields['latitude'] = latitude.toString();
+    request.fields['longitude'] = longitude.toString();
+
+    debugPrint(
+      '[ApiService][duplicate_check] POST /complaints/check-duplicate — '
+      'category=$category, lat=$latitude, lon=$longitude',
+    );
+
+    late final http.StreamedResponse streamedResponse;
+    try {
+      streamedResponse = await request.send().timeout(defaultTimeout);
+    } on TimeoutException {
+      debugPrint('[ApiService][duplicate_check] TIMEOUT after $defaultTimeout');
+      rethrow;
+    } catch (e) {
+      debugPrint('[ApiService][duplicate_check] Exception: $e');
+      rethrow;
+    }
+
+    final response = await http.Response.fromStream(streamedResponse);
+    if (response.statusCode != 200) {
+      String detail = 'status ${response.statusCode}';
+      try {
+        final data = jsonDecode(response.body);
+        if (data is Map<String, dynamic> && data['detail'] != null) {
+          detail = data['detail'].toString();
+        }
+      } catch (_) {}
+      throw ComplaintSubmissionException('Duplicate check failed: $detail');
+    }
+
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } on FormatException catch (e) {
+      debugPrint('[ApiService][duplicate_check] JSON parse error: $e');
+      throw ComplaintSubmissionException(
+        'The server sent an unreadable response during duplicate check.',
+      );
+    }
+  }
+
   // NOTE: no explicit timeout existed here before — this call does its own
   // network work (OSRM road check, Supabase image upload, DB commit), so a
   // generous but bounded timeout is added rather than leaving it unbounded.
@@ -1069,7 +1161,22 @@ class ApiService {
     required String location,
     String? userDescription,
     Uint8List? preOptimizedBytes,
+    bool confirmDifferentIssue = false,
   }) async {
+    if (checkAndCreateComplaintOverride != null) {
+      return await checkAndCreateComplaintOverride!(
+        imageFile: imageFile,
+        category: category,
+        severity: severity,
+        roadDamageScore: roadDamageScore,
+        latitude: latitude,
+        longitude: longitude,
+        location: location,
+        userDescription: userDescription,
+        preOptimizedBytes: preOptimizedBytes,
+        confirmDifferentIssue: confirmDifferentIssue,
+      );
+    }
     final uri = Uri.parse('$baseUrl/complaints/check-and-create');
     final request = http.MultipartRequest('POST', uri);
     if (authToken != null) {
@@ -1087,6 +1194,9 @@ class ApiService {
     request.fields['location'] = location;
     if (userDescription != null && userDescription.trim().isNotEmpty) {
       request.fields['user_description'] = userDescription.trim();
+    }
+    if (confirmDifferentIssue) {
+      request.fields['confirm_different_issue'] = 'true';
     }
 
     debugPrint(

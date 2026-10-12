@@ -212,6 +212,7 @@ class _ComplaintDraft {
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
+  final bool isNeedsReview;
 
   const _ComplaintDraft({
     required this.category,
@@ -225,6 +226,7 @@ class _ComplaintDraft {
     this.severity,
     this.confidence,
     this.roadDamageScore,
+    this.isNeedsReview = false,
   });
 }
 
@@ -1196,6 +1198,7 @@ class _LocationStepScreen extends StatefulWidget {
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
+  final bool isNeedsReview;
 
   const _LocationStepScreen({
     required this.category,
@@ -1203,6 +1206,7 @@ class _LocationStepScreen extends StatefulWidget {
     this.severity,
     this.confidence,
     this.roadDamageScore,
+    this.isNeedsReview = false,
   });
 
   @override
@@ -1350,6 +1354,7 @@ class _LocationStepScreenState extends State<_LocationStepScreen> with WidgetsBi
           severity: widget.severity,
           confidence: widget.confidence,
           roadDamageScore: widget.roadDamageScore,
+          isNeedsReview: widget.isNeedsReview,
         ),
       ),
     );
@@ -1646,6 +1651,7 @@ class _ExactLocationStepScreen extends StatefulWidget {
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
+  final bool isNeedsReview;
 
   const _ExactLocationStepScreen({
     required this.category,
@@ -1656,6 +1662,7 @@ class _ExactLocationStepScreen extends StatefulWidget {
     this.severity,
     this.confidence,
     this.roadDamageScore,
+    this.isNeedsReview = false,
   });
 
   @override
@@ -1768,6 +1775,7 @@ class _ExactLocationStepScreenState extends State<_ExactLocationStepScreen> {
           severity: widget.severity,
           confidence: widget.confidence,
           roadDamageScore: widget.roadDamageScore,
+          isNeedsReview: widget.isNeedsReview,
         ),
       ),
     );
@@ -2230,6 +2238,7 @@ class _IssueTypeStepScreen extends StatefulWidget {
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
+  final bool isNeedsReview;
 
   const _IssueTypeStepScreen({
     required this.category,
@@ -2241,6 +2250,7 @@ class _IssueTypeStepScreen extends StatefulWidget {
     this.severity,
     this.confidence,
     this.roadDamageScore,
+    this.isNeedsReview = false,
   });
 
   @override
@@ -2270,6 +2280,7 @@ class _IssueTypeStepScreenState extends State<_IssueTypeStepScreen> {
           severity: widget.severity,
           confidence: widget.confidence,
           roadDamageScore: widget.roadDamageScore,
+          isNeedsReview: widget.isNeedsReview,
         ),
       ),
     );
@@ -2430,6 +2441,8 @@ class CategoryValidationResult {
   final String? decision;
   final bool canSubmit;
   final String validationStatus;
+
+  bool get isNeedsReview => validationStatus == 'NEEDS_REVIEW';
 
   const CategoryValidationResult({
     required this.isValid,
@@ -3093,6 +3106,7 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
           severity: _validationResult!.severity,
           confidence: _validationResult!.confidence,
           roadDamageScore: _validationResult!.roadDamageScore,
+          isNeedsReview: _validationResult!.isNeedsReview,
         ),
       ),
     );
@@ -4086,6 +4100,7 @@ class _DetailsStepScreen extends StatefulWidget {
   final String? severity;
   final double? confidence;
   final int? roadDamageScore;
+  final bool isNeedsReview;
 
   const _DetailsStepScreen({
     required this.category,
@@ -4098,6 +4113,7 @@ class _DetailsStepScreen extends StatefulWidget {
     this.severity,
     this.confidence,
     this.roadDamageScore,
+    this.isNeedsReview = false,
   });
 
   @override
@@ -4129,6 +4145,7 @@ class _DetailsStepScreenState extends State<_DetailsStepScreen> {
             severity: widget.severity,
             confidence: widget.confidence,
             roadDamageScore: widget.roadDamageScore,
+            isNeedsReview: widget.isNeedsReview,
           ),
         ),
       ),
@@ -4277,7 +4294,289 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
   bool _submitting = false;
   String? _error;
 
-  Future<void> _submit() async {
+  void _showDuplicateWarningModal(
+    Map<String, dynamic> existing, {
+    required bool isResolved,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bgColor = isDark ? AppDarkColors.surface : Colors.white;
+    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
+    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
+    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
+
+    final existingId = existing['id'] as String? ?? 'CFX-UNKNOWN';
+    final category = existing['category'] as String? ?? widget.draft.category.title;
+    final status = existing['status'] as String? ?? (isResolved ? 'Resolved' : 'Submitted');
+    final distNum = existing['distance_meters'] as num?;
+    final distanceText = distNum != null
+        ? (distNum < 1000 ? '${distNum.round()} m away' : '${(distNum / 1000).toStringAsFixed(1)} km away')
+        : 'Nearby';
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          key: const Key('duplicate_warning_sheet'),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x33000000),
+                blurRadius: 20,
+                offset: Offset(0, -4),
+              ),
+            ],
+          ),
+          padding: EdgeInsets.fromLTRB(
+            24,
+            16,
+            24,
+            MediaQuery.of(sheetContext).padding.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Drag handle
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white24 : Colors.black12,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+
+              // Header icon + title
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: (isResolved
+                              ? (isDark ? const Color(0xFF065F46) : const Color(0xFFDCFCE7))
+                              : (isDark ? const Color(0xFF78350F) : const Color(0xFFFEF3C7))),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      isResolved ? Icons.history_rounded : Icons.warning_amber_rounded,
+                      color: isResolved
+                          ? (isDark ? const Color(0xFF34D399) : const Color(0xFF16A34A))
+                          : (isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706)),
+                      size: 24,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isResolved ? 'Previously Resolved Issue Found' : 'Similar Issue Reported Nearby',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: titleColor,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          isResolved
+                              ? 'A matching civic issue was previously resolved at this location. You can view the resolved report or continue filing if the issue has recurred.'
+                              : 'A similar complaint has already been submitted near this location. You can track the existing report or submit this as a different issue.',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: subColor,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+
+              // Existing complaint details card
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: isDark ? AppDarkColors.surfaceElevated : const Color(0xFFF3F5F2),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: isDark ? AppDarkColors.border : const Color(0xFFE2E6E0),
+                    width: 1.2,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.tag_rounded, size: 16, color: subColor),
+                            const SizedBox(width: 4),
+                            Text(
+                              existingId,
+                              key: const Key('duplicate_complaint_id_text'),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                        // Status badge
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: isResolved
+                                ? const Color(0xFF16A34A).withValues(alpha: 0.15)
+                                : (status.toLowerCase().contains('progress')
+                                    ? const Color(0xFFF59E0B).withValues(alpha: 0.15)
+                                    : const Color(0xFF0284C7).withValues(alpha: 0.15)),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            status,
+                            key: const Key('duplicate_status_text'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: isResolved
+                                  ? (isDark ? const Color(0xFF34D399) : const Color(0xFF16A34A))
+                                  : (status.toLowerCase().contains('progress')
+                                      ? (isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706))
+                                      : (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7))),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.category_outlined, size: 15, color: subColor),
+                            const SizedBox(width: 6),
+                            Text(
+                              category,
+                              key: const Key('duplicate_category_text'),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: titleColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            Icon(Icons.near_me_outlined, size: 15, color: subColor),
+                            const SizedBox(width: 4),
+                            Text(
+                              distanceText,
+                              key: const Key('duplicate_distance_text'),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: subColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+
+              // Choice A: View / Track Existing Complaint
+              ElevatedButton.icon(
+                key: const Key('track_existing_complaint_button'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: brandPrimary,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  minimumSize: const Size.fromHeight(50),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                icon: const Icon(Icons.timeline_rounded, size: 18),
+                label: Text(
+                  isResolved ? 'View Previous Resolution' : 'View / Track Existing Complaint',
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onPressed: () {
+                  Navigator.of(sheetContext).pop();
+                  Navigator.of(context).push(
+                    slideFadeRoute(
+                      TimelineScreen(complaintId: existingId),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+
+              // Choice B: Continue as a Different Issue
+              OutlinedButton.icon(
+                key: const Key('continue_different_issue_button'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: titleColor,
+                  side: BorderSide(
+                    color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
+                    width: 1.4,
+                  ),
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                icon: Icon(
+                  isResolved ? Icons.add_circle_outline_rounded : Icons.arrow_forward_rounded,
+                  size: 17,
+                  color: titleColor,
+                ),
+                label: Text(
+                  isResolved ? 'Report as Recurring Issue' : 'Continue as a Different Issue',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: titleColor,
+                  ),
+                ),
+                onPressed: () {
+                  Navigator.of(sheetContext).pop();
+                  _submit(confirmDifferentIssue: true);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _submit({bool confirmDifferentIssue = false}) async {
     if (_submitting) return;
 
     setState(() {
@@ -4286,6 +4585,34 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
     });
 
     try {
+      if (!confirmDifferentIssue) {
+        // Pre-submission duplicate check
+        Map<String, dynamic>? dupCheck;
+        try {
+          dupCheck = await ApiService.checkNearbyDuplicate(
+            imageFile: widget.draft.imageFile,
+            category: widget.draft.category.title,
+            latitude: widget.draft.latitude,
+            longitude: widget.draft.longitude,
+          );
+        } catch (e) {
+          debugPrint('[ReviewStepScreen] Duplicate check non-fatal error: $e');
+        }
+
+        if (dupCheck != null &&
+            dupCheck['has_duplicate'] == true &&
+            dupCheck['existing_complaint'] != null) {
+          if (!mounted) return;
+          setState(() {
+            _submitting = false;
+          });
+          final existing = dupCheck['existing_complaint'] as Map<String, dynamic>;
+          final isResolved = dupCheck['is_resolved'] == true;
+          _showDuplicateWarningModal(existing, isResolved: isResolved);
+          return;
+        }
+      }
+
       final result = await ApiService.checkAndCreateComplaint(
         imageFile: widget.draft.imageFile,
         category: widget.draft.category.title,
@@ -4295,6 +4622,7 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
         longitude: widget.draft.longitude,
         location: widget.draft.location,
         userDescription: widget.draft.details,
+        confirmDifferentIssue: confirmDifferentIssue,
       );
 
       final complaint = result['complaint'] as Map<String, dynamic>?;
@@ -4500,17 +4828,25 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
-                                            Icons.verified_rounded,
+                                            widget.draft.isNeedsReview
+                                                ? Icons.schedule_rounded
+                                                : Icons.verified_rounded,
                                             size: 14,
-                                            color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                            color: widget.draft.isNeedsReview
+                                                ? const Color(0xFFD97706)
+                                                : (isDark ? AppDarkColors.success : kPrimaryGreen),
                                           ),
                                           const SizedBox(width: 4),
                                           Text(
-                                            'AI Verified',
+                                            widget.draft.isNeedsReview
+                                                ? 'Pending Review'
+                                                : 'AI Verified',
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w700,
-                                              color: isDark ? AppDarkColors.success : kPrimaryGreen,
+                                              color: widget.draft.isNeedsReview
+                                                  ? const Color(0xFFD97706)
+                                                  : (isDark ? AppDarkColors.success : kPrimaryGreen),
                                             ),
                                           ),
                                         ],
@@ -4558,7 +4894,9 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
                               'Road Damage',
                               '${widget.draft.roadDamageScore} / 100',
                             ),
-                          if (!hasSeverity && !hasConfidence)
+                          if (widget.draft.isNeedsReview)
+                            _reviewRow('AI Status', 'Pending Municipal Review')
+                          else if (!hasSeverity && !hasConfidence)
                             _reviewRow('AI Status', 'Verified for Processing'),
                         ]),
                         const SizedBox(height: 14),
@@ -4729,6 +5067,46 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
       ),
     );
   }
+}
+
+/// Phase 2: Helper for widget tests to construct and test ReviewStepScreen with custom drafts.
+@visibleForTesting
+Widget createReviewStepScreenForTesting({
+  required XFile imageFile,
+  required CivicCategory category,
+  String? severity,
+  int? roadDamageScore,
+  double latitude = 30.2899,
+  double longitude = 78.1067,
+  String location = 'Main Road',
+  NearbyRoad? road,
+  String issueType = 'Pothole',
+  String details = 'Test details',
+  double? confidence,
+  bool isNeedsReview = false,
+}) {
+  final draft = _ComplaintDraft(
+    category: category,
+    imageFile: imageFile,
+    latitude: latitude,
+    longitude: longitude,
+    location: location,
+    road: road ??
+        NearbyRoad(
+          name: 'Main Road',
+          roadType: 'road',
+          distanceMeters: 5.0,
+          latitude: latitude,
+          longitude: longitude,
+        ),
+    issueType: issueType,
+    details: details,
+    severity: severity,
+    confidence: confidence,
+    roadDamageScore: roadDamageScore,
+    isNeedsReview: isNeedsReview,
+  );
+  return _ReviewStepScreen(draft: draft);
 }
 
 // ============================================================

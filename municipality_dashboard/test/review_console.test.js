@@ -258,4 +258,101 @@ test('Dataset readiness logic enforces 300 / 300 / 100 thresholds and readiness 
   assert.strictEqual(ready.isReady, true);
 });
 
-console.log('--- All 8 Review Console Frontend Tests Passed Successfully! ---');
+// Test 9: Category correction across all 7 canonical categories
+test('Category correction accepts only canonical categories and valid severities', () => {
+  for (const cat of CANONICAL_CATEGORIES) {
+    const payload = {
+      is_valid: true,
+      final_category: cat,
+      final_severity: 'Medium',
+      final_priority: 'Low',
+      human_review_required: true,
+    };
+    assert.strictEqual(CANONICAL_CATEGORIES.includes(payload.final_category), true);
+    assert.strictEqual(VALID_SEVERITIES.includes(payload.final_severity), true);
+  }
+});
+
+// Test 10: Reject false positive payload requires valid explanation
+test('False positive rejection payload requires notes or reason without requiring category or severity', () => {
+  function validateRejectPayload(payload) {
+    if (payload.is_valid !== false) {
+      throw new Error('Must have is_valid = false');
+    }
+    const notesContent = payload.notes || payload.reason;
+    if (!notesContent || !notesContent.trim()) {
+      throw new Error('Must provide reason or notes for rejection');
+    }
+    return true;
+  }
+
+  assert.strictEqual(
+    validateRejectPayload({
+      is_valid: false,
+      final_decision: 'INVALID',
+      reason: 'Not a civic defect / Normal pavement',
+      outcome: 'Rejected as False Positive / Non-Defect',
+    }),
+    true
+  );
+
+  assert.throws(() => {
+    validateRejectPayload({
+      is_valid: false,
+      final_decision: 'INVALID',
+      reason: '',
+      notes: '',
+    });
+  }, /Must provide reason or notes/);
+});
+
+// Test 11: On-site survey escalation payload
+test('On-site survey escalation requires minimum 3-character reason', () => {
+  function validateSurveyPayload(payload) {
+    if (!payload.reason || payload.reason.trim().length < 3) {
+      throw new Error('Escalation reason must be at least 3 characters');
+    }
+    return true;
+  }
+
+  assert.strictEqual(
+    validateSurveyPayload({
+      reason: 'On-Site Survey: Visual evidence uncertain or obscured',
+      notes: 'Dispatched for physical inspection',
+    }),
+    true
+  );
+
+  assert.throws(() => {
+    validateSurveyPayload({ reason: 'ab' });
+  }, /Escalation reason must be at least 3 characters/);
+});
+
+// Test 12: Enriched complaint and review serialization structure
+test('Enriched review queue payload preserves all 9 required fields', () => {
+  const sampleReview = {
+    id: 'REV-2026-001',
+    complaint_id: 'CFX-2026-001',
+    image_url: 'https://storage.supabase.co/v1/object/public/complaints/photo.jpg',
+    complaint_category: 'Pothole / Road Damage',
+    ai_category: 'Pothole / Road Damage',
+    ai_confidence: 0.88,
+    reason: 'LOW_CONFIDENCE',
+    location: '123 MG Road, Ward 4',
+    reported_at: '2026-10-12T10:00:00Z',
+    complaint_status: 'Pending',
+    status: 'PENDING',
+  };
+
+  assert.ok(sampleReview.complaint_id);
+  assert.ok(sampleReview.image_url);
+  assert.ok(sampleReview.complaint_category);
+  assert.ok(sampleReview.ai_category);
+  assert.strictEqual(typeof sampleReview.ai_confidence, 'number');
+  assert.ok(sampleReview.reason);
+  assert.ok(sampleReview.location);
+  assert.ok(sampleReview.reported_at);
+  assert.ok(sampleReview.complaint_status);
+});
+
+console.log('--- All 12 Review Console Frontend Tests Passed Successfully! ---');

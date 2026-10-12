@@ -244,16 +244,52 @@ def validate_civic_image(
     # -------------------------------------------------------------
     if not valid_details:
         if subthreshold_details:
-            best_sub = max(subthreshold_details, key=lambda x: x.confidence)
-            detected_names = list(set(d.class_name for d in subthreshold_details))
-            decision = ValidationDecisionState.LOW_CONFIDENCE
-            valid = False
-            confidence = best_sub.confidence
-            best_det = best_sub
-            reason = (
-                f"Objects detected ({', '.join(detected_names)}) but highest confidence "
-                f"({best_sub.confidence:.2f}) is below validation threshold ({threshold:.2f})."
-            )
+            matching_sub = [
+                d for d in subthreshold_details if d.category == normalized_selected
+            ]
+            if matching_sub:
+                best_sub = max(matching_sub, key=lambda x: x.confidence)
+                decision = ValidationDecisionState.LOW_CONFIDENCE
+                valid = False
+                confidence = best_sub.confidence
+                best_det = best_sub
+                detected_names = list(set(d.class_name for d in subthreshold_details))
+                reason = (
+                    f"Objects detected ({', '.join(detected_names)}) but highest confidence "
+                    f"({best_sub.confidence:.2f}) is below validation threshold ({threshold:.2f})."
+                )
+            elif (
+                normalized_selected == "Pothole / Road Damage"
+                and any(
+                    d.class_name == "waterlog"
+                    or d.category == "Waterlogging / Drainage"
+                    for d in subthreshold_details
+                )
+                and not any(
+                    d.class_name in ("garbage_waste", "street_light", "traffic_light")
+                    for d in subthreshold_details
+                )
+            ):
+                best_det = max(subthreshold_details, key=lambda x: x.confidence)
+                decision = ValidationDecisionState.NEEDS_REVIEW
+                valid = False
+                confidence = best_det.confidence
+                reason = (
+                    f"Ambiguous road condition: Selected '{normalized_selected}', but image "
+                    f"visual evidence indicates '{best_det.class_name}' ({best_det.confidence:.2f}). "
+                    f"Standing water may conceal road surface defects; routed to municipal review."
+                )
+            else:
+                best_sub = max(subthreshold_details, key=lambda x: x.confidence)
+                detected_names = list(set(d.class_name for d in subthreshold_details))
+                decision = ValidationDecisionState.LOW_CONFIDENCE
+                valid = False
+                confidence = best_sub.confidence
+                best_det = best_sub
+                reason = (
+                    f"Objects detected ({', '.join(detected_names)}) but highest confidence "
+                    f"({best_sub.confidence:.2f}) is below validation threshold ({threshold:.2f})."
+                )
         else:
             decision = ValidationDecisionState.NO_DETECTION
             valid = False

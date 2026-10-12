@@ -74,7 +74,7 @@ export default function ReviewQueue({ onOpenReview }) {
           <span className="stat-value">{stats ? stats.total_reviews : '—'}</span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Pending Triage</span>
+          <span className="stat-label">Pending Review</span>
           <span className="stat-value" style={{ color: '#E08E1D' }}>
             {stats ? stats.pending : '—'}
           </span>
@@ -86,9 +86,15 @@ export default function ReviewQueue({ onOpenReview }) {
           </span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Human Resolved</span>
+          <span className="stat-label">Resolved</span>
           <span className="stat-value" style={{ color: '#1B7A3E' }}>
             {stats ? stats.resolved : '—'}
+          </span>
+        </div>
+        <div className="stat-card">
+          <span className="stat-label">On-Site / Escalated</span>
+          <span className="stat-value" style={{ color: '#C0392B' }}>
+            {stats ? stats.escalated : '—'}
           </span>
         </div>
       </section>
@@ -97,9 +103,9 @@ export default function ReviewQueue({ onOpenReview }) {
       <section className="card table-card">
         <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h2>AI Review Queue</h2>
+            <h2>Municipality AI Review Queue</h2>
             <p className="subtitle">
-              Ground-truth human validation queue for AI detections & ambiguous reports
+              Ground-truth municipal officer review for uncertain AI predictions & ambiguous civic reports
             </p>
           </div>
 
@@ -130,10 +136,11 @@ export default function ReviewQueue({ onOpenReview }) {
         <div className="filter-row" style={{ padding: '0 20px 16px', flexWrap: 'wrap' }}>
           {[
             { label: 'All', value: 'ALL' },
-            { label: 'Pending', value: 'PENDING' },
+            { label: 'Pending Review', value: 'PENDING' },
             { label: 'In Review', value: 'IN_REVIEW' },
             { label: 'Resolved', value: 'RESOLVED' },
-            { label: 'Escalated', value: 'ESCALATED' },
+            { label: 'On-Site Survey / Escalated', value: 'ESCALATED' },
+            { label: 'Rejected', value: 'REJECTED' },
             { label: 'Adjudication', value: 'ADJUDICATION_REQUIRED' },
           ].map((item) => (
             <button
@@ -168,14 +175,16 @@ export default function ReviewQueue({ onOpenReview }) {
           <table className="complaints-table">
             <thead>
               <tr>
-                <th>Review ID</th>
-                <th>Complaint ID</th>
-                <th>AI Category</th>
+                <th style={{ width: 50 }}>Photo</th>
+                <th>Complaint / Review</th>
+                <th>Selected Category</th>
+                <th>AI Detection</th>
                 <th>AI Conf</th>
-                <th>Trigger Reason</th>
-                <th>Status</th>
-                <th>Reviewer</th>
-                <th>Created At</th>
+                <th>Review Reason</th>
+                <th>Location</th>
+                <th>Complaint Status</th>
+                <th>Review Status</th>
+                <th>Submitted</th>
                 <th>Action</th>
               </tr>
             </thead>
@@ -186,40 +195,101 @@ export default function ReviewQueue({ onOpenReview }) {
                     ? `${(r.ai_confidence * 100).toFixed(1)}%`
                     : '—';
                 const statusColor = STATUS_COLORS[r.status] || '#5A5A5A';
-                const dateStr = r.created_at ? new Date(r.created_at).toLocaleString() : '—';
+                const photoUrl = r.image_url || r.complaint?.image_url;
+                const reportedCat = r.complaint_category || r.complaint?.category || '—';
+                const cStatus = r.complaint_status || r.complaint?.status || 'Pending';
+                const locStr = r.location || r.complaint?.location || '—';
+                const dateRaw = r.reported_at || r.complaint?.reported_at || r.created_at;
+                const dateStr = dateRaw ? new Date(dateRaw).toLocaleDateString() : '—';
 
                 return (
                   <tr key={r.id}>
-                    <td className="mono">{r.id}</td>
-                    <td className="mono" style={{ color: '#5A5A5A' }}>
-                      {r.complaint_id}
+                    <td>
+                      {photoUrl ? (
+                        <img
+                          src={photoUrl}
+                          alt="Evidence"
+                          style={{
+                            width: 44,
+                            height: 44,
+                            objectFit: 'cover',
+                            borderRadius: 8,
+                            border: '1px solid #D5E5D3',
+                            cursor: 'pointer',
+                            display: 'block',
+                          }}
+                          onClick={() => onOpenReview(r.id)}
+                          onError={(e) => {
+                            e.target.style.display = 'none';
+                            if (e.target.nextSibling) {
+                              e.target.nextSibling.style.display = 'flex';
+                            }
+                          }}
+                        />
+                      ) : null}
+                      <div
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 8,
+                          background: '#F0F4F0',
+                          border: '1px solid #E0EDE0',
+                          display: photoUrl ? 'none' : 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 18,
+                          color: '#8A8A8A',
+                        }}
+                      >
+                        📷
+                      </div>
                     </td>
-                    <td>{r.ai_category || 'Other Civic Issue'}</td>
+                    <td>
+                      <div className="mono" style={{ fontWeight: 700, fontSize: 13 }}>
+                        {r.complaint_id}
+                      </div>
+                      <div className="mono muted" style={{ fontSize: 11 }}>
+                        {r.id}
+                      </div>
+                    </td>
+                    <td>
+                      <span style={{ fontWeight: 600 }}>{reportedCat}</span>
+                    </td>
+                    <td>
+                      <span style={{ color: '#1B7A3E', fontWeight: 600 }}>
+                        {r.ai_category || 'Other Civic Issue'}
+                      </span>
+                    </td>
                     <td>
                       <span className="mono" style={{ fontSize: 12 }}>
                         {confPercent}
                       </span>
                     </td>
-                    <td className="muted" style={{ fontSize: 12 }}>
-                      {r.reason}
+                    <td className="muted" style={{ fontSize: 11, maxWidth: 140 }}>
+                      <span title={r.reason}>{r.reason}</span>
+                    </td>
+                    <td className="muted" style={{ fontSize: 11, maxWidth: 120 }}>
+                      <span title={locStr}>{locStr.length > 25 ? `${locStr.slice(0, 25)}…` : locStr}</span>
                     </td>
                     <td>
                       <span
                         className="pill"
-                        style={{ color: statusColor, background: `${statusColor}1F` }}
+                        style={{
+                          background: cStatus === 'Submitted' ? '#EFF7EE' : (cStatus === 'Rejected' ? '#FDE8E8' : '#FFF9E6'),
+                          color: cStatus === 'Submitted' ? '#1B7A3E' : (cStatus === 'Rejected' ? '#C0392B' : '#E08E1D'),
+                          fontSize: 11,
+                        }}
+                      >
+                        {cStatus}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className="pill"
+                        style={{ color: statusColor, background: `${statusColor}1F`, fontSize: 11 }}
                       >
                         {r.status}
                       </span>
-                    </td>
-                    <td className="muted" style={{ fontSize: 12 }}>
-                      {r.reviewer_id ? (
-                        <span>
-                          {r.reviewer_id.slice(0, 12)}…
-                          {r.reviewer_role && ` (${r.reviewer_role})`}
-                        </span>
-                      ) : (
-                        'Unassigned'
-                      )}
                     </td>
                     <td className="muted" style={{ fontSize: 11 }}>
                       {dateStr}

@@ -249,7 +249,7 @@ class TestPhase1SafeValidation(unittest.TestCase):
             self.assertIn("must be a valid image", resp.json()["detail"])
 
     # -------------------------------------------------------------------------
-    # 5. Zero detections on a valid image returns MISMATCH and blocks submission
+    # 5. Zero detections on a valid image returns NEEDS_REVIEW and allows submission
     # -------------------------------------------------------------------------
     @patch("ai.validation_service.validate_civic_image")
     def test_05_zero_detections_returns_needs_review(self, mock_validate):
@@ -270,8 +270,8 @@ class TestPhase1SafeValidation(unittest.TestCase):
 
         res = validate_category_local(self.sample_image_bytes, "Garbage / Waste")
         self.assertFalse(res["matched"])
-        self.assertFalse(res["can_submit"])
-        self.assertEqual(res["validation_status"], "MISMATCH")
+        self.assertTrue(res["can_submit"])
+        self.assertEqual(res["validation_status"], "NEEDS_REVIEW")
         self.assertEqual(res["detected_category"], "Unclear / Unsupported")
         self.assertEqual(res["confidence"], 0.0)
 
@@ -307,6 +307,74 @@ class TestPhase1SafeValidation(unittest.TestCase):
         self.assertTrue(res["can_submit"])
         self.assertEqual(res["validation_status"], "NEEDS_REVIEW")
         self.assertEqual(res["confidence"], 0.28)
+
+    # -------------------------------------------------------------------------
+    # 6b. Subthreshold detection matching category prioritizes user category
+    # -------------------------------------------------------------------------
+    @patch("ai.validation_service.validate_civic_image")
+    def test_06b_subthreshold_matching_category_with_multiple_classes(self, mock_validate):
+        mock_validate.return_value = CivicValidationResult(
+            valid=False,
+            decision=ValidationDecisionState.LOW_CONFIDENCE,
+            selected_category="Pothole / Road Damage",
+            normalized_selected_category="Pothole / Road Damage",
+            detected_categories=[],
+            best_detection=DetectionDetail(
+                class_id=0,
+                class_name="pothole",
+                category="Pothole / Road Damage",
+                confidence=0.25,
+                bbox_xyxy=[10.0, 10.0, 50.0, 50.0],
+                bbox_normalized=[0.01, 0.01, 0.05, 0.05],
+            ),
+            all_detections=[],
+            confidence=0.25,
+            reason="Objects detected (garbage_waste, pothole) but confidence (0.25) is below validation threshold (0.40).",
+            model="civicfix_yolov8n_candidate1",
+            validation_threshold=0.40,
+            timings={"yolo_inference_ms": 5.0, "decision_logic_ms": 1.0, "total_validation_ms": 6.0},
+        )
+
+        res = validate_category_local(self.sample_image_bytes, "Pothole / Road Damage")
+        self.assertFalse(res["matched"])
+        self.assertTrue(res["can_submit"])
+        self.assertEqual(res["validation_status"], "NEEDS_REVIEW")
+        self.assertEqual(res["detected_category"], "Pothole / Road Damage")
+        self.assertEqual(res["confidence"], 0.25)
+
+    # -------------------------------------------------------------------------
+    # 6c. Subthreshold waterlog for pothole returns NEEDS_REVIEW
+    # -------------------------------------------------------------------------
+    @patch("ai.validation_service.validate_civic_image")
+    def test_06c_subthreshold_waterlog_for_pothole_returns_needs_review(self, mock_validate):
+        mock_validate.return_value = CivicValidationResult(
+            valid=False,
+            decision=ValidationDecisionState.NEEDS_REVIEW,
+            selected_category="Pothole / Road Damage",
+            normalized_selected_category="Pothole / Road Damage",
+            detected_categories=["Waterlogging / Drainage"],
+            best_detection=DetectionDetail(
+                class_id=5,
+                class_name="waterlog",
+                category="Waterlogging / Drainage",
+                confidence=0.30,
+                bbox_xyxy=[10.0, 10.0, 50.0, 50.0],
+                bbox_normalized=[0.01, 0.01, 0.05, 0.05],
+            ),
+            all_detections=[],
+            confidence=0.30,
+            reason="Ambiguous road condition: Selected 'Pothole / Road Damage', but image visual evidence indicates 'waterlog' (0.30). Standing water may conceal road surface defects; routed to municipal review.",
+            model="civicfix_yolov8n_candidate1",
+            validation_threshold=0.40,
+            timings={"yolo_inference_ms": 5.0, "decision_logic_ms": 1.0, "total_validation_ms": 6.0},
+        )
+
+        res = validate_category_local(self.sample_image_bytes, "Pothole / Road Damage")
+        self.assertFalse(res["matched"])
+        self.assertTrue(res["can_submit"])
+        self.assertEqual(res["validation_status"], "NEEDS_REVIEW")
+        self.assertEqual(res["confidence"], 0.30)
+        self.assertIn("Ambiguous road condition", res["reason"])
 
     # -------------------------------------------------------------------------
     # 7. Ambiguous submission creates one complaint and one review ticket with Pending status

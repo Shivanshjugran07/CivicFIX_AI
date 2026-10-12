@@ -493,6 +493,81 @@ def should_increment_corroboration(
 DUPLICATE_DISTANCE_METERS = 100  # how close two reports must be
 DUPLICATE_HASH_MAX_DIFFERENCE = 12  # how similar the images must be (lower = stricter)
 
+
+def find_duplicate_candidate(
+    db: Session,
+    new_hash: Any,
+    category: str,
+    latitude: float,
+    longitude: float,
+) -> Optional[Dict[str, Any]]:
+    """
+    Finds credible potential duplicate or recurring complaints.
+    A complaint is considered a duplicate candidate ONLY IF:
+      1. Category matches (via normalize_category_name).
+      2. Distance is within DUPLICATE_DISTANCE_METERS (100m).
+      3. Image perceptual hash difference is within DUPLICATE_HASH_MAX_DIFFERENCE (<= 12).
+
+    Location alone is NEVER used to declare a duplicate.
+    Rejected complaints are strictly excluded from candidates.
+    Resolved complaints are evaluated as recurring issues (is_resolved=True, is_potential_duplicate=False).
+    Active complaints (Submitted, Pending, In Progress) are evaluated as potential duplicates (is_potential_duplicate=True).
+
+    If multiple candidates qualify, active complaints are prioritized over resolved,
+    followed by shortest distance, then lowest hash difference.
+    """
+    normalized_category = normalize_category_name(category)
+
+    # Exclude Rejected complaints from duplicate candidates
+    candidates = (
+        db.query(ComplaintDB)
+        .filter(ComplaintDB.status != "Rejected")
+        .filter(ComplaintDB.image_hash.isnot(None))
+        .all()
+    )
+
+    matches = []
+    for existing in candidates:
+        if normalize_category_name(existing.category) != normalized_category:
+            continue
+
+        distance = haversine_distance_meters(
+            latitude, longitude, existing.latitude, existing.longitude
+        )
+        if distance > DUPLICATE_DISTANCE_METERS:
+            continue
+
+        try:
+            existing_hash = imagehash.hex_to_hash(existing.image_hash)
+            hash_difference = int(new_hash - existing_hash)
+        except Exception:
+            continue
+
+        if hash_difference <= DUPLICATE_HASH_MAX_DIFFERENCE:
+            is_resolved = (existing.status == "Resolved")
+            matches.append({
+                "complaint": existing,
+                "distance": round(distance, 1),
+                "hash_difference": hash_difference,
+                "is_resolved": is_resolved,
+                "is_potential_duplicate": not is_resolved,
+            })
+
+    if not matches:
+        return None
+
+    # Prioritize active candidates first, then closest distance, then smallest hash diff
+    matches.sort(key=lambda m: (1 if m["is_resolved"] else 0, m["distance"], m["hash_difference"]))
+    best = matches[0]
+    return {
+        "complaint": best["complaint"],
+        "distance_meters": best["distance"],
+        "hash_difference": int(best["hash_difference"]),
+        "is_resolved": best["is_resolved"],
+        "is_potential_duplicate": best["is_potential_duplicate"],
+    }
+
+
 # ---------------- Road proximity validation ----------------
 
 ROAD_VALIDATION_RADIUS_METERS = 100
@@ -1934,6 +2009,72 @@ def validate_road_location(
 
     }
 
+@app.post("/complaints/check-duplicate")
+async def check_complaint_duplicate(
+    file: UploadFile = File(...),
+    category: str = Form(...),
+    latitude: float = Form(...),
+    longitude: float = Form(...),
+    db: Session = Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_current_user_optional),
+):
+    """
+    Pre-submission check for nearby duplicates or recurring issues.
+    Inspects perceptual hash, GPS distance (100m rule), and category match.
+    Never uses location alone to declare a duplicate.
+    Excludes Rejected complaints.
+    Distinguishes active potential duplicates from resolved recurring reports.
+    """
+    image_bytes = await file.read()
+    try:
+        raw_image = Image.open(io.BytesIO(image_bytes))
+        image = ImageOps.exif_transpose(raw_image).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Uploaded file must be a valid image") from exc
+    new_hash = imagehash.phash(image)
+
+    candidate = find_duplicate_candidate(
+        db=db,
+        new_hash=new_hash,
+        category=category,
+        latitude=latitude,
+        longitude=longitude,
+    )
+
+    if not candidate:
+        return {
+            "has_duplicate": False,
+            "is_potential_duplicate": False,
+            "is_resolved": False,
+            "message": "No matching reports found nearby.",
+            "existing_complaint": None,
+        }
+
+    existing = candidate["complaint"]
+    resp = to_response(existing, db)
+    resp["distance_meters"] = candidate["distance_meters"]
+    resp["hash_difference"] = candidate["hash_difference"]
+
+    if candidate["is_resolved"]:
+        msg = (
+            f"A similar issue at this location was previously resolved (ID: {existing.id}). "
+            "You can track the previous resolution or continue reporting if the issue has recurred."
+        )
+    else:
+        msg = (
+            f"A similar {existing.category.lower()} issue has already been reported "
+            f"{candidate['distance_meters']:.0f}m away (ID: {existing.id}, Status: {existing.status})."
+        )
+
+    return {
+        "has_duplicate": True,
+        "is_potential_duplicate": candidate["is_potential_duplicate"],
+        "is_resolved": candidate["is_resolved"],
+        "message": msg,
+        "existing_complaint": resp,
+    }
+
+
 @app.post("/complaints/check-and-create")
 async def check_and_create_complaint(
     file: UploadFile = File(...),
@@ -1944,6 +2085,7 @@ async def check_and_create_complaint(
     longitude: float = Form(...),
     location: str = Form(...),
     user_description: Optional[str] = Form(None),
+    confirm_different_issue: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: Optional[UserDB] = Depends(get_current_user_optional),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
@@ -1992,51 +2134,36 @@ async def check_and_create_complaint(
         raise HTTPException(status_code=422, detail="Uploaded file must be a valid image") from exc
     new_hash = imagehash.phash(image)
 
-    normalized_category = normalize_category_name(category)
-
-    candidates = (
-        db.query(ComplaintDB)
-        .filter(ComplaintDB.status != "Resolved")
-        .filter(ComplaintDB.image_hash.isnot(None))
-        .all()
+    candidate = find_duplicate_candidate(
+        db=db,
+        new_hash=new_hash,
+        category=category,
+        latitude=latitude,
+        longitude=longitude,
     )
 
-    for existing in candidates:
-        if normalize_category_name(existing.category) != normalized_category:
-            continue
+    if candidate and candidate["is_potential_duplicate"] and not confirm_different_issue:
+        existing = candidate["complaint"]
+        # Distinguish retries / self-submissions from genuine independent citizen reports
+        submission_token = idempotency_key or x_request_id
+        if should_increment_corroboration(
+            existing=existing,
+            current_user=current_user,
+            new_hash=new_hash,
+            latitude=latitude,
+            longitude=longitude,
+            submission_token=submission_token,
+        ):
+            existing.corroboration_count = (existing.corroboration_count or 0) + 1
+            db.commit()
+            db.refresh(existing)
 
-        distance = haversine_distance_meters(
-            latitude, longitude, existing.latitude, existing.longitude
-        )
-        if distance > DUPLICATE_DISTANCE_METERS:
-            continue
+        return {
+            "duplicate": True,
+            "message": "This issue appears to already be reported nearby.",
+            "complaint": to_response(existing, db),
+        }
 
-        try:
-            existing_hash = imagehash.hex_to_hash(existing.image_hash)
-            hash_difference = new_hash - existing_hash  # lower = more similar
-        except Exception:
-            continue
-
-        if hash_difference <= DUPLICATE_HASH_MAX_DIFFERENCE:
-            # Distinguish retries / self-submissions from genuine independent citizen reports
-            submission_token = idempotency_key or x_request_id
-            if should_increment_corroboration(
-                existing=existing,
-                current_user=current_user,
-                new_hash=new_hash,
-                latitude=latitude,
-                longitude=longitude,
-                submission_token=submission_token,
-            ):
-                existing.corroboration_count = (existing.corroboration_count or 0) + 1
-                db.commit()
-                db.refresh(existing)
-
-            return {
-                "duplicate": True,
-                "message": "This issue appears to already be reported nearby.",
-                "complaint": to_response(existing, db),
-            }
 
     # ------------------------------------------------------------
     # PHASE 7G/7H/7I: ROLLOUT / CANARY / SHADOW VALIDATION ROUTER
@@ -2866,15 +2993,21 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
                 "road_damage_score": None,
             }
     elif val_result.decision == ValidationDecisionState.NO_DETECTION:
+        thresh = getattr(val_result, "validation_threshold", 0.40) or 0.40
+        reason_msg = (
+            val_result.reason
+            if val_result.reason
+            else f"Visual verification could not confirm defect with automatic confidence (threshold {thresh:.2f}). Flagged for municipal officer review."
+        )
         return {
             "matched": False,
             "detected_category": "Unclear / Unsupported",
             "confidence": 0.0,
-            "reason": val_result.reason,
-            "can_submit": False,
-            "validation_status": "MISMATCH",
-            "severity": None,
-            "road_damage_score": None,
+            "reason": reason_msg,
+            "can_submit": True,
+            "validation_status": "NEEDS_REVIEW",
+            "severity": "Low",
+            "road_damage_score": 20,
         }
     else:
         # INVALID_IMAGE, ERROR

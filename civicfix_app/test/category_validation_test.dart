@@ -754,10 +754,75 @@ void main() {
 
       expect(result.isValid, isTrue);
       expect(result.canSubmit, isTrue);
+      expect(result.isNeedsReview, isTrue);
       expect(result.validationStatus, equals('NEEDS_REVIEW'));
       expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
       expect(result.confidence, closeTo(0.178, 0.001));
       expect(result.decision, equals('NEEDS_REVIEW'));
+    });
+
+    // ------------------------------------------------------------
+    // 28. Phase 1: Zero detections outcome returns NEEDS_REVIEW with canSubmit true
+    // ------------------------------------------------------------
+    test('28. Zero detections returns NEEDS_REVIEW with canSubmit true and isNeedsReview true', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.0,
+          'validation_status': 'NEEDS_REVIEW',
+          'can_submit': true,
+          'severity': 'Low',
+          'road_damage_score': 20,
+          'reason': 'Visual verification could not confirm defect with automatic confidence (threshold 0.40). Flagged for municipal officer review.',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: streetLightCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.canSubmit, isTrue);
+      expect(result.isNeedsReview, isTrue);
+      expect(result.validationStatus, equals('NEEDS_REVIEW'));
+      expect(result.detectedCategoryTitle, equals('Street Light'));
+    });
+
+    // ------------------------------------------------------------
+    // 29. Phase 1: Ambiguous road condition (waterlogging for pothole) returns NEEDS_REVIEW
+    // ------------------------------------------------------------
+    test('29. Ambiguous road condition (waterlog for pothole) returns NEEDS_REVIEW with canSubmit true', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Waterlogging / Drainage',
+          'confidence': 0.32,
+          'validation_status': 'NEEDS_REVIEW',
+          'can_submit': true,
+          'severity': 'Low',
+          'road_damage_score': 20,
+          'reason': 'Ambiguous road condition: Selected Pothole / Road Damage, but image visual evidence indicates waterlog (0.32). Standing water may conceal road surface defects; routed to municipal review.',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: potholeCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.canSubmit, isTrue);
+      expect(result.isNeedsReview, isTrue);
+      expect(result.validationStatus, equals('NEEDS_REVIEW'));
+      expect(result.detectedCategoryTitle, equals('Pothole / Road Damage'));
     });
   });
 }
