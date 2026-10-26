@@ -13,6 +13,10 @@ def upgrade() -> None:
     conn = op.get_bind()
     inspector = sa.inspect(conn)
 
+    # 0. Ensure alembic_version can store revision identifiers up to 64 chars on PostgreSQL
+    if conn.dialect.name == "postgresql":
+        conn.execute(sa.text("ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(64)"))
+
     # 1. Update officers table
     if "officers" in inspector.get_table_names():
         officer_cols = [c["name"] for c in inspector.get_columns("officers")]
@@ -21,7 +25,7 @@ def upgrade() -> None:
         if "user_id" not in officer_cols:
             op.add_column("officers", sa.Column("user_id", sa.String(), nullable=True))
         if "is_active" not in officer_cols:
-            op.add_column("officers", sa.Column("is_active", sa.Boolean(), nullable=True, server_default=sa.text("1")))
+            op.add_column("officers", sa.Column("is_active", sa.Boolean(), nullable=True, server_default=sa.text("true")))
 
     # 2. Update users table
     if "users" in inspector.get_table_names():
@@ -29,7 +33,7 @@ def upgrade() -> None:
         if "department_id" not in user_cols:
             op.add_column("users", sa.Column("department_id", sa.String(), nullable=True))
         if "is_active" not in user_cols:
-            op.add_column("users", sa.Column("is_active", sa.Boolean(), nullable=True, server_default=sa.text("1")))
+            op.add_column("users", sa.Column("is_active", sa.Boolean(), nullable=True, server_default=sa.text("true")))
 
     # 3. Create audit_logs table
     if "audit_logs" not in inspector.get_table_names():
