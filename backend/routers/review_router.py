@@ -10,11 +10,52 @@ import os
 import json
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 review_router = APIRouter(prefix="/reviews", tags=["AI Reviews"])
 import main
+
+
+CANONICAL_ANNOTATION_CLASSES: Dict[int, str] = {
+    0: "pothole",
+    1: "road_crack",
+    2: "garbage_waste",
+    3: "street_light",
+    4: "water_leak",
+    5: "waterlog",
+    6: "traffic_light",
+}
+
+
+class AnnotationBoxItem(BaseModel):
+    class_id: int = Field(..., ge=0, le=6, description="Canonical class ID (0..6)")
+    class_name: Optional[str] = Field(None, description="Canonical class name")
+    bbox: List[float] = Field(..., min_items=4, max_items=4, description="Normalized coordinates [x1, y1, x2, y2]")
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+
+    @validator("bbox")
+    def validate_bbox_bounds(cls, v):
+        x1, y1, x2, y2 = v
+        if not (0.0 <= x1 <= 1.0 and 0.0 <= y1 <= 1.0 and 0.0 <= x2 <= 1.0 and 0.0 <= y2 <= 1.0):
+            raise ValueError("All bounding box coordinates must be normalized between 0.0 and 1.0")
+        if x1 >= x2:
+            raise ValueError(f"Invalid bbox: x1 ({x1}) must be strictly less than x2 ({x2})")
+        if y1 >= y2:
+            raise ValueError(f"Invalid bbox: y1 ({y1}) must be strictly less than y2 ({y2})")
+        return [round(float(coord), 4) for coord in v]
+
+    @validator("class_name", always=True)
+    def set_canonical_class_name(cls, v, values):
+        class_id = values.get("class_id")
+        if class_id is not None and class_id in CANONICAL_ANNOTATION_CLASSES:
+            return CANONICAL_ANNOTATION_CLASSES[class_id]
+        return v
+
+
+class SaveAnnotationsRequest(BaseModel):
+    annotations: List[AnnotationBoxItem] = Field(default_factory=list)
+    notes: Optional[str] = Field(None, max_length=1000)
 
 
 class MobileLabelRequest(BaseModel):
@@ -418,6 +459,7 @@ def get_complaint_review_info(
             db.rollback()
 
     citizen_desc = None
+    meta = None
     if review and review.audit_metadata:
         try:
             meta = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
@@ -460,6 +502,186 @@ def get_complaint_review_info(
             "notes": review.notes if review else None,
             "reviewed_at": review.reviewed_at.isoformat() if (review and review.reviewed_at) else None,
         },
+        "human_annotations": meta.get("human_annotations", []) if (meta and isinstance(meta, dict)) else [],
+        "predicted_boxes": meta.get("predicted_boxes", []) if (meta and isinstance(meta, dict)) else [],
+    }
+
+
+@review_router.get("/complaint/{complaint_id}/annotations")
+@review_router.get("/{review_id}/annotations")
+def get_complaint_annotations(
+    complaint_id: str = None,
+    review_id: str = None,
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Fetches human ground-truth annotations and canonical class metadata for a complaint image.
+    Supports either complaint_id or review_id in URL path for maximum client compatibility.
+    Strictly protected by reviewer/admin RBAC.
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+
+    target_id = complaint_id or review_id
+    complaint = db.query(ComplaintDB).filter(ComplaintDB.id == target_id).first()
+    review = None
+
+    if not complaint:
+        # Check if the identifier is a review_id
+        review = (
+            db.query(ComplaintAIReviewDB)
+            .filter(ComplaintAIReviewDB.id == target_id)
+            .first()
+        )
+        if review:
+            complaint = db.query(ComplaintDB).filter(ComplaintDB.id == review.complaint_id).first()
+
+    if not complaint:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Complaint or review record '{target_id}' not found.",
+        )
+
+    if not review:
+        review = (
+            db.query(ComplaintAIReviewDB)
+            .filter(ComplaintAIReviewDB.complaint_id == complaint.id)
+            .first()
+        )
+
+    human_annotations = []
+    predicted_boxes = []
+    last_annotated_at = None
+    last_annotated_by = None
+
+    if review and review.audit_metadata:
+        try:
+            meta = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
+            if isinstance(meta, dict):
+                human_annotations = meta.get("human_annotations", [])
+                predicted_boxes = meta.get("predicted_boxes", [])
+                last_annotated_at = meta.get("last_annotated_at")
+                last_annotated_by = meta.get("last_annotated_by")
+        except Exception:
+            pass
+
+    return {
+        "complaint_id": complaint.id,
+        "review_id": review.id if review else None,
+        "annotations": human_annotations,
+        "predicted_boxes": predicted_boxes,
+        "count": len(human_annotations),
+        "last_annotated_at": last_annotated_at,
+        "last_annotated_by": last_annotated_by,
+        "canonical_classes": CANONICAL_ANNOTATION_CLASSES,
+    }
+
+
+@review_router.post("/complaint/{complaint_id}/annotations")
+@review_router.post("/{review_id}/annotations")
+def save_complaint_annotations(
+    payload: SaveAnnotationsRequest,
+    complaint_id: str = None,
+    review_id: str = None,
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Saves human ground-truth bounding box annotations for a complaint image.
+    Supports either complaint_id or review_id in URL path for maximum client compatibility.
+    Strictly validated against canonical class mapping (0..6) and normalized coordinates.
+    Persisted safely within audit_metadata without mutating complaint lifecycle status or DB schema.
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+    from ai.review_service import create_review_candidate
+
+    target_id = complaint_id or review_id
+    complaint = db.query(ComplaintDB).filter(ComplaintDB.id == target_id).first()
+    review = None
+
+    if not complaint:
+        # Check if target_id is actually a review_id
+        review = (
+            db.query(ComplaintAIReviewDB)
+            .filter(ComplaintAIReviewDB.id == target_id)
+            .first()
+        )
+        if review:
+            complaint = db.query(ComplaintDB).filter(ComplaintDB.id == review.complaint_id).first()
+
+    if not complaint:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Complaint or review record '{target_id}' not found.",
+        )
+
+    if not review:
+        review = (
+            db.query(ComplaintAIReviewDB)
+            .filter(ComplaintAIReviewDB.complaint_id == complaint.id)
+            .first()
+        )
+
+    if not review:
+        try:
+            review = create_review_candidate(
+                db=db,
+                complaint_id=complaint.id,
+                reason="ANNOTATION_SUBMISSION",
+                ai_category=complaint.category,
+                ai_severity=complaint.severity or "Medium",
+                ai_confidence=0.0,
+                ai_reasoning_decision="HUMAN_ANNOTATION_INIT",
+                audit_metadata={},
+            )
+            if review:
+                db.commit()
+                db.refresh(review)
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to initialize review record: {e}",
+            )
+
+    # Parse and update audit metadata
+    meta = {}
+    if review.audit_metadata:
+        try:
+            parsed = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
+            if isinstance(parsed, dict):
+                meta = parsed
+        except Exception:
+            meta = {}
+
+    reviewer_id = getattr(current_user, "id", None) or str(current_user)
+    reviewer_role = getattr(current_user, "role", "reviewer")
+    now_iso = datetime.utcnow().isoformat()
+
+    serialized_annotations = [
+        (a.model_dump() if hasattr(a, "model_dump") else a.dict())
+        for a in payload.annotations
+    ]
+    meta["human_annotations"] = serialized_annotations
+    meta["last_annotated_by"] = reviewer_id
+    meta["last_annotated_role"] = reviewer_role
+    meta["last_annotated_at"] = now_iso
+    meta["annotation_count"] = len(serialized_annotations)
+    if payload.notes:
+        meta["annotation_notes"] = payload.notes
+
+    review.audit_metadata = json.dumps(meta)
+    db.commit()
+    db.refresh(review)
+
+    return {
+        "status": "success",
+        "complaint_id": complaint.id,
+        "review_id": review.id,
+        "annotations": serialized_annotations,
+        "annotated_by": reviewer_id,
+        "saved_at": now_iso,
+        "count": len(serialized_annotations),
     }
 
 
