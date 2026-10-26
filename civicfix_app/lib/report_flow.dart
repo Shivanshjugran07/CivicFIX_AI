@@ -13,6 +13,7 @@ import 'core/theme/app_text_styles.dart';
 import 'core/theme/app_icons.dart';
 import 'core/services/permission_service.dart';
 import 'ml_verification_screen.dart';
+import 'widgets/civic_category_mascot.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -3070,19 +3071,21 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
 
       if (!mounted) return;
 
-      // Handle category mismatch: Block complaint submission and navigate to Mismatch screen
+      // Handle validation rejection: image does not match the selected category.
+      // Validation is NOT bypassed -- submission remains blocked.
+      // Shown inline as an error, prompting the citizen to retry or go back.
       if (!validation.isValid) {
-        Navigator.of(context).pushReplacement(
-          slideFadeRoute(
-            _CategoryMismatchScreen(
-              category: widget.category,
-              detectedCategoryTitle:
-                  validation.detectedCategoryTitle ?? 'Wrong Issue Category',
-              message: validation.message ??
-                  'This image does not appear to match ${widget.category.title}.',
-            ),
-          ),
-        );
+        _scanningController.stop();
+        _pulseController.stop();
+        setState(() {
+          _error = true;
+          final detected =
+              validation.detectedCategoryTitle ?? 'a different issue';
+          _errorText = validation.message ??
+              'This image appears to show $detected, not ${widget.category.title}. '
+              'Please upload a photo that matches ${widget.category.title}, '
+              'or go back and select a different category.';
+        });
         return;
       }
 
@@ -3877,235 +3880,6 @@ class _AiScanOverlayPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _AiScanOverlayPainter oldDelegate) {
     return oldDelegate.progress != progress || oldDelegate.scanColor != scanColor;
-  }
-}
-
-// ============================================================
-// CATEGORY MISMATCH SCREEN
-// Shown when the uploaded image does not match the chosen category.
-// Blocks complaint submission completely.
-// Provides:
-// - Change Category -> Navigates to Step 1 (Select Category)
-// - Upload Another Photo -> Navigates to Step 2 (Upload Photo)
-// ============================================================
-
-class _CategoryMismatchScreen extends StatelessWidget {
-  final CivicCategory category;
-  final String detectedCategoryTitle;
-  final String message;
-
-  const _CategoryMismatchScreen({
-    required this.category,
-    required this.detectedCategoryTitle,
-    required this.message,
-  });
-
-  void _changeCategory(BuildContext context) {
-    // Step 1 navigation: Unwind back to category selection
-    Navigator.of(context).popUntil(
-      (route) => route.settings.name == 'ReportIssue' || route.isFirst,
-    );
-  }
-
-  void _uploadAnotherPhoto(BuildContext context) {
-    // Step 2 navigation: Unwind back to photo selection for this category
-    bool foundPhotoStep = false;
-    Navigator.of(context).popUntil((route) {
-      if (route.settings.name == 'PhotoStep') {
-        foundPhotoStep = true;
-        return true;
-      }
-      return route.isFirst;
-    });
-
-    if (!foundPhotoStep) {
-      Navigator.of(context).pushReplacement(
-        slideFadeRoute(
-          _PhotoStepScreen(category: category),
-          settings: const RouteSettings(name: 'PhotoStep'),
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AppDarkColors.background : kBackground;
-    final titleColor = isDark ? AppDarkColors.textPrimary : kTextDark;
-    final subColor = isDark ? AppDarkColors.textSecondary : kTextGrey;
-    final cardColor = isDark ? AppDarkColors.surface : Colors.white;
-    final brandPrimary = isDark ? AppDarkColors.primary : kPrimaryGreen;
-
-    return Scaffold(
-      backgroundColor: bgColor,
-      appBar: AppBar(
-        backgroundColor: bgColor,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        title: Text(
-          'Category Validation',
-          style: TextStyle(
-            color: titleColor,
-            fontWeight: FontWeight.w700,
-            fontSize: 18,
-            letterSpacing: -0.2,
-          ),
-        ),
-      ),
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-          child: Column(
-            children: [
-              const Spacer(),
-              Container(
-                width: 80,
-                height: 80,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isDark ? const Color(0x28F59E0B) : Colors.amber.shade50,
-                  border: Border.all(
-                    color: isDark ? const Color(0xFFF59E0B) : Colors.amber.shade600,
-                    width: 2.2,
-                  ),
-                ),
-                child: Icon(
-                  Icons.warning_amber_rounded,
-                  color: isDark ? const Color(0xFFFBBF24) : Colors.amber.shade800,
-                  size: 44,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'Wrong Issue Category',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: titleColor,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isDark ? AppDarkColors.border : const Color(0xFFDCE2DA),
-                    width: 1.1,
-                  ),
-                  boxShadow: isDark ? AppShadows.darkCard : AppShadows.card,
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      message,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        color: titleColor,
-                        height: 1.35,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Divider(
-                      color: isDark ? AppDarkColors.divider : const Color(0xFFE5E5E5),
-                      height: 1,
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.close_rounded,
-                          color: isDark ? const Color(0xFFEF4444) : Colors.red.shade600,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Selected: ${category.title}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? AppDarkColors.textSecondary : Colors.grey.shade800,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.check_circle_outline_rounded,
-                          color: isDark ? AppDarkColors.success : kPrimaryGreen,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Detected: $detectedCategoryTitle',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? const Color(0xFF60A5FA) : kPrimaryGreen,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Please change your selected category or upload a photo matching ${category.title.toLowerCase()}.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: subColor,
-                  height: 1.35,
-                ),
-              ),
-              const Spacer(),
-              _primaryButton(
-                label: 'Change Category',
-                enabled: true,
-                onPressed: () => _changeCategory(context),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 52,
-                child: OutlinedButton(
-                  onPressed: () => _uploadAnotherPhoto(context),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: cardColor,
-                    side: BorderSide(color: brandPrimary, width: 1.4),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: Text(
-                    'Upload Another Photo',
-                    style: TextStyle(
-                      color: brandPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -6018,7 +5792,19 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // 2. CURRENT PROGRESS BANNER
+                // 2. ASSIGNED OFFICER & REPAIR PROGRESS MASCOT CARD
+                _buildAssignedOfficerAndMascotCard(
+                  complaint: complaint,
+                  isDark: isDark,
+                  surfaceColor: surfaceColor,
+                  borderColor: borderColor,
+                  titleColor: titleColor,
+                  subColor: subColor,
+                  brandPrimary: brandPrimary,
+                ),
+                const SizedBox(height: 16),
+
+                // 3. CURRENT PROGRESS BANNER
                 _buildProgressBanner(
                   complaint: complaint,
                   doneCount: doneCount,
@@ -6268,6 +6054,239 @@ class _TimelineScreenState extends State<TimelineScreen> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAssignedOfficerAndMascotCard({
+    required Complaint complaint,
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    final bool isAssigned = complaint.assignedOfficerName != null &&
+        complaint.assignedOfficerName!.trim().isNotEmpty;
+    final bool hasDept = complaint.assignedDepartmentName != null &&
+        complaint.assignedDepartmentName!.trim().isNotEmpty;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor, width: 1.1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 1. Genuine Animated Category Mascot
+          CivicCategoryMascot(
+            category: complaint.category,
+            status: complaint.status,
+            assignedOfficerName: complaint.assignedOfficerName,
+            departmentName: complaint.assignedDepartmentName,
+            height: 190,
+          ),
+
+          // 2. Assigned Officer & Repair Progress Details
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: isAssigned
+                                ? (isDark ? const Color(0xFF1B382B) : const Color(0xFFE8F5E9))
+                                : (isDark ? const Color(0xFF2C2518) : const Color(0xFFFFF8E1)),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Icon(
+                            isAssigned ? Icons.engineering_rounded : Icons.pending_actions_rounded,
+                            size: 16,
+                            color: isAssigned
+                                ? (isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32))
+                                : (isDark ? const Color(0xFFFFD54F) : const Color(0xFFF57F17)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Assigned Officer & Field Dispatch',
+                          style: AppTextStyles.labelMedium.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: titleColor,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: isAssigned
+                            ? (isDark ? const Color(0xFF1B382B) : const Color(0xFFE8F5E9))
+                            : (isDark ? const Color(0xFF2D241E) : const Color(0xFFFFF3E0)),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        isAssigned ? 'Assigned' : 'Awaiting Officer',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: isAssigned
+                              ? (isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32))
+                              : (isDark ? const Color(0xFFFFB74D) : const Color(0xFFE65100)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (isAssigned) ...[
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDark ? AppDarkColors.surfaceElevated : AppColors.surfaceSubdued,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: borderColor, width: 0.8),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 18,
+                              backgroundColor: brandPrimary.withValues(alpha: 0.15),
+                              child: Icon(Icons.person, size: 20, color: brandPrimary),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    complaint.assignedOfficerName!,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                      color: titleColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    hasDept
+                                        ? complaint.assignedDepartmentName!
+                                        : 'Municipal Field Engineering',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: subColor,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: brandPrimary.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                'Field Agent',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: brandPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Divider(height: 1, color: borderColor),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Current Stage: ${complaint.status}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: titleColor,
+                              ),
+                            ),
+                            Text(
+                              'Updated: ${_formatDate(complaint.createdAt)}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: subColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ] else ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF221F17) : const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF5A481B) : const Color(0xFFFDE68A),
+                        width: 1,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Your complaint is awaiting officer assignment.',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          hasDept
+                              ? 'Queued with ${complaint.assignedDepartmentName}. An authorized officer with category permissions will be assigned shortly.'
+                              : 'Municipal supervisors are assigning a qualified field officer based on category permissions and jurisdiction.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? const Color(0xFFD6C8A4) : const Color(0xFF78350F),
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );

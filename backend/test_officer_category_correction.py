@@ -22,10 +22,13 @@ Tests verify:
 import unittest
 import json
 from datetime import datetime
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 from starlette.testclient import TestClient
 
 import main
-from main import app, get_db, SessionLocal, ComplaintDB, ComplaintAIReviewDB
+from main import app, Base, get_db, ComplaintDB, ComplaintAIReviewDB
 from ai.category_mapping import (
     CANONICAL_APP_CATEGORIES,
     CATEGORY_ALIAS_MAP,
@@ -38,10 +41,33 @@ from ai.review_service import ReviewStatus
 class TestOfficerCategoryCorrection(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.test_engine = create_engine(
+            "sqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        cls.TestingSessionLocal = sessionmaker(
+            autocommit=False, autoflush=False, bind=cls.test_engine
+        )
+        Base.metadata.create_all(bind=cls.test_engine)
+
+        def override_get_db():
+            db = cls.TestingSessionLocal()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        app.dependency_overrides[get_db] = override_get_db
         cls.client = TestClient(app)
 
+    @classmethod
+    def tearDownClass(cls):
+        Base.metadata.drop_all(bind=cls.test_engine)
+        app.dependency_overrides.pop(get_db, None)
+
     def setUp(self):
-        self.db = SessionLocal()
+        self.db = self.TestingSessionLocal()
         # Clean any leftover test records
         self._cleanup_test_data()
         # Ensure test officer user exists in DB

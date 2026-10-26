@@ -84,11 +84,27 @@ class TestImagePersistencePipeline(unittest.TestCase):
                     pass
 
     def setUp(self):
+        # Isolate from live Supabase Storage by default so automated tests never hit production storage
+        self._orig_supabase_url = main.SUPABASE_URL
+        self._orig_supabase_key = main.SUPABASE_SERVICE_ROLE_KEY
+        self._orig_supabase_bucket = main.SUPABASE_STORAGE_BUCKET
+        self._orig_app_env = main.APP_ENV
+        main.SUPABASE_URL = ""
+        main.SUPABASE_SERVICE_ROLE_KEY = ""
+        main.SUPABASE_STORAGE_BUCKET = "complaint-images"
+        main.APP_ENV = "development"
+
         # Clear SQLite tables between tests
         db = self.TestingSessionLocal()
         db.query(ComplaintDB).delete()
         db.commit()
         db.close()
+
+    def tearDown(self):
+        main.SUPABASE_URL = self._orig_supabase_url
+        main.SUPABASE_SERVICE_ROLE_KEY = self._orig_supabase_key
+        main.SUPABASE_STORAGE_BUCKET = self._orig_supabase_bucket
+        main.APP_ENV = self._orig_app_env
 
     def test_01_store_complaint_image_success_local(self):
         """Verifies store_complaint_image persists bytes to disk and returns relative path."""
@@ -139,21 +155,22 @@ class TestImagePersistencePipeline(unittest.TestCase):
         mock_val.category_matches = True
 
         # Mock storage failure during submission
-        with patch("ai.unified_validator.validate_civic_report", return_value=mock_val):
-            with patch("ai.validation_service.validate_civic_image", return_value=mock_val):
-                with patch("main.store_complaint_image", side_effect=RuntimeError("Simulated disk full")):
-                    response = self.client.post(
-                        "/complaints/check-and-create",
-                        data={
-                            "category": "Pothole",
-                            "severity": "Medium",
-                            "road_damage_score": "50",
-                            "latitude": "30.292581",
-                            "longitude": "78.106545",
-                            "location": "Test Road",
-                        },
-                        files={"file": ("test.jpg", self.sample_jpeg_bytes, "image/jpeg")},
-                    )
+        with patch("main.find_nearest_road", return_value={"near_road": True, "distance_meters": 5.0, "road_name": "Test Road"}):
+            with patch("ai.unified_validator.validate_civic_report", return_value=mock_val):
+                with patch("ai.validation_service.validate_civic_image", return_value=mock_val):
+                    with patch("main.store_complaint_image", side_effect=RuntimeError("Simulated disk full")):
+                        response = self.client.post(
+                            "/complaints/check-and-create",
+                            data={
+                                "category": "Pothole",
+                                "severity": "Medium",
+                                "road_damage_score": "50",
+                                "latitude": "30.292581",
+                                "longitude": "78.106545",
+                                "location": "Test Road",
+                            },
+                            files={"file": ("test.jpg", self.sample_jpeg_bytes, "image/jpeg")},
+                        )
 
         self.assertEqual(response.status_code, 500)
         self.assertIn("Image persistence failure", response.json()["detail"])
@@ -304,6 +321,72 @@ class TestImagePersistencePipeline(unittest.TestCase):
         self.assertEqual(url_valid, "/complaints/CFX-VALID/image")
         self.assertNotIn("storage/v1/object/public", str(url_valid))
         db.close()
+
+    def test_10_supabase_upload_failure_aborts_when_configured(self):
+        """Verifies that when Supabase Storage is configured, a remote upload failure raises RuntimeError and never silently falls back to local disk."""
+        main.SUPABASE_URL = "https://mock.supabase.co"
+        main.SUPABASE_SERVICE_ROLE_KEY = "sb_secret_mock_key_only"
+        main.SUPABASE_STORAGE_BUCKET = "complaint-images"
+
+        mock_resp = unittest.mock.MagicMock()
+        mock_resp.ok = False
+        mock_resp.status_code = 400
+        mock_resp.text = '{"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}'
+        mock_resp.raise_for_status.side_effect = main.requests.HTTPError("400 Client Error: Bucket not found")
+
+        with patch("main.requests.post", return_value=mock_resp):
+            with self.assertRaises(RuntimeError) as ctx:
+                store_complaint_image(self.sample_jpeg_bytes, "remote_fail.jpg", "image/jpeg")
+            self.assertIn("Failed to persist citizen visual evidence to Supabase Storage", str(ctx.exception))
+            self.assertIn("Bucket not found", str(ctx.exception))
+
+    def test_11_production_env_requires_supabase_configuration(self):
+        """Verifies that in production (APP_ENV != development), missing Supabase credentials fail closed instead of writing only to ephemeral disk."""
+        main.APP_ENV = "production"
+        main.SUPABASE_URL = ""
+        main.SUPABASE_SERVICE_ROLE_KEY = ""
+
+        with self.assertRaises(RuntimeError) as ctx:
+            store_complaint_image(self.sample_jpeg_bytes, "prod_unconfigured.jpg", "image/jpeg")
+        self.assertIn("required in production", str(ctx.exception))
+
+    def test_12_fetch_supabase_storage_distinguishes_404_from_503(self):
+        """Verifies missing remote object returns 404 while temporary network/storage failures return 503."""
+        main.SUPABASE_URL = "https://mock.supabase.co"
+        main.SUPABASE_SERVICE_ROLE_KEY = "sb_secret_mock_key_only"
+        main.SUPABASE_STORAGE_BUCKET = "complaint-images"
+
+        db = self.TestingSessionLocal()
+        complaint = ComplaintDB(
+            id="CFX-TEST-ERR-05",
+            category="Pothole",
+            severity="Medium",
+            status="Submitted",
+            location="Test Road",
+            latitude=30.29,
+            longitude=78.10,
+            road_damage_score=40,
+            image_storage_path="complaints/2026/10/13/missing_or_timeout.jpg",
+        )
+        db.add(complaint)
+        db.commit()
+        db.close()
+
+        # Case A: Supabase returns HTTP 400 with NoSuchKey / statusCode 404 -> endpoint returns HTTP 404
+        mock_404_resp = unittest.mock.MagicMock()
+        mock_404_resp.status_code = 400
+        mock_404_resp.content = b'{"statusCode":"404","error":"not_found","message":"Object not found","code":"NoSuchKey"}'
+        mock_404_resp.text = '{"statusCode":"404","error":"not_found","message":"Object not found","code":"NoSuchKey"}'
+        with patch("main.requests.get", return_value=mock_404_resp):
+            resp_404 = self.client.get("/complaints/CFX-TEST-ERR-05/image")
+            self.assertEqual(resp_404.status_code, 404)
+            self.assertIn("not found on server storage", resp_404.json()["detail"])
+
+        # Case B: Network timeout talking to Supabase -> endpoint returns HTTP 503 (not false 404)
+        with patch("main.requests.get", side_effect=main.requests.Timeout("Connection timed out")):
+            resp_503 = self.client.get("/complaints/CFX-TEST-ERR-05/image")
+            self.assertEqual(resp_503.status_code, 503)
+            self.assertIn("Temporary storage service error", resp_503.json()["detail"])
 
 
 if __name__ == "__main__":

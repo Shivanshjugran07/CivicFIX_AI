@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import uuid
 import random
@@ -45,7 +46,7 @@ from firebase_admin import auth as firebase_auth, credentials, messaging
 
 # ---------------- Load environment variables ----------------
 _backend_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
-load_dotenv(dotenv_path=_backend_env_path, override=True)
+load_dotenv(dotenv_path=_backend_env_path, override=False)
 load_dotenv()
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger("civicfix")
@@ -57,11 +58,13 @@ RESEND_FROM_EMAIL = (
     os.getenv("RESEND_FROM_EMAIL", "CivicFix AI <onboarding@resend.dev>").strip()
     or "CivicFix AI <onboarding@resend.dev>"
 )
-APP_ENV = os.getenv("APP_ENV", "development").lower()
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower() or "development"
 INITIAL_ADMIN_EMAIL = os.getenv("INITIAL_ADMIN_EMAIL", "").strip().lower()
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "complaint-images")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SUPABASE_STORAGE_BUCKET = (
+    os.getenv("SUPABASE_STORAGE_BUCKET", "complaint-images").strip() or "complaint-images"
+)
 COMPLAINT_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "complaint_images")
 os.makedirs(COMPLAINT_IMAGES_DIR, exist_ok=True)
 SEED_DEMO_DATA = os.getenv("SEED_DEMO_DATA", "false").lower() == "true"
@@ -70,6 +73,31 @@ CIVICFIX_UNIFIED_VALIDATION_ENABLED = rollout_manager.is_unified_validation_enab
 
 if not RESEND_API_KEY:
     logger.warning("RESEND_API_KEY is not configured. Email OTP delivery will fail until configured.")
+
+if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET:
+    logger.info(
+        "[CONFIG] Supabase Storage configured (bucket=%s, env=%s)",
+        SUPABASE_STORAGE_BUCKET,
+        APP_ENV,
+    )
+elif APP_ENV != "development":
+    logger.error(
+        "[CONFIG] Supabase Storage is NOT fully configured in %s environment "
+        "(url_present=%s, key_present=%s, bucket=%s). "
+        "Complaint image uploads will fail until SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set.",
+        APP_ENV,
+        bool(SUPABASE_URL),
+        bool(SUPABASE_SERVICE_ROLE_KEY),
+        SUPABASE_STORAGE_BUCKET,
+    )
+else:
+    logger.warning(
+        "[CONFIG] Supabase Storage is not configured (url_present=%s, key_present=%s). "
+        "Using local disk storage (%s) for development only.",
+        bool(SUPABASE_URL),
+        bool(SUPABASE_SERVICE_ROLE_KEY),
+        COMPLAINT_IMAGES_DIR,
+    )
 
 if not DATABASE_URL:
     raise RuntimeError(
@@ -168,6 +196,9 @@ class OfficerDB(Base):
     name = Column(String, nullable=False)
     phone = Column(String, nullable=True)
     department_id = Column(String, nullable=False)
+    assigned_categories = Column(Text, nullable=True)
+    user_id = Column(String, nullable=True)
+    is_active = Column(Boolean, default=True)
 
 
 class UserDB(Base):
@@ -182,11 +213,26 @@ class UserDB(Base):
     otp_expires_at = Column(DateTime, nullable=True)
     fcm_token = Column(String, nullable=True)
     role = Column(String, nullable=False, default="citizen")
+    department_id = Column(String, nullable=True)
+    is_active = Column(Boolean, default=True)
     password_reset_otp_hash = Column(String, nullable=True)
     password_reset_otp_expires_at = Column(DateTime, nullable=True)
     password_reset_token_hash = Column(String, nullable=True)
     password_reset_token_expires_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AuditLogDB(Base):
+    __tablename__ = "audit_logs"
+
+    id = Column(String, primary_key=True, index=True)
+    action = Column(String, nullable=False, index=True)
+    actor_id = Column(String, nullable=False, index=True)
+    actor_email = Column(String, nullable=True)
+    target_id = Column(String, nullable=True, index=True)
+    target_type = Column(String, nullable=True)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 class ComplaintAIReviewDB(Base):
@@ -1066,15 +1112,47 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str):
         logger.warning("Push notification failed: %s", e)
 
 
+def _infer_image_media_type(filename_or_path: Optional[str], content_type: Optional[str] = None) -> str:
+    """Resolve an accurate image MIME type without falling back to generic octet-stream."""
+    if content_type:
+        ct_clean = content_type.split(";")[0].strip().lower()
+        if ct_clean.startswith("image/"):
+            return ct_clean
+    ext = os.path.splitext(filename_or_path or "")[1].lower()
+    if ext == ".png":
+        return "image/png"
+    if ext == ".webp":
+        return "image/webp"
+    if ext in (".heic", ".heif"):
+        return "image/heic"
+    return "image/jpeg"
+
+
 def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optional[str]) -> Optional[str]:
-    """Persist an uploaded image to local storage and optionally to private Supabase Storage."""
+    """
+    Persist an uploaded image to private Supabase Storage (when configured or in production)
+    and to local disk cache. Fails closed with RuntimeError if required remote storage fails
+    or if production storage configuration is missing.
+    """
     if not image_bytes:
         raise ValueError("Cannot persist empty image payload")
 
-    safe_name = os.path.basename(filename or "image.jpg").replace(" ", "_")
+    raw_base = os.path.basename(filename or "image.jpg").strip() or "image.jpg"
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_base)
+    if not os.path.splitext(safe_name)[1]:
+        safe_name = f"{safe_name}.jpg"
     date_path = datetime.utcnow().strftime("%Y/%m/%d")
     unique_name = f"{uuid.uuid4()}-{safe_name}"
     object_path = f"complaints/{date_path}/{unique_name}"
+    resolved_content_type = _infer_image_media_type(safe_name, content_type)
+
+    supabase_configured = bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET)
+    remote_required = supabase_configured or (APP_ENV != "development")
+    if APP_ENV != "development" and not supabase_configured:
+        raise RuntimeError(
+            "Failed to persist citizen visual evidence: Supabase Storage configuration "
+            "(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET) is required in production."
+        )
 
     local_persisted = False
     local_dir = os.path.join(COMPLAINT_IMAGES_DIR, date_path)
@@ -1088,8 +1166,8 @@ def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optio
         logger.error("Local complaint image write failed for '%s': %s", local_file_path, exc)
 
     remote_persisted = False
-    # If Supabase service role key is configured, also upload to private remote bucket
-    if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_STORAGE_BUCKET:
+    remote_error_detail = None
+    if supabase_configured:
         try:
             response = requests.post(
                 f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{object_path}",
@@ -1097,17 +1175,37 @@ def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optio
                 headers={
                     "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
                     "apikey": SUPABASE_SERVICE_ROLE_KEY,
-                    "Content-Type": content_type or "application/octet-stream",
+                    "Content-Type": resolved_content_type,
                     "x-upsert": "false",
                 },
                 timeout=15,
             )
-            response.raise_for_status()
+            if not response.ok:
+                remote_error_detail = f"HTTP {response.status_code}: {(response.text or '')[:200]}"
+                response.raise_for_status()
             remote_persisted = True
-        except requests.RequestException as exc:
-            logger.warning("Supabase Storage upload failed; relying on local disk storage: %s", exc)
+        except Exception as exc:
+            if not remote_error_detail:
+                remote_error_detail = f"{type(exc).__name__}: {exc}"
+            logger.error(
+                "Supabase Storage upload failed for bucket='%s' object='%s': %s",
+                SUPABASE_STORAGE_BUCKET,
+                object_path,
+                remote_error_detail,
+            )
 
-    # Strictly verify persistence. If neither local nor remote storage succeeded, never return a path.
+    if remote_required and not remote_persisted:
+        if local_persisted and os.path.isfile(local_file_path):
+            try:
+                os.remove(local_file_path)
+            except OSError:
+                pass
+        raise RuntimeError(
+            "Failed to persist citizen visual evidence to Supabase Storage "
+            f"(bucket='{SUPABASE_STORAGE_BUCKET}', path='{object_path}'): "
+            f"{remote_error_detail or 'remote upload did not succeed'}"
+        )
+
     if not local_persisted and not remote_persisted:
         raise RuntimeError(
             "Failed to persist citizen visual evidence: local disk write and remote storage upload both failed."
@@ -1119,11 +1217,13 @@ def store_complaint_image(image_bytes: bytes, filename: str, content_type: Optio
 def fetch_supabase_storage_object(object_path: str) -> Optional[tuple[bytes, str]]:
     """
     Safely retrieves an authentic image object from private Supabase Storage using service-role credentials.
-    Returns (bytes, content_type) if found, or None if not found, unauthorized, or bucket missing.
+    Returns (bytes, content_type) if found, None if genuinely missing (404 / NoSuchKey) or unconfigured,
+    and raises HTTPException(503) on temporary storage/network/auth errors.
     """
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY or not SUPABASE_STORAGE_BUCKET or not object_path:
         return None
-    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{object_path}"
+    clean_path = object_path.lstrip("/")
+    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_STORAGE_BUCKET}/{clean_path}"
     try:
         resp = requests.get(
             url,
@@ -1133,13 +1233,44 @@ def fetch_supabase_storage_object(object_path: str) -> Optional[tuple[bytes, str
             },
             timeout=15,
         )
-        if resp.status_code == 200 and resp.content:
-            content_type = resp.headers.get("content-type") or "image/jpeg"
-            return resp.content, content_type
-        return None
     except requests.RequestException as exc:
-        logger.warning("Supabase Storage retrieval error for '%s': %s", object_path, exc)
+        logger.warning(
+            "Supabase Storage network/timeout error for bucket='%s' object='%s': %s",
+            SUPABASE_STORAGE_BUCKET,
+            clean_path,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Temporary storage service error while retrieving complaint image.",
+        ) from exc
+
+    if resp.status_code == 200 and resp.content:
+        content_type = _infer_image_media_type(clean_path, resp.headers.get("content-type"))
+        return resp.content, content_type
+
+    body_text = (resp.text or "").lower()
+    if resp.status_code == 404 or (
+        resp.status_code == 400
+        and any(
+            marker in body_text
+            for marker in ("not_found", "nosuchkey", "object not found", '"statuscode":"404"', '"statuscode": "404"')
+        )
+        and "bucket not found" not in body_text
+    ):
         return None
+
+    logger.error(
+        "Supabase Storage error for bucket='%s' object='%s': status=%s body=%s",
+        SUPABASE_STORAGE_BUCKET,
+        clean_path,
+        resp.status_code,
+        (resp.text or "")[:200],
+    )
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=f"Storage service error (HTTP {resp.status_code}) while retrieving complaint image.",
+    )
 
 
 def _get_category_fallback_image(category: str) -> Optional[str]:
@@ -1220,6 +1351,9 @@ class OfficerCreate(BaseModel):
     name: str
     phone: Optional[str] = None
     department_id: str
+    user_id: Optional[str] = None
+    assigned_categories: Optional[list[str]] = None
+    is_active: Optional[bool] = True
 
 
 class OfficerOut(BaseModel):
@@ -1228,6 +1362,49 @@ class OfficerOut(BaseModel):
     phone: Optional[str] = None
     department_id: str
     department_name: str
+    user_id: Optional[str] = None
+    role: Optional[str] = None
+    is_active: bool = True
+    assigned_categories: list[str] = []
+
+
+class OfficerCategoriesUpdate(BaseModel):
+    categories: list[str]
+
+
+class OfficerStatusUpdate(BaseModel):
+    is_active: bool
+
+
+class UserOut(BaseModel):
+    id: str
+    name: str
+    email: str
+    role: str
+    department_id: Optional[str] = None
+    department_name: Optional[str] = None
+    is_active: bool = True
+    is_verified: bool = True
+    created_at: Optional[str] = None
+
+
+class UserRoleUpdate(BaseModel):
+    role: str
+
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+
+
+class AuditLogOut(BaseModel):
+    id: str
+    action: str
+    actor_id: str
+    actor_email: Optional[str] = None
+    target_id: Optional[str] = None
+    target_type: Optional[str] = None
+    details: Optional[str] = None
+    created_at: str
 
 
 class AssignRequest(BaseModel):
@@ -1296,7 +1473,11 @@ class UserOut(BaseModel):
     name: str
     email: str
     role: Optional[str] = "citizen"
-
+    department_id: Optional[str] = None
+    department_name: Optional[str] = None
+    is_active: bool = True
+    is_verified: bool = True
+    created_at: Optional[str] = None
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -1789,8 +1970,7 @@ def get_complaint_image(
 
         for candidate in local_candidates:
             if os.path.isfile(candidate):
-                ext = os.path.splitext(candidate)[1].lower()
-                media_type = "image/png" if ext == ".png" else "image/jpeg"
+                media_type = _infer_image_media_type(candidate)
                 return FileResponse(candidate, media_type=media_type)
 
         if c.image_storage_path.startswith("http"):
@@ -1811,8 +1991,7 @@ def get_complaint_image(
     ]
     for candidate in id_candidates:
         if os.path.isfile(candidate):
-            ext = os.path.splitext(candidate)[1].lower()
-            media_type = "image/png" if ext == ".png" else "image/jpeg"
+            media_type = _infer_image_media_type(candidate)
             return FileResponse(candidate, media_type=media_type)
 
     # 4. Evidence Integrity: Strictly never serve unrelated benchmark images for citizen complaints.
@@ -2478,7 +2657,17 @@ async def check_and_create_complaint(
                         else ("AUDIT_SAMPLE" if is_sampled
                               else "VALIDATED_SUBMISSION")))
         )
-        dets_list = getattr(val_result, "detections", None) or []
+        dets_list = getattr(val_result, "all_detections", None) or getattr(val_result, "detections", None) or []
+        predicted_boxes = [
+            {
+                "class_id": d.class_id,
+                "class_name": d.class_name,
+                "confidence": round(d.confidence, 4),
+                "bbox": d.bbox_normalized,
+            }
+            for d in dets_list
+            if hasattr(d, "bbox_normalized") and d.bbox_normalized
+        ]
         candidate1_detection = getattr(val_result, "best_detection", None)
         candidate1_confidence = getattr(candidate1_detection, "confidence", None)
         feat_dict = extract_feature_vector(
@@ -2507,6 +2696,7 @@ async def check_and_create_complaint(
                 "user_description": user_description or "",
                 "candidate1_confidence_available": candidate1_confidence is not None,
                 "needs_human_review": is_needs_review,
+                "predicted_boxes": predicted_boxes,
             },
         )
         if is_needs_review and not review_candidate:
@@ -2515,7 +2705,11 @@ async def check_and_create_complaint(
         db.refresh(new_complaint)
     except Exception as exc:
         db.rollback()
-        logger.exception("Atomic persistence failure during complaint creation: %s", exc)
+        logger.exception(
+            "Atomic persistence failure during complaint creation (orphaned_image_storage_path='%s'): %s",
+            image_storage_path,
+            exc,
+        )
         if isinstance(exc, HTTPException):
             raise exc
         raise HTTPException(
@@ -2610,18 +2804,57 @@ def create_department(
     return DepartmentOut(id=dept.id, name=dept.name)
 
 
+def log_audit_event(
+    db: Session,
+    action: str,
+    actor_id: str,
+    actor_email: Optional[str] = None,
+    target_id: Optional[str] = None,
+    target_type: Optional[str] = None,
+    details: Optional[Any] = None,
+) -> AuditLogDB:
+    details_str = json.dumps(details) if isinstance(details, (dict, list)) else (str(details) if details else None)
+    log_entry = AuditLogDB(
+        id=str(uuid.uuid4()),
+        action=action,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        target_id=target_id,
+        target_type=target_type,
+        details=details_str,
+        created_at=datetime.utcnow(),
+    )
+    db.add(log_entry)
+    return log_entry
+
+
 @app.get("/admin/officers", response_model=list[OfficerOut])
 def list_officers(db: Session = Depends(get_db), _: UserDB = Depends(require_municipality_user)):
     officers = db.query(OfficerDB).all()
     result = []
     for o in officers:
         dept = db.query(DepartmentDB).filter(DepartmentDB.id == o.department_id).first()
+        linked_user = db.query(UserDB).filter(UserDB.id == o.user_id).first() if o.user_id else None
+
+        assigned_cats = []
+        if o.assigned_categories:
+            try:
+                assigned_cats = json.loads(o.assigned_categories)
+                if not isinstance(assigned_cats, list):
+                    assigned_cats = [o.assigned_categories]
+            except Exception:
+                assigned_cats = [c.strip() for c in o.assigned_categories.split(",") if c.strip()]
+
         result.append(OfficerOut(
             id=o.id,
             name=o.name,
             phone=o.phone,
             department_id=o.department_id,
             department_name=dept.name if dept else "Unknown",
+            user_id=o.user_id,
+            role=linked_user.role if linked_user else ("municipality" if o.is_active is not False else None),
+            is_active=bool(o.is_active is not False),
+            assigned_categories=assigned_cats,
         ))
     return result
 
@@ -2630,19 +2863,32 @@ def list_officers(db: Session = Depends(get_db), _: UserDB = Depends(require_mun
 def create_officer(
     payload: OfficerCreate,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(require_municipality_user),
+    current_user: UserDB = Depends(require_municipality_user),
 ):
     dept = db.query(DepartmentDB).filter(DepartmentDB.id == payload.department_id).first()
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found")
 
+    assigned_cats_json = json.dumps(payload.assigned_categories) if payload.assigned_categories else None
     officer = OfficerDB(
         id=str(uuid.uuid4()),
         name=payload.name,
         phone=payload.phone,
         department_id=payload.department_id,
+        user_id=payload.user_id,
+        assigned_categories=assigned_cats_json,
+        is_active=True if payload.is_active is None else payload.is_active,
     )
     db.add(officer)
+    log_audit_event(
+        db=db,
+        action="OFFICER_CREATE",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        target_id=officer.id,
+        target_type="OFFICER",
+        details={"name": officer.name, "department_id": officer.department_id, "categories": payload.assigned_categories},
+    )
     db.commit()
     db.refresh(officer)
     return OfficerOut(
@@ -2651,7 +2897,239 @@ def create_officer(
         phone=officer.phone,
         department_id=officer.department_id,
         department_name=dept.name,
+        user_id=officer.user_id,
+        role="municipality",
+        is_active=bool(officer.is_active is not False),
+        assigned_categories=payload.assigned_categories or [],
     )
+
+
+@app.patch("/admin/officers/{officer_id}/categories", response_model=OfficerOut)
+def update_officer_categories(
+    officer_id: str,
+    payload: OfficerCategoriesUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(require_municipality_user),
+):
+    officer = db.query(OfficerDB).filter(OfficerDB.id == officer_id).first()
+    if not officer:
+        raise HTTPException(status_code=404, detail="Officer not found")
+
+    valid_categories = []
+    for cat in payload.categories:
+        normalized = normalize_app_category(cat)
+        valid_categories.append(normalized)
+
+    prev_categories = []
+    if officer.assigned_categories:
+        try:
+            prev_categories = json.loads(officer.assigned_categories)
+        except Exception:
+            prev_categories = [officer.assigned_categories]
+
+    officer.assigned_categories = json.dumps(valid_categories)
+    log_audit_event(
+        db=db,
+        action="CATEGORY_PERMISSION_UPDATE",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        target_id=officer.id,
+        target_type="OFFICER",
+        details={"previous": prev_categories, "updated": valid_categories},
+    )
+    db.commit()
+    db.refresh(officer)
+
+    dept = db.query(DepartmentDB).filter(DepartmentDB.id == officer.department_id).first()
+    linked_user = db.query(UserDB).filter(UserDB.id == officer.user_id).first() if officer.user_id else None
+
+    return OfficerOut(
+        id=officer.id,
+        name=officer.name,
+        phone=officer.phone,
+        department_id=officer.department_id,
+        department_name=dept.name if dept else "Unknown",
+        user_id=officer.user_id,
+        role=linked_user.role if linked_user else ("municipality" if officer.is_active is not False else None),
+        is_active=bool(officer.is_active is not False),
+        assigned_categories=valid_categories,
+    )
+
+
+@app.patch("/admin/officers/{officer_id}/status", response_model=OfficerOut)
+def update_officer_status(
+    officer_id: str,
+    payload: OfficerStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(require_municipality_user),
+):
+    officer = db.query(OfficerDB).filter(OfficerDB.id == officer_id).first()
+    if not officer:
+        raise HTTPException(status_code=404, detail="Officer not found")
+
+    prev_status = bool(officer.is_active is not False)
+    officer.is_active = payload.is_active
+    log_audit_event(
+        db=db,
+        action="OFFICER_STATUS_CHANGE",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        target_id=officer.id,
+        target_type="OFFICER",
+        details={"previous_status": prev_status, "new_status": payload.is_active},
+    )
+    db.commit()
+    db.refresh(officer)
+
+    dept = db.query(DepartmentDB).filter(DepartmentDB.id == officer.department_id).first()
+    linked_user = db.query(UserDB).filter(UserDB.id == officer.user_id).first() if officer.user_id else None
+    assigned_cats = []
+    if officer.assigned_categories:
+        try:
+            assigned_cats = json.loads(officer.assigned_categories)
+        except Exception:
+            pass
+
+    return OfficerOut(
+        id=officer.id,
+        name=officer.name,
+        phone=officer.phone,
+        department_id=officer.department_id,
+        department_name=dept.name if dept else "Unknown",
+        user_id=officer.user_id,
+        role=linked_user.role if linked_user else ("municipality" if officer.is_active is not False else None),
+        is_active=bool(officer.is_active is not False),
+        assigned_categories=assigned_cats,
+    )
+
+
+@app.get("/admin/users", response_model=list[UserOut])
+def list_users(db: Session = Depends(get_db), _: UserDB = Depends(require_municipality_user)):
+    users = db.query(UserDB).all()
+    departments = {d.id: d.name for d in db.query(DepartmentDB).all()}
+    result = []
+    for u in users:
+        dept_name = departments.get(u.department_id) if u.department_id else None
+        result.append(UserOut(
+            id=u.id,
+            name=u.name,
+            email=u.email,
+            role=u.role,
+            department_id=u.department_id,
+            department_name=dept_name,
+            is_active=bool(u.is_active is not False),
+            is_verified=bool(u.is_verified),
+            created_at=u.created_at.isoformat() if u.created_at else None,
+        ))
+    return result
+
+
+@app.patch("/admin/users/{user_id}/role", response_model=UserOut)
+def update_user_role(
+    user_id: str,
+    payload: UserRoleUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(require_municipality_user),
+):
+    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    target_role = payload.role.strip().lower()
+    allowed_roles = {"admin", "municipality", "reviewer", "citizen"}
+    if target_role not in allowed_roles:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid role '{payload.role}'. Must be one of: {', '.join(sorted(allowed_roles))}",
+        )
+
+    prev_role = user.role
+    user.role = target_role
+    log_audit_event(
+        db=db,
+        action="ROLE_CHANGE",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        target_id=user.id,
+        target_type="USER",
+        details={"previous_role": prev_role, "new_role": target_role},
+    )
+    db.commit()
+    db.refresh(user)
+
+    dept = db.query(DepartmentDB).filter(DepartmentDB.id == user.department_id).first() if user.department_id else None
+    return UserOut(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        role=user.role,
+        department_id=user.department_id,
+        department_name=dept.name if dept else None,
+        is_active=bool(user.is_active is not False),
+        is_verified=bool(user.is_verified),
+        created_at=user.created_at.isoformat() if user.created_at else None,
+    )
+
+
+@app.patch("/admin/users/{user_id}/status", response_model=UserOut)
+def update_user_status(
+    user_id: str,
+    payload: UserStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(require_municipality_user),
+):
+    user = db.query(UserDB).filter(UserDB.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    prev_status = bool(user.is_active is not False)
+    user.is_active = payload.is_active
+    log_audit_event(
+        db=db,
+        action="USER_STATUS_CHANGE",
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        target_id=user.id,
+        target_type="USER",
+        details={"previous_status": prev_status, "new_status": payload.is_active},
+    )
+    db.commit()
+    db.refresh(user)
+
+    dept = db.query(DepartmentDB).filter(DepartmentDB.id == user.department_id).first() if user.department_id else None
+    return UserOut(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        role=user.role,
+        department_id=user.department_id,
+        department_name=dept.name if dept else None,
+        is_active=bool(user.is_active is not False),
+        is_verified=bool(user.is_verified),
+        created_at=user.created_at.isoformat() if user.created_at else None,
+    )
+
+
+@app.get("/admin/audit-logs", response_model=list[AuditLogOut])
+def get_audit_logs(
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(require_municipality_user),
+):
+    logs = db.query(AuditLogDB).order_by(AuditLogDB.created_at.desc()).limit(limit).all()
+    return [
+        AuditLogOut(
+            id=log.id,
+            action=log.action,
+            actor_id=log.actor_id,
+            actor_email=log.actor_email,
+            target_id=log.target_id,
+            target_type=log.target_type,
+            details=log.details,
+            created_at=log.created_at.isoformat(),
+        )
+        for log in logs
+    ]
 
 
 @app.patch("/complaints/{complaint_id}/assign", response_model=Complaint)
@@ -2659,7 +3137,7 @@ def assign_complaint(
     complaint_id: str,
     payload: AssignRequest,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(require_municipality_user),
+    current_user: UserDB = Depends(require_municipality_user),
 ):
     c = db.query(ComplaintDB).filter(ComplaintDB.id == complaint_id).first()
     if not c:
@@ -2667,6 +3145,8 @@ def assign_complaint(
 
     assigned_dept_name = None
     assigned_officer_name = None
+    prev_officer_id = c.assigned_officer_id
+    prev_dept_id = c.assigned_department_id
 
     if payload.department_id is not None:
         dept = db.query(DepartmentDB).filter(DepartmentDB.id == payload.department_id).first()
@@ -2679,6 +3159,28 @@ def assign_complaint(
         officer = db.query(OfficerDB).filter(OfficerDB.id == payload.officer_id).first()
         if not officer:
             raise HTTPException(status_code=404, detail="Officer not found")
+
+        # Check active status
+        if officer.is_active is False:
+            raise HTTPException(status_code=422, detail=f"Officer '{officer.name}' is deactivated and cannot be assigned.")
+
+        # Check category permissions
+        if officer.assigned_categories:
+            try:
+                allowed_cats = json.loads(officer.assigned_categories)
+                if isinstance(allowed_cats, list) and len(allowed_cats) > 0:
+                    norm_complaint_cat = normalize_app_category(c.category)
+                    norm_allowed_cats = [normalize_app_category(cat) for cat in allowed_cats]
+                    if norm_complaint_cat not in norm_allowed_cats:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=f"Officer '{officer.name}' does not have permission for category '{c.category}'.",
+                        )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+
         c.assigned_officer_id = payload.officer_id
         assigned_officer_name = officer.name
         # An officer always belongs to one department. Reject contradictory
@@ -2695,6 +3197,26 @@ def assign_complaint(
     status_changed_to_in_progress = c.status == "Submitted"
     if status_changed_to_in_progress:
         c.status = "In Progress"
+
+    # Log audit event
+    assignment_action = "COMPLAINT_REASSIGNMENT" if prev_officer_id else "COMPLAINT_ASSIGNMENT"
+    log_audit_event(
+        db=db,
+        action=assignment_action,
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        target_id=c.id,
+        target_type="COMPLAINT",
+        details={
+            "complaint_id": c.id,
+            "category": c.category,
+            "previous_officer_id": prev_officer_id,
+            "new_officer_id": c.assigned_officer_id,
+            "previous_department_id": prev_dept_id,
+            "new_department_id": c.assigned_department_id,
+            "status": c.status,
+        },
+    )
 
     db.commit()
     db.refresh(c)

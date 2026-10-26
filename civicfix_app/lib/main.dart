@@ -19,7 +19,6 @@ import 'core/theme/app_radius.dart';
 import 'core/theme/app_shadows.dart';
 import 'core/theme/app_icons.dart';
 import 'widgets/civic_entry_transition.dart';
-
 import 'core/theme/theme_controller.dart';
 import 'widgets/civic_rain_painter.dart';
 import 'widgets/operational_portal_ui.dart';
@@ -30,7 +29,6 @@ import 'civic_hero_welcome_screen.dart';
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
 }
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();

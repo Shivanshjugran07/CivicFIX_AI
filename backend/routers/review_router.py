@@ -8,9 +8,10 @@ AI review tickets with strict server-side RBAC and contract validation.
 
 import os
 import json
+import uuid
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, validator, root_validator
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 review_router = APIRouter(prefix="/reviews", tags=["AI Reviews"])
@@ -29,10 +30,24 @@ CANONICAL_ANNOTATION_CLASSES: Dict[int, str] = {
 
 
 class AnnotationBoxItem(BaseModel):
+    id: Optional[str] = Field(None, description="Stable unique annotation identifier")
     class_id: int = Field(..., ge=0, le=6, description="Canonical class ID (0..6)")
+
+    @root_validator(pre=True)
+    def map_aliases(cls, values):
+        if not isinstance(values, dict):
+            return values
+        if "class_id" not in values and "canonical_class_id" in values:
+            values["class_id"] = values["canonical_class_id"]
+        if "bbox" not in values and "coordinates" in values:
+            values["bbox"] = values["coordinates"]
+        return values
     class_name: Optional[str] = Field(None, description="Canonical class name")
     bbox: List[float] = Field(..., min_items=4, max_items=4, description="Normalized coordinates [x1, y1, x2, y2]")
     confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    source: Optional[str] = Field("human", description="Source: 'human' or 'ai'")
+    status: Optional[str] = Field(None, description="Annotation status: DRAFT, SAVED, PENDING_VERIFICATION, VERIFIED, REJECTED, EXPORT_ELIGIBLE")
+    created_at: Optional[str] = None
 
     @validator("bbox")
     def validate_bbox_bounds(cls, v):
@@ -55,6 +70,13 @@ class AnnotationBoxItem(BaseModel):
 
 class SaveAnnotationsRequest(BaseModel):
     annotations: List[AnnotationBoxItem] = Field(default_factory=list)
+    notes: Optional[str] = Field(None, max_length=1000)
+    status: Optional[str] = Field(None, description="Optional target status, e.g. PENDING_VERIFICATION or SAVED")
+
+
+class VerifyAnnotationsRequest(BaseModel):
+    action: str = Field(..., description="'APPROVE' or 'REJECT'")
+    rejection_reason: Optional[str] = Field(None, max_length=1000, description="Mandatory when action is REJECT")
     notes: Optional[str] = Field(None, max_length=1000)
 
 
@@ -414,6 +436,63 @@ def submit_mobile_label(
     }
 
 
+def _compute_ml_data_summary(review: Any, complaint: Optional[Any], db: Optional[Session] = None) -> Dict[str, Any]:
+    from ai.dataset_pipeline import check_annotation_dataset_eligibility
+
+    meta = {}
+    if getattr(review, "audit_metadata", None):
+        try:
+            parsed = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
+            if isinstance(parsed, dict):
+                meta = parsed
+        except Exception:
+            meta = {}
+
+    human_annotations = meta.get("human_annotations") or []
+    count = len(human_annotations)
+    ann_status = meta.get("annotation_status")
+    verification = meta.get("verification") or {}
+    ver_status = verification.get("status") if isinstance(verification, dict) else None
+
+    verified_count = 0
+    pending_count = 0
+    rejected_count = 0
+
+    if count == 0:
+        lifecycle_status = "NO_ANNOTATIONS"
+    elif ann_status == "REJECTED" or ver_status == "REJECTED":
+        lifecycle_status = "REJECTED"
+        rejected_count = count
+    elif ann_status in ("VERIFIED", "EXPORT_ELIGIBLE") or ver_status == "VERIFIED":
+        verified_count = count
+        lifecycle_status = "VERIFIED"
+    else:
+        pending_count = count
+        lifecycle_status = "PENDING_VERIFICATION" if ann_status != "SAVED" else "SAVED"
+
+    eligibility = check_annotation_dataset_eligibility(review, complaint, db)
+    if lifecycle_status == "VERIFIED" and eligibility.get("is_eligible"):
+        lifecycle_status = "EXPORT_ELIGIBLE"
+
+    return {
+        "status": lifecycle_status.replace("_", " "),
+        "human_annotation_count": count,
+        "verified_annotation_count": verified_count,
+        "pending_annotation_count": pending_count,
+        "rejected_annotation_count": rejected_count,
+        "lifecycle_status": lifecycle_status,
+        "dataset_eligibility_status": eligibility.get("status", "NOT_ELIGIBLE"),
+        "is_eligible": eligibility.get("is_eligible", False),
+        "missing_prerequisites": eligibility.get("failed_checks", []),
+        "passed_checks": eligibility.get("passed_checks", []),
+        "last_annotated_at": meta.get("last_annotated_at"),
+        "last_annotated_by": meta.get("last_annotated_by"),
+        "last_verifier": verification.get("verified_by") if isinstance(verification, dict) else None,
+        "last_verified_at": verification.get("verified_at") if isinstance(verification, dict) else None,
+        "rejection_reason": verification.get("rejection_reason") if isinstance(verification, dict) else None,
+    }
+
+
 @review_router.get("/complaint/{complaint_id}")
 def get_complaint_review_info(
     complaint_id: str,
@@ -472,8 +551,24 @@ def get_complaint_review_info(
 
     image_url = _build_image_url(complaint.image_storage_path, complaint.id)
 
+    dept_name = None
+    if complaint.assigned_department_id:
+        from main import DepartmentDB
+        d = db.query(DepartmentDB).filter(DepartmentDB.id == complaint.assigned_department_id).first()
+        dept_name = d.name if d else None
+
+    officer_name = None
+    if complaint.assigned_officer_id:
+        from main import OfficerDB
+        o = db.query(OfficerDB).filter(OfficerDB.id == complaint.assigned_officer_id).first()
+        officer_name = o.name if o else None
+
     return {
         "complaint_id": complaint.id,
+        "assigned_department_id": complaint.assigned_department_id,
+        "assigned_department_name": dept_name,
+        "assigned_officer_id": complaint.assigned_officer_id,
+        "assigned_officer_name": officer_name,
         "category": complaint.category,
         "status": complaint.status,
         "location": complaint.location,
@@ -504,6 +599,7 @@ def get_complaint_review_info(
         },
         "human_annotations": meta.get("human_annotations", []) if (meta and isinstance(meta, dict)) else [],
         "predicted_boxes": meta.get("predicted_boxes", []) if (meta and isinstance(meta, dict)) else [],
+        "ml_data_summary": _compute_ml_data_summary(review, complaint, db),
     }
 
 
@@ -516,7 +612,8 @@ def get_complaint_annotations(
     db: Session = Depends(main.get_db),
 ):
     """
-    Fetches human ground-truth annotations and canonical class metadata for a complaint image.
+    Fetches human ground-truth annotations, lifecycle status, verification audit,
+    and canonical class metadata for a complaint image.
     Supports either complaint_id or review_id in URL path for maximum client compatibility.
     Strictly protected by reviewer/admin RBAC.
     """
@@ -553,11 +650,13 @@ def get_complaint_annotations(
     predicted_boxes = []
     last_annotated_at = None
     last_annotated_by = None
+    meta = {}
 
     if review and review.audit_metadata:
         try:
-            meta = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
-            if isinstance(meta, dict):
+            parsed = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
+            if isinstance(parsed, dict):
+                meta = parsed
                 human_annotations = meta.get("human_annotations", [])
                 predicted_boxes = meta.get("predicted_boxes", [])
                 last_annotated_at = meta.get("last_annotated_at")
@@ -565,12 +664,25 @@ def get_complaint_annotations(
         except Exception:
             pass
 
+    summary = _compute_ml_data_summary(review, complaint, db)
+
     return {
         "complaint_id": complaint.id,
         "review_id": review.id if review else None,
         "annotations": human_annotations,
+        "human_annotations": human_annotations,
         "predicted_boxes": predicted_boxes,
         "count": len(human_annotations),
+        "status": summary["lifecycle_status"],
+        "verification": meta.get("verification"),
+        "dataset_eligibility": {
+            "status": summary["dataset_eligibility_status"],
+            "is_eligible": summary["is_eligible"],
+            "missing_prerequisites": summary["missing_prerequisites"],
+            "passed_checks": summary["passed_checks"],
+        },
+        "ml_data_summary": summary,
+        "annotation_history": meta.get("annotation_history", []),
         "last_annotated_at": last_annotated_at,
         "last_annotated_by": last_annotated_by,
         "canonical_classes": CANONICAL_ANNOTATION_CLASSES,
@@ -591,6 +703,7 @@ def save_complaint_annotations(
     Supports either complaint_id or review_id in URL path for maximum client compatibility.
     Strictly validated against canonical class mapping (0..6) and normalized coordinates.
     Persisted safely within audit_metadata without mutating complaint lifecycle status or DB schema.
+    Maintains stable IDs and versioned audit history.
     """
     from main import ComplaintDB, ComplaintAIReviewDB
     from ai.review_service import create_review_candidate
@@ -657,22 +770,54 @@ def save_complaint_annotations(
     reviewer_id = getattr(current_user, "id", None) or str(current_user)
     reviewer_role = getattr(current_user, "role", "reviewer")
     now_iso = datetime.utcnow().isoformat()
+    ann_status = payload.status or "PENDING_VERIFICATION"
 
-    serialized_annotations = [
-        (a.model_dump() if hasattr(a, "model_dump") else a.dict())
-        for a in payload.annotations
-    ]
+    serialized_annotations = []
+    for a in payload.annotations:
+        item = (a.model_dump() if hasattr(a, "model_dump") else a.dict())
+        if not item.get("id"):
+            item["id"] = f"ann_{uuid.uuid4().hex[:12]}"
+        item["source"] = "human"
+        item["status"] = ann_status
+        if not item.get("created_at"):
+            item["created_at"] = now_iso
+        serialized_annotations.append(item)
+
+    # Preserve audit history before overwriting
+    if meta.get("human_annotations") and len(meta.get("human_annotations")) > 0:
+        history = meta.get("annotation_history", [])
+        if not isinstance(history, list):
+            history = []
+        history.append({
+            "version": len(history) + 1,
+            "saved_at": meta.get("last_annotated_at", now_iso),
+            "saved_by": meta.get("last_annotated_by"),
+            "role": meta.get("last_annotated_role"),
+            "count": meta.get("annotation_count", len(meta["human_annotations"])),
+            "annotations": meta["human_annotations"],
+            "notes": meta.get("annotation_notes"),
+            "status": meta.get("annotation_status"),
+        })
+        meta["annotation_history"] = history
+
     meta["human_annotations"] = serialized_annotations
     meta["last_annotated_by"] = reviewer_id
     meta["last_annotated_role"] = reviewer_role
     meta["last_annotated_at"] = now_iso
     meta["annotation_count"] = len(serialized_annotations)
+    meta["annotation_status"] = ann_status
     if payload.notes:
         meta["annotation_notes"] = payload.notes
+
+    # Clear previous verification when re-saving annotations
+    if "verification" in meta:
+        meta["previous_verification"] = meta.pop("verification")
 
     review.audit_metadata = json.dumps(meta)
     db.commit()
     db.refresh(review)
+
+    summary = _compute_ml_data_summary(review, complaint, db)
 
     return {
         "status": "success",
@@ -682,6 +827,208 @@ def save_complaint_annotations(
         "annotated_by": reviewer_id,
         "saved_at": now_iso,
         "count": len(serialized_annotations),
+        "annotation_status": ann_status,
+        "ml_data_summary": summary,
+        "history_count": len(meta.get("annotation_history", [])),
+    }
+
+
+@review_router.post("/complaint/{complaint_id}/verify-annotations")
+@review_router.post("/{review_id}/verify-annotations")
+def verify_complaint_annotations(
+    payload: VerifyAnnotationsRequest,
+    complaint_id: str = None,
+    review_id: str = None,
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Enables authorized supervisors/admins to approve or reject saved human annotations.
+    Strictly requires a rejection reason on REJECT.
+    Updates lifecycle status and re-runs dataset eligibility without modifying complaint lifecycle.
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+    from ai.dataset_pipeline import check_annotation_dataset_eligibility
+
+    target_id = complaint_id or review_id
+    complaint = db.query(ComplaintDB).filter(ComplaintDB.id == target_id).first()
+    review = None
+
+    if not complaint:
+        review = db.query(ComplaintAIReviewDB).filter(ComplaintAIReviewDB.id == target_id).first()
+        if review:
+            complaint = db.query(ComplaintDB).filter(ComplaintDB.id == review.complaint_id).first()
+
+    if not complaint:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Complaint or review record '{target_id}' not found.",
+        )
+
+    if not review:
+        review = db.query(ComplaintAIReviewDB).filter(ComplaintAIReviewDB.complaint_id == complaint.id).first()
+
+    if not review:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No review record exists for complaint '{complaint.id}'. Save annotations first.",
+        )
+
+    meta = {}
+    if review.audit_metadata:
+        try:
+            parsed = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
+            if isinstance(parsed, dict):
+                meta = parsed
+        except Exception:
+            meta = {}
+
+    human_annotations = meta.get("human_annotations") or []
+    if not human_annotations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot verify empty annotations. Save at least one bounding box first.",
+        )
+
+    action = payload.action.strip().upper()
+    reviewer_id = getattr(current_user, "id", None) or str(current_user)
+    reviewer_role = getattr(current_user, "role", "reviewer")
+    now_iso = datetime.utcnow().isoformat()
+
+    if action == "REJECT":
+        if not payload.rejection_reason or not payload.rejection_reason.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A valid rejection reason is mandatory when rejecting annotations.",
+            )
+        new_status = "REJECTED"
+        ver_record = {
+            "status": "REJECTED",
+            "verified_by": reviewer_id,
+            "verifier_role": reviewer_role,
+            "verified_at": now_iso,
+            "rejection_reason": payload.rejection_reason.strip(),
+            "notes": payload.notes,
+        }
+        for box in human_annotations:
+            box["status"] = "REJECTED"
+
+    elif action == "APPROVE":
+        new_status = "VERIFIED"
+        ver_record = {
+            "status": "VERIFIED",
+            "verified_by": reviewer_id,
+            "verifier_role": reviewer_role,
+            "verified_at": now_iso,
+            "rejection_reason": None,
+            "notes": payload.notes,
+        }
+        for box in human_annotations:
+            box["status"] = "VERIFIED"
+
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid verification action '{payload.action}'. Expected 'APPROVE' or 'REJECT'.",
+        )
+
+    meta["annotation_status"] = new_status
+    meta["verification"] = ver_record
+    meta["human_annotations"] = human_annotations
+
+    ver_history = meta.get("verification_history", [])
+    if not isinstance(ver_history, list):
+        ver_history = []
+    ver_history.append(ver_record)
+    meta["verification_history"] = ver_history
+
+    review.audit_metadata = json.dumps(meta)
+    eligibility = check_annotation_dataset_eligibility(review, complaint, db)
+    meta["dataset_eligibility"] = eligibility
+    if action == "APPROVE" and eligibility.get("is_eligible"):
+        meta["annotation_status"] = "EXPORT_ELIGIBLE"
+        for box in human_annotations:
+            box["status"] = "EXPORT_ELIGIBLE"
+
+    review.audit_metadata = json.dumps(meta)
+    db.commit()
+    db.refresh(review)
+
+    summary = _compute_ml_data_summary(review, complaint, db)
+
+    return {
+        "status": "success",
+        "action": action,
+        "complaint_id": complaint.id,
+        "review_id": review.id,
+        "annotation_status": meta["annotation_status"],
+        "verification": ver_record,
+        "dataset_eligibility": eligibility,
+        "ml_data_summary": summary,
+        "annotations": human_annotations,
+    }
+
+
+@review_router.get("/annotations/pending")
+def get_pending_verification_annotations(
+    current_user: Any = Depends(require_reviewer_user),
+    db: Session = Depends(main.get_db),
+):
+    """
+    Returns complaints that have human annotations awaiting supervisor/admin verification.
+    Filters on annotation_status in ('PENDING_VERIFICATION', 'SAVED') with count > 0.
+    """
+    from main import ComplaintDB, ComplaintAIReviewDB
+
+    reviews = db.query(ComplaintAIReviewDB).all()
+    complaints = db.query(ComplaintDB).all()
+    complaints_by_id = {c.id: c for c in complaints}
+
+    pending_items = []
+    for r in reviews:
+        if not r.audit_metadata:
+            continue
+        try:
+            meta = json.loads(r.audit_metadata) if isinstance(r.audit_metadata, str) else r.audit_metadata
+            if not isinstance(meta, dict):
+                continue
+        except Exception:
+            continue
+
+        human_ann = meta.get("human_annotations") or []
+        if not human_ann:
+            continue
+
+        ann_status = meta.get("annotation_status") or "PENDING_VERIFICATION"
+        if ann_status not in ("PENDING_VERIFICATION", "SAVED"):
+            continue
+
+        c = complaints_by_id.get(r.complaint_id)
+        if not c:
+            continue
+
+        image_url = _build_image_url(c.image_storage_path, c.id)
+        summary = _compute_ml_data_summary(r, c, db)
+
+        pending_items.append({
+            "complaint_id": c.id,
+            "review_id": r.id,
+            "category": c.category,
+            "complaint_status": c.status,
+            "annotation_status": ann_status,
+            "annotation_count": len(human_ann),
+            "annotations": human_ann,
+            "predicted_boxes": meta.get("predicted_boxes", []),
+            "last_annotated_at": meta.get("last_annotated_at"),
+            "last_annotated_by": meta.get("last_annotated_by"),
+            "image_url": image_url,
+            "ml_data_summary": summary,
+        })
+
+    return {
+        "status": "success",
+        "total_pending": len(pending_items),
+        "pending_annotations": pending_items,
     }
 
 
@@ -847,10 +1194,12 @@ def list_officer_complaints(
     Enriched complaints queue for municipal officers with full search, filtering,
     and priority ordering for the ML Review Queue.
     """
-    from main import ComplaintDB, ComplaintAIReviewDB
+    from main import ComplaintDB, ComplaintAIReviewDB, DepartmentDB, OfficerDB
 
     complaints = db.query(ComplaintDB).all()
     reviews = db.query(ComplaintAIReviewDB).all()
+    departments = {d.id: d.name for d in db.query(DepartmentDB).all()}
+    officers = {o.id: o.name for o in db.query(OfficerDB).all()}
     review_by_complaint = {r.complaint_id: r for r in reviews}
 
     enriched = []
@@ -898,6 +1247,10 @@ def list_officer_complaints(
             "review_id": r.id if r else None,
             "review_status": r.status if r else "UNREVIEWED",
             "review_notes": r.notes if r else None,
+            "assigned_department_id": c.assigned_department_id,
+            "assigned_department_name": departments.get(c.assigned_department_id) if c.assigned_department_id else None,
+            "assigned_officer_id": c.assigned_officer_id,
+            "assigned_officer_name": officers.get(c.assigned_officer_id) if c.assigned_officer_id else None,
             "_created_dt": c.reported_at or datetime.min,
         })
 

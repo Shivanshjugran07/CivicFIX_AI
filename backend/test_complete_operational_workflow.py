@@ -108,8 +108,18 @@ class TestCompleteOperationalWorkflow(unittest.TestCase):
         cls.citizen_headers = {"Authorization": f"Bearer {cls.citizen_token}"}
         cls.officer_headers = {"Authorization": f"Bearer {cls.officer_token}"}
 
+        cls._orig_supabase_url = main.SUPABASE_URL
+        cls._orig_supabase_key = main.SUPABASE_SERVICE_ROLE_KEY
+        cls._orig_app_env = main.APP_ENV
+        main.SUPABASE_URL = ""
+        main.SUPABASE_SERVICE_ROLE_KEY = ""
+        main.APP_ENV = "development"
+
     @classmethod
     def tearDownClass(cls):
+        main.SUPABASE_URL = cls._orig_supabase_url
+        main.SUPABASE_SERVICE_ROLE_KEY = cls._orig_supabase_key
+        main.APP_ENV = cls._orig_app_env
         Base.metadata.drop_all(bind=test_engine)
         app.dependency_overrides.pop(get_db, None)
 
@@ -453,6 +463,13 @@ class TestCompleteOperationalWorkflow(unittest.TestCase):
         self.assertFalse(create_data["duplicate"])
         self.assertNotEqual(create_data["complaint"]["id"], "CFX-2026-PARENT-01")
         self.assertEqual(create_data["complaint"]["location"], "Ashoka Road - Northbound Lane")
+
+        stored_path = create_data["complaint"].get("image_storage_path")
+        if stored_path:
+            rel_path = stored_path[len("complaints/"):] if stored_path.startswith("complaints/") else stored_path
+            disk_path = os.path.join(COMPLAINT_IMAGES_DIR, *rel_path.split("/"))
+            if os.path.exists(disk_path):
+                os.remove(disk_path)
 
     def test_evidence_integrity_missing_image_returns_404_with_diagnostic(self):
         """

@@ -1,5 +1,4 @@
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:civicfix_app/report_flow.dart';
@@ -452,55 +451,156 @@ void main() {
     });
 
     // ------------------------------------------------------------
-    // 15, 16, 17: Mismatch blocks submission, Change Category & Upload Another Photo work
+    // 15. Mismatch result (isValid=false, canSubmit=false) is never treated as
+    //     a successful validation — CategoryValidationResult.mismatch() contract.
+    // 16. Mismatch is distinct from NEEDS_REVIEW — not silently routed to
+    //     Pending Municipal Review (different validationStatus values).
+    // 17. No third positive outcome: only Issue Detected (MATCH) and
+    //     Pending Municipal Review (NEEDS_REVIEW) are user-facing successes;
+    //     mismatch stays rejected and never becomes a canSubmit=true result.
     // ------------------------------------------------------------
-    testWidgets('15, 16, 17: Mismatch blocks submission and handles Change Category / Upload Another Photo', (tester) async {
-      bool changeCategoryTapped = false;
-      bool uploadAnotherTapped = false;
+    test('15. Mismatch result is never isValid and never canSubmit', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Pothole / Road Damage',
+          'confidence': 0.95,
+          'reason': 'This image appears to show Pothole / Road Damage, not Garbage / Waste.',
+          'can_submit': false,
+          'validation_status': 'MISMATCH',
+        };
+      };
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                return _TestMismatchScreen(
-                  category: garbageCategory,
-                  detectedCategoryTitle: 'Pothole / Road Damage',
-                  message:
-                      'This image appears to show Pothole / Road Damage, not Garbage / Waste.',
-                  onChangeCategory: () => changeCategoryTapped = true,
-                  onUploadAnotherPhoto: () => uploadAnotherTapped = true,
-                );
-              },
-            ),
-          ),
-        ),
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
       );
 
-      await tester.pumpAndSettle();
-
-      // 15. Verify Mismatch UI and that submission is completely blocked
-      expect(find.text('Wrong Issue Category'), findsOneWidget);
-      expect(
-        find.text('This image appears to show Pothole / Road Damage, not Garbage / Waste.'),
-        findsOneWidget,
-      );
-      expect(find.text('Selected: Garbage / Waste'), findsOneWidget);
-      expect(find.text('Detected: Pothole / Road Damage'), findsOneWidget);
-      expect(find.text('Submit Complaint'), findsNothing);
-      expect(find.text('Continue'), findsNothing);
-
-      // 16. Test Change Category
-      await tester.tap(find.text('Change Category'));
-      await tester.pump();
-      expect(changeCategoryTapped, isTrue);
-
-      // 17. Test Upload Another Photo
-      await tester.tap(find.text('Upload Another Photo'));
-      await tester.pump();
-      expect(uploadAnotherTapped, isTrue);
+      expect(result.isValid, isFalse,
+          reason: 'Mismatch must not be treated as a valid detection');
+      expect(result.canSubmit, isFalse,
+          reason: 'Mismatch must block complaint submission');
+      expect(result.validationStatus, equals('MISMATCH'));
+      expect(result.isNeedsReview, isFalse,
+          reason: 'Mismatch must not be routed to Pending Municipal Review');
+      expect(result.detectedCategoryTitle, equals('Pothole / Road Damage'));
     });
 
+    test('16. Mismatch is distinct from NEEDS_REVIEW — different validationStatus values', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Garbage / Waste',
+          'confidence': 0.93,
+          'reason': 'Litter pile detected.',
+          'can_submit': false,
+          'validation_status': 'MISMATCH',
+        };
+      };
+      final mismatch = await CategoryValidator.validate(
+        selectedCategory: trafficSignalCategory,
+        imageFile: dummyFile,
+      );
+
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.22,
+          'reason': 'Low confidence. Routing for municipal review.',
+          'can_submit': true,
+          'validation_status': 'NEEDS_REVIEW',
+        };
+      };
+      final needsReview = await CategoryValidator.validate(
+        selectedCategory: trafficSignalCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(mismatch.validationStatus, equals('MISMATCH'));
+      expect(mismatch.isValid, isFalse);
+      expect(mismatch.canSubmit, isFalse);
+      expect(mismatch.isNeedsReview, isFalse);
+
+      expect(needsReview.validationStatus, equals('NEEDS_REVIEW'));
+      expect(needsReview.isValid, isTrue);
+      expect(needsReview.canSubmit, isTrue);
+      expect(needsReview.isNeedsReview, isTrue);
+    });
+
+    test('17. Only two positive outcomes: MATCH and NEEDS_REVIEW; mismatch stays rejected', () async {
+      // Outcome 1: Issue Detected (MATCH)
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': true,
+          'detected_category': 'Garbage / Waste',
+          'confidence': 0.97,
+          'reason': 'Overflowing garbage bin confirmed.',
+        };
+      };
+      final matchResult = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+      expect(matchResult.isValid, isTrue);
+      expect(matchResult.validationStatus, equals('MATCH'));
+
+      // Outcome 2: Pending Municipal Review (NEEDS_REVIEW)
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Unclear / Unsupported',
+          'confidence': 0.0,
+          'can_submit': true,
+          'validation_status': 'NEEDS_REVIEW',
+          'reason': 'Could not confirm automatically.',
+        };
+      };
+      final reviewResult = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+      expect(reviewResult.isValid, isTrue);
+      expect(reviewResult.isNeedsReview, isTrue);
+
+      // Mismatch: stays rejected — NOT a third positive outcome
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': false,
+          'detected_category': 'Pothole / Road Damage',
+          'confidence': 0.91,
+          'can_submit': false,
+          'validation_status': 'MISMATCH',
+          'reason': 'Wrong category detected.',
+        };
+      };
+      final mismatchResult = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+      expect(mismatchResult.isValid, isFalse,
+          reason: 'Mismatch is not a positive user-facing outcome');
+      expect(mismatchResult.canSubmit, isFalse,
+          reason: 'Mismatch must never allow complaint submission');
+    });
     // ------------------------------------------------------------
     // 18. State preservation & category structure
     // ------------------------------------------------------------
@@ -827,44 +927,4 @@ void main() {
   });
 }
 
-class _TestMismatchScreen extends StatelessWidget {
-  final CivicCategory category;
-  final String detectedCategoryTitle;
-  final String message;
-  final VoidCallback onChangeCategory;
-  final VoidCallback onUploadAnotherPhoto;
-
-  const _TestMismatchScreen({
-    required this.category,
-    required this.detectedCategoryTitle,
-    required this.message,
-    required this.onChangeCategory,
-    required this.onUploadAnotherPhoto,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          children: [
-            const Text('Wrong Issue Category'),
-            Text(message),
-            Text('Selected: ${category.title}'),
-            Text('Detected: $detectedCategoryTitle'),
-            ElevatedButton(
-              onPressed: onChangeCategory,
-              child: const Text('Change Category'),
-            ),
-            OutlinedButton(
-              onPressed: onUploadAnotherPhoto,
-              child: const Text('Upload Another Photo'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 

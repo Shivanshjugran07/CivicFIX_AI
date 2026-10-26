@@ -88,8 +88,14 @@ def create_test_image_bytes(pattern: str = "cross", noise: int = 0) -> bytes:
 class Phase2SafeDuplicateDetectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        app.dependency_overrides[get_db] = override_get_db
         Base.metadata.create_all(bind=test_engine)
         cls.client = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        Base.metadata.drop_all(bind=test_engine)
+        app.dependency_overrides.pop(get_db, None)
 
     def setUp(self):
         self.db = TestingSessionLocal()

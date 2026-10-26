@@ -10,10 +10,7 @@ import 'package:geocoding/geocoding.dart';
 import 'package:image/image.dart' as img;
 import 'package:audioplayers/audioplayers.dart';
 
-// NEW: Distinct exception types per stage/failure-kind, so the UI layer
-// can tell a slow-but-working server apart from a genuine failure, and
-// tell /detect problems apart from /complaints/check-and-create problems
-// — instead of every failure collapsing into one generic message.
+
 class DetectException implements Exception {
   final String message;
   DetectException(this.message);
@@ -2190,6 +2187,159 @@ class ApiService {
     }
   }
 
+  /// Fetches human ground-truth bounding box annotations for a complaint (GET /reviews/complaint/{id}/annotations).
+  static Future<Map<String, dynamic>> getComplaintAnnotations(String complaintId) async {
+    final uri = Uri.parse('$baseUrl/reviews/complaint/$complaintId/annotations');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 404) {
+        return {
+          'complaint_id': complaintId,
+          'annotations': <Map<String, dynamic>>[],
+          'count': 0,
+        };
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to view annotations.');
+      } else {
+        throw Exception('Failed to load annotations (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getComplaintAnnotations] $e');
+      rethrow;
+    }
+  }
+
+  /// Persists human ground-truth bounding box annotations for a complaint (POST /reviews/complaint/{id}/annotations).
+  static Future<Map<String, dynamic>> saveComplaintAnnotations({
+    required String complaintId,
+    required List<Map<String, dynamic>> annotations,
+    String? notes,
+    String? status,
+  }) async {
+    final uri = Uri.parse('$baseUrl/reviews/complaint/$complaintId/annotations');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final body = jsonEncode({
+      'annotations': annotations,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
+      if (status != null && status.isNotEmpty) 'status': status,
+    });
+    try {
+      var response = await http.post(uri, headers: headers, body: body).timeout(defaultTimeout);
+      if (response.statusCode == 404) {
+        // Fallback to alias route /reviews/{id}/annotations
+        try {
+          final altUri = Uri.parse('$baseUrl/reviews/$complaintId/annotations');
+          final altResponse = await http.post(altUri, headers: headers, body: body).timeout(defaultTimeout);
+          if (altResponse.statusCode == 200) {
+            response = altResponse;
+          }
+        } catch (_) {}
+      }
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to save annotations.');
+      } else {
+        String detail = 'Failed to save annotations (status ${response.statusCode})';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody is Map && errBody['detail'] != null) {
+            final serverDetail = errBody['detail'].toString();
+            if (response.statusCode == 404 && serverDetail == 'Not Found') {
+              detail = 'Endpoint not found on $baseUrl. Ensure backend server is running and updated with annotation routes.';
+            } else {
+              detail = serverDetail;
+            }
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][saveComplaintAnnotations] $e');
+      rethrow;
+    }
+  }
+
+  /// Verifies or rejects human ground-truth annotations (POST /reviews/complaint/{id}/verify-annotations).
+  static Future<Map<String, dynamic>> verifyComplaintAnnotations({
+    required String complaintId,
+    required String action, // 'APPROVE' or 'REJECT'
+    String? rejectionReason,
+    String? notes,
+  }) async {
+    final uri = Uri.parse('$baseUrl/reviews/complaint/$complaintId/verify-annotations');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final body = jsonEncode({
+      'action': action,
+      if (rejectionReason != null && rejectionReason.isNotEmpty)
+        'rejection_reason': rejectionReason,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
+    });
+    try {
+      var response = await http.post(uri, headers: headers, body: body).timeout(defaultTimeout);
+      if (response.statusCode == 404) {
+        try {
+          final altUri = Uri.parse('$baseUrl/reviews/$complaintId/verify-annotations');
+          final altResponse = await http.post(altUri, headers: headers, body: body).timeout(defaultTimeout);
+          if (altResponse.statusCode == 200) {
+            response = altResponse;
+          }
+        } catch (_) {}
+      }
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to verify annotations.');
+      } else {
+        String detail = 'Failed to verify annotations (status ${response.statusCode})';
+        try {
+          final errBody = jsonDecode(response.body);
+          if (errBody is Map && errBody['detail'] != null) {
+            detail = errBody['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(detail);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][verifyComplaintAnnotations] $e');
+      rethrow;
+    }
+  }
+
+  /// Fetches complaints with human annotations awaiting verification (GET /reviews/annotations/pending).
+  static Future<List<Map<String, dynamic>>> getPendingVerificationAnnotations() async {
+    final uri = Uri.parse('$baseUrl/reviews/annotations/pending');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final list = data['pending_annotations'] as List<dynamic>? ?? [];
+        return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      } else if (response.statusCode == 401 || response.statusCode == 403) {
+        throw Exception('Access denied: reviewer or admin credentials required to view pending verification.');
+      } else {
+        throw Exception('Failed to load pending annotations (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getPendingVerificationAnnotations] $e');
+      rethrow;
+    }
+  }
+
   /// Admin: Fetches list of municipal departments (GET /admin/departments).
   static Future<List<Map<String, dynamic>>> getDepartments() async {
     final uri = Uri.parse('$baseUrl/admin/departments');
@@ -2264,6 +2414,174 @@ class ApiService {
       }
     } catch (e) {
       debugPrint('[ApiService][assignComplaint] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Fetches list of all users (GET /admin/users).
+  static Future<List<Map<String, dynamic>>> getAllUsers() async {
+    final uri = Uri.parse('$baseUrl/admin/users');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List;
+        return list.cast<Map<String, dynamic>>();
+      } else {
+        throw Exception('Failed to load users (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getAllUsers] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Updates user role (PATCH /admin/users/{userId}/role).
+  static Future<Map<String, dynamic>> updateUserRole({
+    required String userId,
+    required String role,
+  }) async {
+    final uri = Uri.parse('$baseUrl/admin/users/$userId/role');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http
+          .patch(uri, headers: headers, body: jsonEncode({'role': role}))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String msg = 'Failed to update user role (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][updateUserRole] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Updates user active status (PATCH /admin/users/{userId}/status).
+  static Future<Map<String, dynamic>> updateUserStatus({
+    required String userId,
+    required bool isActive,
+  }) async {
+    final uri = Uri.parse('$baseUrl/admin/users/$userId/status');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http
+          .patch(uri, headers: headers, body: jsonEncode({'is_active': isActive}))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String msg = 'Failed to update user status (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][updateUserStatus] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Updates officer category permissions (PATCH /admin/officers/{officerId}/categories).
+  static Future<Map<String, dynamic>> updateOfficerCategories({
+    required String officerId,
+    required List<String> categories,
+  }) async {
+    final uri = Uri.parse('$baseUrl/admin/officers/$officerId/categories');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http
+          .patch(uri, headers: headers, body: jsonEncode({'categories': categories}))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String msg = 'Failed to update officer categories (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][updateOfficerCategories] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Updates officer active status (PATCH /admin/officers/{officerId}/status).
+  static Future<Map<String, dynamic>> updateOfficerStatus({
+    required String officerId,
+    required bool isActive,
+  }) async {
+    final uri = Uri.parse('$baseUrl/admin/officers/$officerId/status');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http
+          .patch(uri, headers: headers, body: jsonEncode({'is_active': isActive}))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String msg = 'Failed to update officer status (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][updateOfficerStatus] $e');
+      rethrow;
+    }
+  }
+
+  /// Admin: Fetches audit logs (GET /admin/audit-logs).
+  static Future<List<Map<String, dynamic>>> getAuditLogs({int limit = 100}) async {
+    final uri = Uri.parse('$baseUrl/admin/audit-logs?limit=$limit');
+    final headers = <String, String>{
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    try {
+      final response = await http.get(uri, headers: headers).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final list = jsonDecode(response.body) as List;
+        return list.cast<Map<String, dynamic>>();
+      } else {
+        throw Exception('Failed to load audit logs (status ${response.statusCode})');
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getAuditLogs] $e');
       rethrow;
     }
   }

@@ -14,6 +14,7 @@ import 'widgets/civic_button.dart';
 import 'widgets/hanging_mascot_banner.dart';
 import 'widgets/operational_portal_ui.dart';
 import 'benchmark_review_screen.dart';
+import 'officer_annotation_screen.dart';
 
 // ============================================================================
 // APPROVED OPERATIONAL PORTAL LOGIN COLOR PALETTE (REFERENCE-MATCH)
@@ -1038,11 +1039,17 @@ class _OfficerSignInButtonState extends State<_OfficerSignInButton> {
 class OfficerDashboardScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function()? customSummaryLoader;
   final Future<Map<String, dynamic>> Function()? customComplaintsLoader;
+  final Future<List<Map<String, dynamic>>> Function()? customUsersLoader;
+  final Future<List<Map<String, dynamic>>> Function()? customOfficersLoader;
+  final Future<List<Map<String, dynamic>>> Function()? customAuditLogsLoader;
 
   const OfficerDashboardScreen({
     super.key,
     this.customSummaryLoader,
     this.customComplaintsLoader,
+    this.customUsersLoader,
+    this.customOfficersLoader,
+    this.customAuditLogsLoader,
   });
 
   @override
@@ -1065,17 +1072,32 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
   String _queueType = 'all'; // 'all' or 'ml_review'
   String? _selectedComplaintId;
 
+  // --- User & Role Management State ---
+  int _userMgmtSubTab = 0; // 0: Users, 1: Officers, 2: Categories, 3: Roles, 4: Audit Logs
+  List<Map<String, dynamic>> _allUsersList = [];
+  List<Map<String, dynamic>> _allOfficersList = [];
+  List<Map<String, dynamic>> _allAuditLogsList = [];
+  bool _userMgmtLoading = false;
+  String? _userMgmtError;
+  final TextEditingController _userSearchController = TextEditingController();
+  String _userFilterQuery = '';
+  String? _categorySelectedOfficerId;
+  List<String> _categoryEditingList = [];
+  bool _categorySaving = false;
+
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     _loadDashboardData();
+    _loadUserManagementData();
   }
 
   @override
   void dispose() {
     _tabController.dispose();
     _searchController.dispose();
+    _userSearchController.dispose();
     super.dispose();
   }
 
@@ -1328,6 +1350,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
             fontSize: 12,
             letterSpacing: 0.3,
           ),
+          isScrollable: true,
           tabs: const [
             Tab(
               icon: Icon(Icons.dashboard_outlined, size: 18),
@@ -1340,6 +1363,10 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
             Tab(
               icon: Icon(Icons.psychology_outlined, size: 18),
               text: 'AI & ML Governance',
+            ),
+            Tab(
+              icon: Icon(Icons.manage_accounts_outlined, size: 18),
+              text: 'User & Role Management',
             ),
           ],
         ),
@@ -1386,6 +1413,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                 _buildComplaintsTab(),
                 _buildAnalyticsTab(),
                 _buildAiMlTab(),
+                _buildUserRoleManagementTab(),
               ],
             ),
         ],
@@ -2001,6 +2029,43 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
     );
   }
 
+  Widget _buildComplaintThumbnail(Map<String, dynamic> c) {
+    final rawUrl = c['image_url'] as String?;
+    final cat = (c['category'] ?? 'Defect').toString();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        width: 58,
+        height: 58,
+        decoration: BoxDecoration(
+          color: opForestGreen.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: opBorder),
+        ),
+        child: (rawUrl != null && rawUrl.startsWith('http'))
+            ? Image.network(
+                rawUrl,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => _categoryFallbackIcon(cat),
+              )
+            : _categoryFallbackIcon(cat),
+      ),
+    );
+  }
+
+  Widget _categoryFallbackIcon(String cat) {
+    final lower = cat.toLowerCase();
+    IconData icon = Icons.report_problem_outlined;
+    if (lower.contains('pothole') || lower.contains('road')) icon = Icons.traffic_rounded;
+    if (lower.contains('garbage') || lower.contains('waste')) icon = Icons.delete_outline_rounded;
+    if (lower.contains('light')) icon = Icons.lightbulb_outline_rounded;
+    if (lower.contains('water')) icon = Icons.water_drop_outlined;
+
+    return Center(
+      child: Icon(icon, color: opForestGreen.withValues(alpha: 0.6), size: 24),
+    );
+  }
+
   Widget _buildComplaintCard(Map<String, dynamic> c) {
     final id = c['id'] ?? '';
     final category = c['category'] ?? 'General';
@@ -2053,68 +2118,68 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Row 1: Category + ID + Status
+                  // Header with Thumbnail + Category + ID + Status (Screen 1 Reference)
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      _buildComplaintThumbnail(c),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Row(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(
-                              Icons.report_problem_outlined,
-                              size: 16,
-                              color: opMutedGold,
-                            ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                category,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.5,
-                                  color: opDarkText,
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    category,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13.5,
+                                      color: opDarkText,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: statusColor.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: statusColor.withValues(alpha: 0.40),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    status,
+                                    style: TextStyle(
+                                      color: statusColor,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              id,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: opForestGreen,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: statusColor.withValues(alpha: 0.40),
-                          ),
-                        ),
-                        child: Text(
-                          status,
-                          style: TextStyle(
-                            color: statusColor,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
                     ],
-                  ),
-                  const SizedBox(height: 4),
-
-                  // Complaint ID in Monospace
-                  Text(
-                    id,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: opForestGreen,
-                    ),
                   ),
                   const SizedBox(height: 6),
 
@@ -2191,32 +2256,64 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                         )
                       else
                         const SizedBox.shrink(),
-                      InkWell(
-                        onTap: () => _showAssignComplaintSheet(context, id),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: opForestGreen.withValues(alpha: 0.08),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            onTap: () => _showAssignComplaintSheet(context, id),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: opForestGreen.withValues(alpha: 0.25)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: const [
-                              Icon(Icons.person_add_alt_1_rounded, size: 12, color: opForestGreen),
-                              SizedBox(width: 4),
-                              Text(
-                                'Assign',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  color: opForestGreen,
-                                ),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                              decoration: BoxDecoration(
+                                color: opForestGreen.withValues(alpha: 0.08),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: opForestGreen.withValues(alpha: 0.25)),
                               ),
-                            ],
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const [
+                                  Icon(Icons.person_add_alt_1_rounded, size: 12, color: opForestGreen),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Assign',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: opForestGreen,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            onTap: () => _onComplaintTapped(c),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: opForestGreen,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: const [
+                                  Icon(Icons.arrow_forward_rounded, size: 11, color: Colors.white),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Review Details',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -2875,6 +2972,24 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                   fullWidth: true,
                   onPressed: _showExportDatasetDialog,
                 ),
+                const SizedBox(height: 10),
+                CivicButton(
+                  text: 'Pending Annotation Verification Queue',
+                  icon: Icons.fact_check_rounded,
+                  variant: CivicButtonVariant.secondary,
+                  size: CivicButtonSize.medium,
+                  fullWidth: true,
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const MlVerificationScreen(
+                          complaintId: '',
+                          initialShowQueue: true,
+                        ),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -3287,6 +3402,1017 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
     }
   }
 
+
+  // ============================================================================
+  // TAB 4: USER & ROLE MANAGEMENT, CATEGORY PERMISSIONS & AUDIT LOGS
+  // ============================================================================
+
+  static const List<String> _canonicalCategories = [
+    'Pothole / Road Damage',
+    'Road Crack',
+    'Garbage / Waste',
+    'Street Light',
+    'Water Leakage',
+    'Waterlogging / Drainage',
+    'Traffic Light / Signal',
+  ];
+
+  Future<void> _loadUserManagementData() async {
+    if (!mounted) return;
+    setState(() {
+      _userMgmtLoading = true;
+      _userMgmtError = null;
+    });
+
+    try {
+      final usersFuture = widget.customUsersLoader != null
+          ? widget.customUsersLoader!()
+          : ApiService.getAllUsers();
+      final officersFuture = widget.customOfficersLoader != null
+          ? widget.customOfficersLoader!()
+          : ApiService.getOfficers();
+      final auditFuture = widget.customAuditLogsLoader != null
+          ? widget.customAuditLogsLoader!()
+          : ApiService.getAuditLogs();
+      final results = await Future.wait([usersFuture, officersFuture, auditFuture]);
+
+      if (!mounted) return;
+      setState(() {
+        _allUsersList = results[0];
+        _allOfficersList = results[1];
+        _allAuditLogsList = results[2];
+        _userMgmtLoading = false;
+
+        // Auto-select first officer for category view if none selected
+        if (_categorySelectedOfficerId == null && _allOfficersList.isNotEmpty) {
+          _selectOfficerForCategoryEdit(_allOfficersList.first['id']?.toString());
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _userMgmtError = e.toString().replaceFirst('Exception: ', '');
+        _userMgmtLoading = false;
+      });
+    }
+  }
+
+  void _selectOfficerForCategoryEdit(String? officerId) {
+    _categorySelectedOfficerId = officerId;
+    if (officerId == null) {
+      _categoryEditingList = [];
+      return;
+    }
+    final officer = _allOfficersList.firstWhere(
+      (o) => o['id']?.toString() == officerId,
+      orElse: () => <String, dynamic>{},
+    );
+    final rawCats = officer['assigned_categories'];
+    if (rawCats is List) {
+      _categoryEditingList = rawCats.map((e) => e.toString()).toList();
+    } else {
+      _categoryEditingList = [];
+    }
+  }
+
+  Widget _buildUserRoleManagementTab() {
+    return RefreshIndicator(
+      onRefresh: _loadUserManagementData,
+      color: opForestGreen,
+      backgroundColor: opSurface,
+      child: ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        children: [
+          // Header & Description
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'USER & ROLE MANAGEMENT',
+                    style: AppTextStyles.caption.copyWith(
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.2,
+                      color: opSlateText,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Administrative controls, category permissions and audit logs.',
+                    style: TextStyle(fontSize: 11, color: opDarkText),
+                  ),
+                ],
+              ),
+              IconButton(
+                icon: const Icon(Icons.refresh, color: opForestGreen, size: 20),
+                tooltip: 'Refresh Data',
+                onPressed: _loadUserManagementData,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Sub-navigation segment pills
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildSubNavPill(0, 'All Users (${_allUsersList.length})', Icons.people_outline),
+                const SizedBox(width: 6),
+                _buildSubNavPill(1, 'Officers (${_allOfficersList.length})', Icons.engineering_outlined),
+                const SizedBox(width: 6),
+                _buildSubNavPill(2, 'Category Permissions', Icons.category_outlined),
+                const SizedBox(width: 6),
+                _buildSubNavPill(3, 'Role Matrix', Icons.security_outlined),
+                const SizedBox(width: 6),
+                _buildSubNavPill(4, 'Audit Logs (${_allAuditLogsList.length})', Icons.history_outlined),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          if (_userMgmtLoading && _allUsersList.isEmpty)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(40),
+                child: CircularProgressIndicator(color: opForestGreen),
+              ),
+            )
+          else if (_userMgmtError != null && _allUsersList.isEmpty)
+            _buildUserMgmtErrorCard()
+          else ...[
+            if (_userMgmtSubTab == 0) _buildAllUsersSection(),
+            if (_userMgmtSubTab == 1) _buildOfficersSection(),
+            if (_userMgmtSubTab == 2) _buildCategoryPermissionsSection(),
+            if (_userMgmtSubTab == 3) _buildRoleMatrixSection(),
+            if (_userMgmtSubTab == 4) _buildAuditLogsSection(),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubNavPill(int index, String title, IconData icon) {
+    final isSelected = _userMgmtSubTab == index;
+    return GestureDetector(
+      onTap: () => setState(() => _userMgmtSubTab = index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? opForestGreen : opSurface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected ? opForestGreen : opBorder,
+            width: 1.2,
+          ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: opForestGreen.withValues(alpha: 0.25),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: isSelected ? Colors.white : opSlateText,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                color: isSelected ? Colors.white : opDarkText,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUserMgmtErrorCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: opHighRed.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: opHighRed.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.error_outline_rounded, color: opHighRed, size: 32),
+          const SizedBox(height: 8),
+          Text(
+            _userMgmtError ?? 'Failed to load user management data',
+            style: const TextStyle(color: opHighRed, fontWeight: FontWeight.w600, fontSize: 12),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 12),
+          CivicButton(
+            text: 'Retry',
+            size: CivicButtonSize.small,
+            onPressed: _loadUserManagementData,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- SUBVIEW 1: ALL USERS ---
+  Widget _buildAllUsersSection() {
+    final filteredUsers = _allUsersList.where((u) {
+      if (_userFilterQuery.isEmpty) return true;
+      final q = _userFilterQuery.toLowerCase();
+      final name = (u['name'] ?? '').toString().toLowerCase();
+      final email = (u['email'] ?? '').toString().toLowerCase();
+      final role = (u['role'] ?? '').toString().toLowerCase();
+      return name.contains(q) || email.contains(q) || role.contains(q);
+    }).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Search bar
+        TextField(
+          controller: _userSearchController,
+          onChanged: (val) => setState(() => _userFilterQuery = val),
+          decoration: InputDecoration(
+            hintText: 'Search users by name, email or role...',
+            hintStyle: const TextStyle(fontSize: 12, color: opSlateText),
+            prefixIcon: const Icon(Icons.search, size: 18, color: opSlateText),
+            filled: true,
+            fillColor: opSurfaceElevated,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: opBorder),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        if (filteredUsers.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Text(
+                'No users match your search.',
+                style: TextStyle(color: opSlateText, fontSize: 12),
+              ),
+            ),
+          )
+        else
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: filteredUsers.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final user = filteredUsers[index];
+              final role = (user['role'] ?? 'citizen').toString().toLowerCase();
+              final isActive = user['is_active'] != false;
+
+              return Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: opSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: opBorder),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.03),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 18,
+                      backgroundColor: _getRoleColor(role).withValues(alpha: 0.15),
+                      child: Text(
+                        (user['name'] ?? 'U').toString().substring(0, 1).toUpperCase(),
+                        style: TextStyle(
+                          color: _getRoleColor(role),
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                user['name'] ?? 'User',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                  color: opDarkText,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              _buildRoleBadge(role),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            user['email'] ?? '',
+                            style: const TextStyle(fontSize: 11, color: opSlateText),
+                          ),
+                          if (user['department_name'] != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Dept: ${user['department_name']}',
+                              style: const TextStyle(fontSize: 10.5, color: opForestGreen, fontWeight: FontWeight.w600),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    // Action controls: Role change & status toggle
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.manage_accounts_outlined, size: 18, color: opForestGreen),
+                          tooltip: 'Change Role',
+                          onPressed: () => _showChangeRoleDialog(user),
+                        ),
+                        Switch(
+                          value: isActive,
+                          activeColor: opForestGreen,
+                          onChanged: (newVal) async {
+                            try {
+                              await ApiService.updateUserStatus(
+                                userId: user['id'].toString(),
+                                isActive: newVal,
+                              );
+                              _loadUserManagementData();
+                            } catch (e) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Failed: $e'), backgroundColor: opHighRed),
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Color _getRoleColor(String role) {
+    switch (role) {
+      case 'admin':
+        return const Color(0xFF6A1B9A);
+      case 'municipality':
+        return const Color(0xFF1B5E20);
+      case 'reviewer':
+        return const Color(0xFF0D47A1);
+      default:
+        return const Color(0xFF546E7A);
+    }
+  }
+
+  Widget _buildRoleBadge(String role) {
+    final color = _getRoleColor(role);
+    String label;
+    switch (role) {
+      case 'admin':
+        label = 'Admin';
+        break;
+      case 'municipality':
+        label = 'Field Officer';
+        break;
+      case 'reviewer':
+        label = 'ML Reviewer';
+        break;
+      default:
+        label = 'Citizen';
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showChangeRoleDialog(Map<String, dynamic> user) async {
+    String selectedRole = (user['role'] ?? 'citizen').toString().toLowerCase();
+    const roles = ['admin', 'municipality', 'reviewer', 'citizen'];
+
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: opSurface,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Text('Edit Role for ${user['name']}', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: roles.map((r) {
+                  return RadioListTile<String>(
+                    title: Text(r.toUpperCase(), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    subtitle: Text(_getRoleDescription(r), style: const TextStyle(fontSize: 11, color: opSlateText)),
+                    value: r,
+                    groupValue: selectedRole,
+                    activeColor: opForestGreen,
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => selectedRole = val);
+                    },
+                  );
+                }).toList(),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancel', style: TextStyle(color: opSlateText)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: opForestGreen),
+                  onPressed: () async {
+                    try {
+                      await ApiService.updateUserRole(
+                        userId: user['id'].toString(),
+                        role: selectedRole,
+                      );
+                      if (!mounted || !ctx.mounted) return;
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('User role updated.'), backgroundColor: opBrandGreen),
+                      );
+                      _loadUserManagementData();
+                    } catch (e) {
+                      if (!ctx.mounted) return;
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(content: Text('Failed: $e'), backgroundColor: opHighRed),
+                      );
+                    }
+                  },
+                  child: const Text('Save Role', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  String _getRoleDescription(String role) {
+    switch (role) {
+      case 'admin':
+        return 'Full administrative access and governance';
+      case 'municipality':
+        return 'Operational field officer & complaint assignment';
+      case 'reviewer':
+        return 'Data analyst & ML annotation verification';
+      default:
+        return 'Citizen reporting & progress tracking';
+    }
+  }
+
+  // --- SUBVIEW 2: OFFICERS & CATEGORIES ---
+  Widget _buildOfficersSection() {
+    if (_allOfficersList.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text('No officer records found.', style: TextStyle(color: opSlateText)),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: _allOfficersList.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final officer = _allOfficersList[index];
+        final rawCats = officer['assigned_categories'];
+        final List<String> categories = (rawCats is List) ? rawCats.map((e) => e.toString()).toList() : [];
+        final isActive = officer['is_active'] != false;
+
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: opSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: opBorder),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 4,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      const CircleAvatar(
+                        radius: 16,
+                        backgroundColor: Color(0xFFE8F5E9),
+                        child: Icon(Icons.engineering, size: 18, color: opForestGreen),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            officer['name'] ?? 'Officer',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: opDarkText),
+                          ),
+                          Text(
+                            'Dept: ${officer['department_name'] ?? 'General Municipal'}',
+                            style: const TextStyle(fontSize: 11, color: opSlateText),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: isActive ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          isActive ? 'Active' : 'Inactive',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: isActive ? opForestGreen : opHighRed,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        icon: const Icon(Icons.edit_note_rounded, color: opForestGreen, size: 20),
+                        tooltip: 'Configure Category Permissions',
+                        onPressed: () {
+                          setState(() {
+                            _selectOfficerForCategoryEdit(officer['id']?.toString());
+                            _userMgmtSubTab = 2; // Jump to Category Permissions tab
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: opBorder.withValues(alpha: 0.6)),
+              const SizedBox(height: 8),
+
+              // Category Permissions Chips
+              Text(
+                'Permitted Complaint Categories:',
+                style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w700, fontSize: 10.5, color: opSlateText),
+              ),
+              const SizedBox(height: 6),
+              if (categories.isEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: opForestGreen.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'All Categories (Unrestricted)',
+                    style: TextStyle(fontSize: 11, color: opForestGreen, fontWeight: FontWeight.w700),
+                  ),
+                )
+              else
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: categories.map((cat) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: opSurfaceElevated,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: opBorder),
+                      ),
+                      child: Text(
+                        cat,
+                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: opDarkText),
+                      ),
+                    );
+                  }).toList(),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // --- SUBVIEW 3: CATEGORY PERMISSIONS CONFIGURATOR ---
+  Widget _buildCategoryPermissionsSection() {
+    if (_allOfficersList.isEmpty) {
+      return const Center(child: Text('No officers available to configure.'));
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: opSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: opBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Configure Officer Category Permissions',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: opDarkText),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Select an officer and choose the defect categories they are authorized to resolve. When complaints are assigned, category eligibility is strictly verified.',
+            style: TextStyle(fontSize: 11.5, color: opSlateText, height: 1.3),
+          ),
+          const SizedBox(height: 14),
+
+          // Officer dropdown selector
+          const Text('Select Officer:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+          const SizedBox(height: 4),
+          DropdownButtonFormField<String>(
+            value: _categorySelectedOfficerId,
+            isExpanded: true,
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: opSurfaceElevated,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+            ),
+            items: _allOfficersList.map((o) {
+              return DropdownMenuItem<String>(
+                value: o['id']?.toString(),
+                child: Text('${o['name']} (${o['department_name'] ?? 'Officer'})'),
+              );
+            }).toList(),
+            onChanged: (val) {
+              setState(() => _selectOfficerForCategoryEdit(val));
+            },
+          ),
+          const SizedBox(height: 16),
+
+          // Action shortcuts
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Authorized Categories (0-6):', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () {
+                      setState(() => _categoryEditingList = List.from(_canonicalCategories));
+                    },
+                    child: const Text('Select All', style: TextStyle(fontSize: 11, color: opForestGreen, fontWeight: FontWeight.w700)),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() => _categoryEditingList.clear());
+                    },
+                    child: const Text('Clear All', style: TextStyle(fontSize: 11, color: opHighRed, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+
+          // 7 Canonical category chips
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: _canonicalCategories.map((cat) {
+              final isChecked = _categoryEditingList.contains(cat);
+              return FilterChip(
+                label: Text(cat),
+                selected: isChecked,
+                selectedColor: opForestGreen.withValues(alpha: 0.18),
+                checkmarkColor: opForestGreen,
+                labelStyle: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: isChecked ? FontWeight.w800 : FontWeight.w600,
+                  color: isChecked ? opForestGreen : opDarkText,
+                ),
+                backgroundColor: opSurfaceElevated,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(
+                    color: isChecked ? opForestGreen : opBorder,
+                    width: isChecked ? 1.4 : 1,
+                  ),
+                ),
+                onSelected: (selected) {
+                  setState(() {
+                    if (selected) {
+                      _categoryEditingList.add(cat);
+                    } else {
+                      _categoryEditingList.remove(cat);
+                    }
+                  });
+                },
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 20),
+
+          // Save button
+          CivicButton(
+            text: 'Save Category Permissions',
+            isLoading: _categorySaving,
+            fullWidth: true,
+            onPressed: (_categorySelectedOfficerId == null || _categorySaving)
+                ? null
+                : () async {
+                    setState(() => _categorySaving = true);
+                    try {
+                      await ApiService.updateOfficerCategories(
+                        officerId: _categorySelectedOfficerId!,
+                        categories: _categoryEditingList,
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Category permissions saved successfully.'),
+                          backgroundColor: opBrandGreen,
+                        ),
+                      );
+                      _loadUserManagementData();
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Failed: $e'), backgroundColor: opHighRed),
+                      );
+                    } finally {
+                      if (mounted) setState(() => _categorySaving = false);
+                    }
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
+  // --- SUBVIEW 4: ROLE MATRIX & CAPABILITIES ---
+  Widget _buildRoleMatrixSection() {
+    final matrix = [
+      {
+        'role': 'Administrator',
+        'badge': 'admin',
+        'desc': 'Full operational, governance and administrative sovereignty.',
+        'perms': [
+          'All Operational Command Center Queues',
+          'User & Role Administration',
+          'Category Permissions Configuration',
+          'System Audit Logs Review',
+          'AI Model Retraining Export & Governance',
+        ],
+      },
+      {
+        'role': 'Field Officer / Supervisor',
+        'badge': 'municipality',
+        'desc': 'Municipal field workforce dispatch and ticket resolution.',
+        'perms': [
+          'Complaints Queue Access & GIS Incident Command',
+          'Complaint Assignment & Reassignment',
+          'Field Inspection Status Progression',
+          'Verification of Department Work Orders',
+        ],
+      },
+      {
+        'role': 'Data Analyst / ML Reviewer',
+        'badge': 'reviewer',
+        'desc': 'Machine learning ground truth curation and model verification.',
+        'perms': [
+          'ML Review Queue & Priority Sorting',
+          'Human Image Annotation Studio (Dual Box)',
+          'Bounding Box Verification & Status Transitions',
+          'Dataset Readiness Metrics & Quality Check',
+        ],
+      },
+      {
+        'role': 'Citizen Reporter',
+        'badge': 'citizen',
+        'desc': 'Public community reporting and issue tracking.',
+        'perms': [
+          'Incident Reporting & Multi-Image Capture',
+          'Real-Time Status Tracking & Location GIS',
+          'Animated Mascot Visual Repair Feedback',
+          'Resolution Timeline & Notification Alerts',
+        ],
+      },
+    ];
+
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: matrix.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, i) {
+        final item = matrix[i];
+        final roleBadge = item['badge'] as String;
+        final color = _getRoleColor(roleBadge);
+        final perms = item['perms'] as List<String>;
+
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: opSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: opBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    item['role'] as String,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: opDarkText),
+                  ),
+                  _buildRoleBadge(roleBadge),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                item['desc'] as String,
+                style: const TextStyle(fontSize: 11, color: opSlateText),
+              ),
+              const SizedBox(height: 10),
+              ...perms.map((p) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2.5),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.check_circle_rounded, size: 13, color: color),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            p,
+                            style: const TextStyle(fontSize: 11, color: opDarkText, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // --- SUBVIEW 5: SYSTEM AUDIT LOGS ---
+  Widget _buildAuditLogsSection() {
+    if (_allAuditLogsList.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text('No audit events logged yet.', style: TextStyle(color: opSlateText)),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: _allAuditLogsList.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, i) {
+        final log = _allAuditLogsList[i];
+        final action = (log['action'] ?? 'EVENT').toString();
+        final actor = log['actor_email'] ?? log['actor_id'] ?? 'System';
+        final dateStr = log['created_at'] != null ? log['created_at'].toString().replaceFirst('T', ' ').substring(0, 19) : 'Recent';
+
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: opSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: opBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                    decoration: BoxDecoration(
+                      color: _getAuditActionColor(action).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      action,
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w800,
+                        color: _getAuditActionColor(action),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    dateStr,
+                    style: const TextStyle(fontSize: 10, color: opSlateText),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Actor: $actor',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: opDarkText),
+              ),
+              if (log['target_id'] != null)
+                Text(
+                  'Target: ${log['target_type'] ?? ''} #${log['target_id']}',
+                  style: const TextStyle(fontSize: 10.5, color: opSlateText),
+                ),
+              if (log['details'] != null && log['details'].toString().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: opSurfaceElevated,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    log['details'].toString(),
+                    style: const TextStyle(fontSize: 10, fontFamily: 'monospace', color: opDarkText),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Color _getAuditActionColor(String action) {
+    if (action.contains('ASSIGN')) return opForestGreen;
+    if (action.contains('ROLE')) return const Color(0xFF6A1B9A);
+    if (action.contains('CATEGORY')) return const Color(0xFFE65100);
+    if (action.contains('STATUS')) return const Color(0xFF0D47A1);
+    return opSlateText;
+  }
+
+
   Future<void> _showAssignComplaintSheet(BuildContext context, String complaintId) async {
     showModalBottomSheet<void>(
       context: context,
@@ -3438,7 +4564,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
                                   departmentId: selectedDepartmentId,
                                   officerId: selectedOfficerId,
                                 );
-                                if (!mounted) return;
+                                if (!mounted || !modalCtx.mounted) return;
                                 Navigator.of(modalCtx).pop();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
@@ -3865,6 +4991,38 @@ class _OfficerComplaintDetailScreenState
             ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                // TOP ANNOTATION STUDIO ENTRY POINT (Role-Guarded: Reviewer & Admin)
+                if (ApiService.currentUser?.isReviewerOrAdmin ?? false) ...[
+                  CivicButton(
+                    text: 'Human Image Annotation Studio',
+                    icon: Icons.crop_free_rounded,
+                    onPressed: () {
+                      Navigator.of(context)
+                          .push<bool>(
+                            MaterialPageRoute(
+                              builder: (_) => OfficerImageAnnotationScreen(
+                                complaintId: widget.complaintId,
+                                category: _detail?['category'],
+                                imageUrl: _detail?['image_url'],
+                                imageStoragePath: _detail?['image_storage_path'],
+                                initialPredictions: _detail?['predicted_boxes'],
+                                initialAnnotations: _detail?['human_annotations'],
+                              ),
+                            ),
+                          )
+                          .then((saved) {
+                            if (saved == true) {
+                              _fetchDetail();
+                            }
+                          });
+                    },
+                    variant: CivicButtonVariant.primary,
+                    size: CivicButtonSize.large,
+                    fullWidth: true,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
                 // Top ML Verification Button
                 CivicButton(
                   text: 'Verify ML Data',
@@ -3903,6 +5061,10 @@ class _OfficerComplaintDetailScreenState
 
                 // SECTION: STATUS & SUPERVISION ACTION
                 _buildStatusCard(),
+                const SizedBox(height: 16),
+
+                // ML DATA STATUS SUMMARY (Improvement 3)
+                _buildMlDataStatusCard(),
                 const SizedBox(height: 16),
 
                 // SECTION 1: COMPLAINT INFORMATION
@@ -4090,7 +5252,23 @@ class _OfficerComplaintDetailScreenState
           const SizedBox(height: 12),
 
           // Image Preview with Pinch-to-Zoom inspection & Evidence Integrity
-          if (_imageNotFound) ...[
+          if (_loadingImage) ...[
+            Container(
+              height: 200,
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: opSurfaceElevated,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Center(
+                child: SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            ),
+          ] else if (_imageNotFound) ...[
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(14),
@@ -4421,6 +5599,156 @@ class _OfficerComplaintDetailScreenState
             '$corroboration citizen confirmation(s)',
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildMlDataStatusCard() {
+    final summary = _detail?['ml_data_summary'] as Map<String, dynamic>? ?? {};
+    final String status = (summary['status'] as String? ?? 'NO ANNOTATIONS').toUpperCase();
+
+    Color badgeColor;
+    if (status.contains('EXPORT ELIGIBLE') || status.contains('VERIFIED')) {
+      badgeColor = opBrandGreen;
+    } else if (status.contains('REJECTED') || status.contains('NOT ELIGIBLE')) {
+      badgeColor = opHighRed;
+    } else if (status.contains('PENDING')) {
+      badgeColor = opMedAmber;
+    } else if (status.contains('SAVED')) {
+      badgeColor = opActiveBlue;
+    } else {
+      badgeColor = opSlateText;
+    }
+
+    final int humanCount = (summary['human_annotation_count'] as num?)?.toInt() ?? 0;
+    final int verifiedCount = (summary['verified_annotation_count'] as num?)?.toInt() ?? 0;
+    final int pendingCount = (summary['pending_annotation_count'] as num?)?.toInt() ?? 0;
+    final int rejectedCount = (summary['rejected_annotation_count'] as num?)?.toInt() ?? 0;
+    final String eligibility = summary['dataset_eligibility_status']?.toString() ?? '—';
+    final String lastAnnotated = summary['last_annotated_at']?.toString() ?? '—';
+    final String lastAnnotator = summary['last_annotated_by']?.toString() ?? '';
+    final String lastVerified = summary['last_verified_at']?.toString() ?? '—';
+    final String lastVerifier = summary['last_verifier']?.toString() ?? '';
+    final String? rejectionReason = summary['rejection_reason']?.toString();
+
+    return OperationalCard(
+      lightTheme: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'ML DATA STATUS SUMMARY',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 1.0,
+                  color: opSlateText,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: badgeColor.withValues(alpha: 0.40)),
+                ),
+                child: Text(
+                  status,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: badgeColor,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // 4-count metric grid
+          Row(
+            children: [
+              _buildCountBox('Human Boxes', '$humanCount', opActiveBlue),
+              const SizedBox(width: 8),
+              _buildCountBox('Verified', '$verifiedCount', opBrandGreen),
+              const SizedBox(width: 8),
+              _buildCountBox('Pending', '$pendingCount', opMedAmber),
+              const SizedBox(width: 8),
+              _buildCountBox('Rejected', '$rejectedCount', opHighRed),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          _detailRow('Dataset Eligibility', eligibility),
+          _detailRow(
+            'Last Annotation',
+            lastAnnotated != '—' && lastAnnotator.isNotEmpty
+                ? '$lastAnnotated ($lastAnnotator)'
+                : lastAnnotated,
+          ),
+          _detailRow(
+            'Last Verification',
+            lastVerified != '—' && lastVerifier.isNotEmpty
+                ? '$lastVerified ($lastVerifier)'
+                : lastVerified,
+          ),
+          if (rejectionReason != null && rejectionReason.isNotEmpty) ...[
+            _detailRow('Rejection Reason', rejectionReason),
+          ],
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: opSurfaceElevated.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: const Text(
+              'Separation Notice: Annotation and dataset eligibility operate independently of civic ticket status.',
+              style: TextStyle(fontSize: 10.5, color: opSlateText, fontStyle: FontStyle.italic),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCountBox(String label, String value, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                color: color,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: opSlateText,
+              ),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4820,7 +6148,36 @@ class _OfficerComplaintDetailScreenState
             'Ground-truth review workflow for uncertain AI predictions & complaint resolution.',
             style: TextStyle(fontSize: 11, color: opSlateText),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
+
+          // Statutory Human-in-the-Loop Safeguard Notice (Reference Screen 4)
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFFDE68A)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: const [
+                Icon(Icons.shield_outlined, size: 16, color: Color(0xFF92400E)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'STATUTORY HUMAN-IN-THE-LOOP SAFEGUARD: AI predictions serve solely as decision support. Municipal resource dispatch, severity reclassification, and resolution approval remain under exclusive officer authority.',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF78350F),
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
 
           // 1. Confirm Detection
           CivicButton(
@@ -5785,7 +7142,7 @@ class _OfficerComplaintDetailScreenState
                       },
                     ),
                     const SizedBox(height: 14),
-                    const Text('Field Officer:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                    const Text('Field Officer & Category Verification:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
                     const SizedBox(height: 4),
                     DropdownButtonFormField<String>(
                       value: selectedOfficerId,
@@ -5800,11 +7157,33 @@ class _OfficerComplaintDetailScreenState
                       ),
                       hint: const Text('Select Field Officer (Optional)'),
                       items: officers
+                          .where((o) => o['is_active'] != false)
                           .where((o) => selectedDepartmentId == null || o['department_id'] == selectedDepartmentId)
                           .map((o) {
+                        final rawCats = o['assigned_categories'];
+                        final List<String> cats = (rawCats is List) ? rawCats.map((e) => e.toString()).toList() : [];
+                        final String? cCat = _detail?['category'] as String?;
+                        bool eligible = true;
+                        if (cCat != null && cats.isNotEmpty) {
+                          eligible = cats.any((cat) =>
+                              cat.toLowerCase() == cCat.toLowerCase() ||
+                              cCat.toLowerCase().contains(cat.toLowerCase()) ||
+                              cat.toLowerCase().contains(cCat.toLowerCase()));
+                        }
+                        final tag = cats.isEmpty
+                            ? ' (All Categories)'
+                            : (eligible ? ' (✓ Category Match)' : ' (⚠️ Restricted)');
+
                         return DropdownMenuItem<String>(
                           value: o['id']?.toString(),
-                          child: Text('${o['name']} (${o['role'] ?? 'Officer'})'),
+                          child: Text(
+                            '${o['name']}$tag',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: eligible ? opDarkText : opHighRed,
+                              fontWeight: eligible ? FontWeight.w600 : FontWeight.w400,
+                            ),
+                          ),
                         );
                       }).toList(),
                       onChanged: (val) {
@@ -5828,7 +7207,7 @@ class _OfficerComplaintDetailScreenState
                                   departmentId: selectedDepartmentId,
                                   officerId: selectedOfficerId,
                                 );
-                                if (!mounted) return;
+                                if (!mounted || !modalCtx.mounted) return;
                                 Navigator.of(modalCtx).pop();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(

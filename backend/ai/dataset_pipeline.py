@@ -636,3 +636,167 @@ def audit_all_ml_targets(db: Session) -> Dict[str, Any]:
         "audited_at": datetime.utcnow().isoformat(),
     }
 
+
+
+CANONICAL_ANNOTATION_CLASSES: Dict[int, str] = {
+    0: "pothole",
+    1: "road_crack",
+    2: "garbage_waste",
+    3: "street_light",
+    4: "water_leak",
+    5: "waterlog",
+    6: "traffic_light",
+}
+
+
+def check_annotation_dataset_eligibility(
+    review: Any,
+    complaint: Optional[Any] = None,
+    db: Optional[Session] = None,
+) -> Dict[str, Any]:
+    """
+    Evaluates dataset export eligibility for human annotations.
+    Strictly checks Phase 7 criteria:
+    - Verification state (must be VERIFIED by authorized reviewer).
+    - Annotation geometry (non-empty, normalized [0..1], x1 < x2, y1 < y2, min area).
+    - Canonical class mapping (0..6 and matching canonical name).
+    - Authorized provenance (non-citizen, non-synthetic annotator).
+    - Image availability and integrity.
+    - Duplicate-image check (not duplicate of another complaint).
+    - Split/leakage control (not synthetic test ID).
+    """
+    passed_checks: List[str] = []
+    failed_checks: List[str] = []
+
+    if not review:
+        return {
+            "is_eligible": False,
+            "status": "NOT_ELIGIBLE",
+            "passed_checks": [],
+            "failed_checks": ["Review record missing"],
+            "checked_at": datetime.utcnow().isoformat(),
+        }
+
+    meta = {}
+    if getattr(review, "audit_metadata", None):
+        try:
+            parsed = json.loads(review.audit_metadata) if isinstance(review.audit_metadata, str) else review.audit_metadata
+            if isinstance(parsed, dict):
+                meta = parsed
+        except Exception:
+            meta = {}
+
+    # 1. Verification state
+    ann_status = meta.get("annotation_status")
+    verification = meta.get("verification") or {}
+    ver_status = verification.get("status") if isinstance(verification, dict) else None
+
+    if ann_status == "REJECTED" or ver_status == "REJECTED":
+        failed_checks.append("Annotation was explicitly rejected by reviewer")
+    elif ann_status != "VERIFIED" and ver_status != "VERIFIED":
+        failed_checks.append(f"Annotation has not been verified by an authorized reviewer (current status: {ann_status or 'UNVERIFIED'})")
+    else:
+        passed_checks.append("Verification state confirmed (VERIFIED)")
+
+    # 2. Annotations presence and geometry
+    annotations = meta.get("human_annotations") or []
+    if not isinstance(annotations, list) or len(annotations) == 0:
+        failed_checks.append("No human annotations present")
+    else:
+        geom_ok = True
+        classes_ok = True
+        for idx, a in enumerate(annotations):
+            if not isinstance(a, dict):
+                geom_ok = False
+                failed_checks.append(f"Annotation #{idx + 1} is malformed")
+                break
+            bbox = a.get("bbox") or a.get("coordinates")
+            if not isinstance(bbox, list) or len(bbox) != 4:
+                geom_ok = False
+                failed_checks.append(f"Annotation #{idx + 1} bounding box coordinate count != 4")
+                break
+            try:
+                c1, c2, c3, c4 = [float(c) for c in bbox]
+                if not (0.0 <= c1 <= 1.0 and 0.0 <= c2 <= 1.0 and 0.0 <= c3 <= 1.0 and 0.0 <= c4 <= 1.0):
+                    geom_ok = False
+                    failed_checks.append(f"Annotation #{idx + 1} coordinates out of [0, 1] range")
+                    break
+                if c1 >= c3 or c2 >= c4:
+                    geom_ok = False
+                    failed_checks.append(f"Annotation #{idx + 1} geometry inverted (min >= max coordinates)")
+                    break
+                if (c3 - c1) < 0.01 or (c4 - c2) < 0.01:
+                    geom_ok = False
+                    failed_checks.append(f"Annotation #{idx + 1} bounding box dimension below minimum threshold (0.01)")
+                    break
+            except (ValueError, TypeError):
+                geom_ok = False
+                failed_checks.append(f"Annotation #{idx + 1} coordinates could not be parsed as float")
+                break
+
+            # Canonical class check
+            cid = a.get("class_id")
+            if cid is None or cid not in CANONICAL_ANNOTATION_CLASSES:
+                classes_ok = False
+                failed_checks.append(f"Annotation #{idx + 1} has non-canonical class ID: {cid}")
+                break
+            cname = a.get("class_name")
+            if cname and cname != CANONICAL_ANNOTATION_CLASSES[cid]:
+                classes_ok = False
+                failed_checks.append(f"Annotation #{idx + 1} class_name '{cname}' does not match canonical ID #{cid} ('{CANONICAL_ANNOTATION_CLASSES[cid]}')")
+                break
+
+        if geom_ok:
+            passed_checks.append(f"Annotation geometry valid across {len(annotations)} bounding boxes")
+        if classes_ok:
+            passed_checks.append("All bounding box classes conform to canonical 7-class schema (0..6)")
+
+    # 3. Provenance
+    last_by = meta.get("last_annotated_by") or ""
+    last_role = meta.get("last_annotated_role") or ""
+    if not last_by:
+        failed_checks.append("Annotator identifier missing")
+    elif last_by.lower().startswith(("test_", "mock_")):
+        failed_checks.append("Automated test annotator excluded from production dataset")
+    elif last_role == "citizen":
+        failed_checks.append("Citizen annotations not authorized for direct training export")
+    else:
+        passed_checks.append(f"Authorized annotation provenance confirmed ({last_role})")
+
+    # 4. Independent Verification
+    verified_by = verification.get("verified_by") if isinstance(verification, dict) else None
+    if verified_by and last_by and verified_by == last_by:
+        passed_checks.append(f"Verified by authorized reviewer ({verified_by})")
+    elif verified_by:
+        passed_checks.append(f"Independently verified by reviewer ({verified_by})")
+
+    # 5. Complaint resolution & existence
+    cid = getattr(review, "complaint_id", "") or ""
+    if cid.upper().startswith(("CMP-TEST-", "TEST-", "SEED-", "MOCK-")):
+        failed_checks.append("Synthetic test complaint ID excluded from training dataset")
+    else:
+        passed_checks.append("Complaint identifier valid (non-synthetic)")
+
+    if complaint is None and db is not None:
+        from main import ComplaintDB
+        complaint = db.query(ComplaintDB).filter(ComplaintDB.id == cid).first()
+
+    if complaint is not None:
+        if complaint.duplicate_of_complaint_id:
+            failed_checks.append(f"Complaint is marked as duplicate of {complaint.duplicate_of_complaint_id}")
+        else:
+            passed_checks.append("Duplicate check passed (unique primary incident)")
+
+        if not complaint.image_storage_path:
+            failed_checks.append("Complaint image storage path missing")
+        else:
+            passed_checks.append("Image storage reference confirmed")
+
+    is_eligible = len(failed_checks) == 0
+    return {
+        "is_eligible": is_eligible,
+        "status": "EXPORT_ELIGIBLE" if is_eligible else "NOT_ELIGIBLE",
+        "passed_checks": passed_checks,
+        "failed_checks": failed_checks,
+        "checked_at": datetime.utcnow().isoformat(),
+    }

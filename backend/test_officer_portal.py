@@ -432,6 +432,119 @@ class TestOfficerPortal(unittest.TestCase):
         )
         self.assertEqual(res_dup.status_code, 409)
 
+    def test_12_complaint_image_annotation_workflow(self):
+        """Image annotation endpoint: RBAC, canonical classes 0..6, normalized bbox validation, persistence."""
+        ann_payload = {
+            "annotations": [
+                {
+                    "class_id": 0,
+                    "bbox": [0.12, 0.34, 0.56, 0.78],
+                },
+                {
+                    "class_id": 1,
+                    "bbox": [0.05, 0.10, 0.40, 0.50],
+                },
+            ],
+            "notes": "Verified pothole and road crack by municipal reviewer",
+        }
+
+        # 1. Unauthenticated gets 401
+        res_unauth = self.client.post(f"/reviews/complaint/{self.c1.id}/annotations", json=ann_payload)
+        self.assertEqual(res_unauth.status_code, 401)
+
+        # 2. Citizen gets 403 Forbidden
+        res_cit = self.client.post(
+            f"/reviews/complaint/{self.c1.id}/annotations",
+            json=ann_payload,
+            headers={"Authorization": f"Bearer {self.citizen_token}"},
+        )
+        self.assertEqual(res_cit.status_code, 403)
+
+        # 3. Invalid bbox rejected (x1 >= x2)
+        res_bad_bbox = self.client.post(
+            f"/reviews/complaint/{self.c1.id}/annotations",
+            json={
+                "annotations": [
+                    {"class_id": 0, "bbox": [0.8, 0.2, 0.3, 0.6]}
+                ]
+            },
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_bad_bbox.status_code, 422)
+
+        # 4. Invalid class_id rejected (>6)
+        res_bad_class = self.client.post(
+            f"/reviews/complaint/{self.c1.id}/annotations",
+            json={
+                "annotations": [
+                    {"class_id": 99, "bbox": [0.1, 0.2, 0.3, 0.6]}
+                ]
+            },
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_bad_class.status_code, 422)
+
+        # 5. Authorized reviewer successfully saves annotations
+        res_ok = self.client.post(
+            f"/reviews/complaint/{self.c1.id}/annotations",
+            json=ann_payload,
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_ok.status_code, 200)
+        data = res_ok.json()
+        self.assertEqual(data["status"], "success")
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["annotations"][0]["class_name"], "pothole")
+        self.assertEqual(data["annotations"][1]["class_name"], "road_crack")
+
+        # 6. Retrieve annotations via GET endpoint
+        res_get = self.client.get(
+            f"/reviews/complaint/{self.c1.id}/annotations",
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_get.status_code, 200)
+        get_data = res_get.json()
+        self.assertEqual(get_data["count"], 2)
+        self.assertEqual(len(get_data["annotations"]), 2)
+        self.assertEqual(get_data["canonical_classes"]["0"], "pothole")
+        self.assertEqual(get_data["canonical_classes"]["6"], "traffic_light")
+
+        # 7. Route and Identifier Resilience: Retrieve via review_id on both paths
+        review_id = get_data["review_id"]
+        self.assertIsNotNone(review_id)
+
+        # 7a. GET /reviews/complaint/{review_id}/annotations (review_id instead of complaint_id)
+        res_get_by_review = self.client.get(
+            f"/reviews/complaint/{review_id}/annotations",
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_get_by_review.status_code, 200)
+        self.assertEqual(res_get_by_review.json()["complaint_id"], self.c1.id)
+
+        # 7b. GET /reviews/{review_id}/annotations (alias route)
+        res_get_alias = self.client.get(
+            f"/reviews/{review_id}/annotations",
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_get_alias.status_code, 200)
+        self.assertEqual(res_get_alias.json()["count"], 2)
+
+        # 7c. POST /reviews/{review_id}/annotations (alias save)
+        res_post_alias = self.client.post(
+            f"/reviews/{review_id}/annotations",
+            json=ann_payload,
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_post_alias.status_code, 200)
+
+        # 7d. Nonexistent ID returns informative 404 (not generic Starlette 404)
+        res_nonexistent = self.client.get(
+            "/reviews/complaint/NONEXISTENT_ID/annotations",
+            headers={"Authorization": f"Bearer {self.reviewer_token}"},
+        )
+        self.assertEqual(res_nonexistent.status_code, 404)
+        self.assertIn("not found", res_nonexistent.json()["detail"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
