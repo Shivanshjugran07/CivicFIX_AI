@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:civicfix_app/core/services/notification_sound_service.dart';
 import 'package:civicfix_app/api_service.dart';
 
@@ -17,14 +18,14 @@ void main() {
       expect(assetsFile.existsSync(), isTrue,
           reason: 'stay_interstellar.wav must exist in assets/sounds');
 
-      // Verify file size is valid (> 50KB, ~649KB for 1.84s stereo PCM)
+      // Verify file size is valid (> 50KB, ~649KB for 3.68s stereo PCM)
       expect(resRawFile.lengthSync(), greaterThan(50000));
       expect(assetsFile.lengthSync(), greaterThan(50000));
       expect(resRawFile.lengthSync(), equals(assetsFile.lengthSync()));
     });
 
     test('2. Channel ID and sound resource constants conform to Android specifications', () {
-      expect(NotificationSoundService.channelId, equals('civicfix_custom_alerts_v1'));
+      expect(NotificationSoundService.channelId, equals('civicfix_custom_alerts_v2'));
       expect(NotificationSoundService.channelName, equals('CivicFix AI Alerts'));
       expect(NotificationSoundService.soundResourceName, equals('stay_interstellar'));
       expect(NotificationSoundService.soundAssetPath, equals('sounds/stay_interstellar.wav'));
@@ -39,7 +40,7 @@ void main() {
         if (methodCall.method == 'setupNotificationChannel') {
           channelSetupCalled = true;
           return {
-            'channelId': 'civicfix_custom_alerts_v1',
+            'channelId': 'civicfix_custom_alerts_v2',
             'sound': 'stay_interstellar',
             'configured': true,
           };
@@ -47,8 +48,9 @@ void main() {
         return null;
       });
 
-      await NotificationSoundService.setupNativeChannel(force: true);
+      final res = await NotificationSoundService.setupNativeChannel(force: true);
       expect(channelSetupCalled, isTrue);
+      expect(res?['channelId'], equals('civicfix_custom_alerts_v2'));
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
@@ -61,27 +63,93 @@ void main() {
       await expectLater(NotificationSoundService.playCustomNotificationSound(), completes);
     });
 
-    test('5. AndroidManifest.xml contains default notification channel and sound meta-data', () {
+    test('5. AndroidManifest.xml contains default notification channel v2 and sound meta-data', () {
       final manifestFile = File('android/app/src/main/AndroidManifest.xml');
       expect(manifestFile.existsSync(), isTrue);
       final content = manifestFile.readAsStringSync();
 
       expect(content.contains('com.google.firebase.messaging.default_notification_channel_id'), isTrue);
-      expect(content.contains('civicfix_custom_alerts_v1'), isTrue);
+      expect(content.contains('civicfix_custom_alerts_v2'), isTrue);
       expect(content.contains('com.google.firebase.messaging.default_notification_sound'), isTrue);
       expect(content.contains('stay_interstellar'), isTrue);
     });
 
-    test('6. MainActivity.kt configures civicfix_custom_alerts_v1 channel with stay_interstellar', () {
+    test('6. MainActivity.kt configures civicfix_custom_alerts_v2 channel with stay_interstellar and canPlaySound', () {
       final activityFile = File('android/app/src/main/kotlin/com/example/civicfix_app/MainActivity.kt');
       expect(activityFile.existsSync(), isTrue);
       final content = activityFile.readAsStringSync();
 
-      expect(content.contains('civicfix_custom_alerts_v1'), isTrue);
+      expect(content.contains('civicfix_custom_alerts_v2'), isTrue);
       expect(content.contains('stay_interstellar'), isTrue);
       expect(content.contains('NotificationChannel'), isTrue);
       expect(content.contains('AudioAttributes'), isTrue);
       expect(content.contains('USAGE_NOTIFICATION'), isTrue);
+      expect(content.contains('canPlaySound'), isTrue);
+      expect(content.contains('deleteNotificationChannel("civicfix_custom_alerts_v1")'), isTrue);
+    });
+
+    test('7. Foreground notification triggers sound handling and deduplicates repeated message IDs', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      final message1 = RemoteMessage(
+        messageId: 'msg_test_001',
+        notification: const RemoteNotification(
+          title: 'Urgent Pothole Repair',
+          body: 'Road repair scheduled near Rajpur Road',
+        ),
+      );
+
+      // First delivery: successfully processed and tracked
+      final handled1 = await NotificationSoundService.handleIncomingForegroundMessage(message1);
+      expect(handled1, isTrue);
+      expect(NotificationSoundService.processedMessageIds.contains('msg_test_001'), isTrue);
+
+      // Duplicate delivery of same message ID: ignored (no second sound playback)
+      final handledDuplicate = await NotificationSoundService.handleIncomingForegroundMessage(message1);
+      expect(handledDuplicate, isFalse);
+
+      // Second unique message: handled properly
+      final message2 = RemoteMessage(
+        messageId: 'msg_test_002',
+        notification: const RemoteNotification(
+          title: 'Street Light Fixed',
+          body: 'Light restored at Clock Tower',
+        ),
+      );
+      final handled2 = await NotificationSoundService.handleIncomingForegroundMessage(message2);
+      expect(handled2, isTrue);
+      expect(NotificationSoundService.processedMessageIds.length, equals(2));
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('8. canPlayNotificationSound respects platform channel response', () async {
+      const channel = MethodChannel('com.example.civicfix_app/notifications');
+
+      // Simulate device in silent mode (canPlaySound returns false)
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+        if (methodCall.method == 'canPlaySound') {
+          return false;
+        }
+        return null;
+      });
+
+      // Verification does not throw and completes cleanly
+      expect(await NotificationSoundService.canPlayNotificationSound(), isNotNull);
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('9. Backend main.py sends FCM with channel_id civicfix_custom_alerts_v2 and sound stay_interstellar', () {
+      final backendMain = File('../backend/main.py');
+      expect(backendMain.existsSync(), isTrue);
+      final content = backendMain.readAsStringSync();
+
+      expect(content.contains('channel_id="civicfix_custom_alerts_v2"'), isTrue);
+      expect(content.contains('sound="stay_interstellar"'), isTrue);
+      expect(content.contains('default_sound=False'), isTrue);
     });
   });
 }

@@ -6,6 +6,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,7 +18,8 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     companion object {
-        const val CHANNEL_ID = "civicfix_custom_alerts_v1"
+        const val CHANNEL_ID = "civicfix_custom_alerts_v2"
+        const val CHANNEL_NAME = "CivicFix AI Alerts"
         const val METHOD_CHANNEL = "com.example.civicfix_app/notifications"
         const val EMERGENCY_CHANNEL = "com.example.civicfix_app/emergency_safety"
         const val VOICE_CHANNEL = "com.example.civicfix_app/voice_guidance"
@@ -60,22 +62,58 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             when (call.method) {
                 "setupNotificationChannel" -> {
                     setupNotificationChannel()
+                    val soundResId = resources.getIdentifier("stay_interstellar", "raw", packageName)
                     result.success(
                         mapOf(
                             "channelId" to CHANNEL_ID,
                             "sound" to "stay_interstellar",
-                            "configured" to true
+                            "configured" to true,
+                            "resourceId" to soundResId
                         )
                     )
                 }
                 "getChannelInfo" -> {
+                    val soundResId = resources.getIdentifier("stay_interstellar", "raw", packageName)
                     result.success(
                         mapOf(
                             "channelId" to CHANNEL_ID,
                             "sound" to "stay_interstellar",
-                            "name" to "CivicFix AI Alerts"
+                            "name" to CHANNEL_NAME,
+                            "resourceId" to soundResId
                         )
                     )
+                }
+                "canPlaySound" -> {
+                    val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+                    if (notificationManager != null && !notificationManager.areNotificationsEnabled()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationManager != null) {
+                        val channel = notificationManager.getNotificationChannel(CHANNEL_ID)
+                        if (channel != null && channel.importance < NotificationManager.IMPORTANCE_DEFAULT) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                    }
+
+                    if (audioManager != null) {
+                        val ringerMode = audioManager.ringerMode
+                        if (ringerMode == AudioManager.RINGER_MODE_SILENT || ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val notifVolume = audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+                        if (notifVolume == 0) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                    }
+
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }
@@ -111,8 +149,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                                 putExtra(Intent.EXTRA_TEXT, text)
                                 putExtra(Intent.EXTRA_SUBJECT, subject)
                                 type = "text/plain"
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
                             }
-                            val shareIntent = Intent.createChooser(sendIntent, "Share Trip with Trusted Contact").apply {
+                            val shareIntent = Intent.createChooser(sendIntent, "Share Trip Progress").apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
                             }
                             context.startActivity(shareIntent)
@@ -121,22 +160,25 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                             result.error("SHARE_ERROR", e.message, null)
                         }
                     } else {
-                        result.error("INVALID_TEXT", "Share text cannot be empty", null)
+                        result.error("EMPTY_TEXT", "Share text cannot be empty", null)
                     }
                 }
                 else -> result.notImplemented()
             }
         }
 
-        // Voice Guidance Platform Channel
+        // Voice Guidance Platform Channel (TTS)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOICE_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "speak" -> {
                     val text = call.argument<String>("text") ?: ""
-                    if (isTtsInitialized && tts != null && text.isNotEmpty()) {
-                        val utteranceId = "civicfix_nav_${System.currentTimeMillis()}"
-                        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                        result.success(true)
+                    if (text.isNotEmpty() && isTtsInitialized && tts != null) {
+                        try {
+                            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "civicfix_nav_${System.currentTimeMillis()}")
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("TTS_ERROR", e.message, null)
+                        }
                     } else {
                         result.success(false)
                     }
@@ -159,8 +201,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-            // Clean up obsolete/default channels without custom sound to prevent fallbacks
+            // Clean up obsolete/silent channels to ensure smooth migration
             try {
+                notificationManager.deleteNotificationChannel("civicfix_custom_alerts_v1")
                 notificationManager.deleteNotificationChannel("civicfix_alerts_channel")
                 notificationManager.deleteNotificationChannel("fcm_fallback_notification_channel")
             } catch (_: Exception) {}
@@ -179,10 +222,10 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "CivicFix AI Alerts",
+                CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "CivicFix complaint updates, assignments, and alerts"
+                description = "CivicFix AI complaint updates, assignments, and critical hazard alerts"
                 setSound(soundUri, audioAttributes)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 250, 150, 250)

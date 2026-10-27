@@ -1127,7 +1127,7 @@ def initialize_firebase_admin():
 def send_push_notification(fcm_token: Optional[str], title: str, body: str, data: Optional[dict] = None):
     """Sends a real push notification to a device via Firebase Cloud
     Messaging with AndroidConfig for custom sound 'stay_interstellar' and channel
-    'civicfix_custom_alerts_v1'. Silently does nothing if Firebase isn't configured
+    'civicfix_custom_alerts_v2'. Silently does nothing if Firebase isn't configured
     or the user has no token."""
     if not firebase_app or not fcm_token:
         return
@@ -1135,7 +1135,7 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str, data
         android_config = messaging.AndroidConfig(
             priority="high",
             notification=messaging.AndroidNotification(
-                channel_id="civicfix_custom_alerts_v1",
+                channel_id="civicfix_custom_alerts_v2",
                 sound="stay_interstellar",
                 default_sound=False,
             ),
