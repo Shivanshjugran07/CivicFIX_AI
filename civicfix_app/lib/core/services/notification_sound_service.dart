@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import '../../api_service.dart';
 
 /// Service managing custom CivicFix notification sound and FCM notification channels.
 class NotificationSoundService {
@@ -22,8 +23,9 @@ class NotificationSoundService {
       _foregroundStreamController.stream;
 
   static bool _initialized = false;
+  static AudioPlayer? _audioPlayer;
 
-  /// Initializes native notification channel, FCM permissions, and foreground listeners.
+  /// Initializes native notification channel, FCM permissions, token refresh listener, and foreground listeners.
   static Future<void> initialize() async {
     if (_initialized) return;
     _initialized = true;
@@ -50,6 +52,14 @@ class NotificationSoundService {
         badge: true,
         sound: false,
       );
+
+      // Listen for token refreshes and register if user is currently logged in
+      messaging.onTokenRefresh.listen((token) async {
+        if (ApiService.isLoggedIn && token.isNotEmpty) {
+          await ApiService.registerFcmToken(token);
+          debugPrint('[NotificationSoundService] Refreshed FCM token registered.');
+        }
+      });
 
       // 3. Listen to foreground FCM messages
       FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
@@ -85,6 +95,21 @@ class NotificationSoundService {
     }
   }
 
+  /// Registers the device FCM token with the backend if an authenticated session exists.
+  static Future<void> registerTokenIfLoggedIn() async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    if (!ApiService.isLoggedIn) return;
+    try {
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token != null && token.isNotEmpty) {
+        await ApiService.registerFcmToken(token);
+        debugPrint('[NotificationSoundService] FCM token registered for authenticated session.');
+      }
+    } catch (e) {
+      debugPrint('[NotificationSoundService] FCM token registration failed: $e');
+    }
+  }
+
   /// Configures native Android NotificationChannel with stay_interstellar sound.
   static Future<void> setupNativeChannel({bool force = false}) async {
     if (!force && (kIsWeb || !Platform.isAndroid)) return;
@@ -96,15 +121,33 @@ class NotificationSoundService {
     }
   }
 
-  /// Plays the custom "stay_interstellar.wav" sound.
+  /// Plays the custom "stay_interstellar.wav" sound using sonification/notification audio attributes.
   /// Fails safely without interrupting application operations.
   static Future<void> playCustomNotificationSound() async {
     if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
       return;
     }
     try {
-      final player = AudioPlayer();
-      await player.play(AssetSource(soundAssetPath)).catchError((e) {
+      _audioPlayer ??= AudioPlayer();
+      try {
+        await _audioPlayer!.setAudioContext(
+          AudioContext(
+            android: AudioContextAndroid(
+              isSpeakerphoneOn: false,
+              stayAwake: false,
+              contentType: AndroidContentType.sonification,
+              usageType: AndroidUsageType.notification,
+              audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+            ),
+            iOS: AudioContextIOS(
+              category: AVAudioSessionCategory.ambient,
+              options: {AVAudioSessionOptions.mixWithOthers},
+            ),
+          ),
+        );
+      } catch (_) {}
+      await _audioPlayer!.stop();
+      await _audioPlayer!.play(AssetSource(soundAssetPath)).catchError((e) {
         debugPrint('[NotificationSoundService] Sound playback error ignored: $e');
       });
     } catch (e) {

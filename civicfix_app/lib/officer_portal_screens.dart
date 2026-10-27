@@ -15,6 +15,7 @@ import 'widgets/hanging_mascot_banner.dart';
 import 'widgets/operational_portal_ui.dart';
 import 'benchmark_review_screen.dart';
 import 'officer_annotation_screen.dart';
+import 'core/services/notification_sound_service.dart';
 
 // ============================================================================
 // APPROVED OPERATIONAL PORTAL LOGIN COLOR PALETTE (REFERENCE-MATCH)
@@ -127,6 +128,8 @@ class _OfficerLoginScreenState extends State<OfficerLoginScreen>
       debugPrint(
         '[OfficerTiming] officer_login_complete elapsed_ms=${loginStopwatch.elapsedMilliseconds}',
       );
+
+      unawaited(NotificationSoundService.registerTokenIfLoggedIn());
 
       // Verify server-side authoritative role
       if (!user.isReviewerOrAdmin) {
@@ -1114,6 +1117,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
   @override
   void initState() {
     super.initState();
+    NotificationSoundService.registerTokenIfLoggedIn();
     _tabController = TabController(length: 4, vsync: this);
     _loadDashboardData();
     _loadUserManagementData();

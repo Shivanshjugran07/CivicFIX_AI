@@ -447,6 +447,40 @@ class TestSmartRoutePhase5Backend(unittest.TestCase):
         self.assertEqual(meta["travel_mode"], "driving")
         self.assertEqual(meta["waypoints_count"], 0)
 
+    # 15. Nominatim Structured Search Fallback
+    def test_15_nominatim_fallback_structured_search(self):
+        """Verifies Nominatim fallback queries structured OSM tags (amenity=restaurant)."""
+        clear_city_places_cache()
+        set_city_places_provider_override(None)
+
+        with patch("requests.get") as mock_get:
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.json.return_value = [
+                {
+                    "osm_id": 998877,
+                    "display_name": "Dehradun Dhaba, Rajpur Road, Dehradun",
+                    "lat": "30.3200",
+                    "lon": "78.0350",
+                }
+            ]
+            mock_get.return_value = mock_resp
+
+            with patch.dict("os.environ", {"GEOAPIFY_API_KEY": ""}):
+                res = fetch_nearby_city_places(30.3165, 78.0322, "restaurant")
+                self.assertEqual(res["code"], "Ok")
+                self.assertEqual(len(res["results"]), 1)
+                place = res["results"][0]
+                self.assertEqual(place["name"], "Dehradun Dhaba")
+                self.assertEqual(place["source"], "OpenStreetMap Nominatim")
+
+                # Verify structured param was sent to Nominatim
+                call_args = mock_get.call_args
+                self.assertIn("params", call_args.kwargs)
+                self.assertEqual(call_args.kwargs["params"].get("amenity"), "restaurant")
+
+        clear_city_places_cache()
+
 
 if __name__ == "__main__":
     unittest.main()

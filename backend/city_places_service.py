@@ -12,6 +12,7 @@ Design Rules:
 3. Resilient in-memory cache: Thread-safe 10-minute cache to respect rate limits.
 4. Input validation: Validates latitude [-90, 90] and longitude [-180, 180], rejecting Null Island.
 5. Standard library urllib / requests isolation: Provides mock hooks for isolated unit testing.
+6. Structured POI discovery: Falls back to structured OSM amenity/leisure/tourism tags so actual POIs are found.
 """
 
 import logging
@@ -30,66 +31,76 @@ NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 GEOAPIFY_TIMEOUT_SECONDS = int(os.getenv("GEOAPIFY_TIMEOUT_SECONDS", "6"))
 CITY_PLACES_CACHE_TTL_SECONDS = int(os.getenv("CITY_PLACES_CACHE_TTL_SECONDS", "600"))  # 10 minutes
 
-# Canonical category mapping
+# Canonical category mapping with structured OSM tags
 CITY_PLACE_CATEGORIES: Dict[str, Dict[str, Any]] = {
     "fuel": {
         "label": "Petrol Station",
         "geoapify": "service.vehicle.fuel",
         "osm": "fuel",
+        "osm_tag": ("amenity", "fuel"),
         "default_name": "Petrol Station",
     },
     "ev_charging": {
         "label": "EV Charging Station",
         "geoapify": "service.vehicle.charging_station",
         "osm": "charging_station",
+        "osm_tag": ("amenity", "charging_station"),
         "default_name": "EV Charging Station",
     },
     "pharmacy": {
         "label": "Pharmacy",
         "geoapify": "healthcare.pharmacy",
         "osm": "pharmacy",
+        "osm_tag": ("amenity", "pharmacy"),
         "default_name": "Pharmacy",
     },
     "atm": {
         "label": "ATM & Banking",
         "geoapify": "service.financial.atm,service.financial.bank",
         "osm": "atm",
+        "osm_tag": ("amenity", "atm"),
         "default_name": "ATM",
     },
     "toilet": {
         "label": "Public Toilet",
         "geoapify": "amenity.toilet",
         "osm": "toilets",
+        "osm_tag": ("amenity", "toilets"),
         "default_name": "Public Restroom",
     },
     "parking": {
         "label": "Parking Facility",
         "geoapify": "parking.cars,parking",
         "osm": "parking",
+        "osm_tag": ("amenity", "parking"),
         "default_name": "Parking Area",
     },
     "restaurant": {
         "label": "Restaurant",
         "geoapify": "catering.restaurant,catering.fast_food",
         "osm": "restaurant",
+        "osm_tag": ("amenity", "restaurant"),
         "default_name": "Restaurant",
     },
     "cafe": {
         "label": "Cafe",
         "geoapify": "catering.cafe",
         "osm": "cafe",
+        "osm_tag": ("amenity", "cafe"),
         "default_name": "Cafe",
     },
     "park": {
         "label": "Park & Garden",
         "geoapify": "leisure.park",
         "osm": "park",
+        "osm_tag": ("leisure", "park"),
         "default_name": "Public Park",
     },
     "attraction": {
         "label": "Tourist Attraction",
         "geoapify": "tourism.sights,tourism.attraction",
         "osm": "attraction",
+        "osm_tag": ("tourism", "attraction"),
         "default_name": "Attraction",
     },
 }
@@ -322,58 +333,130 @@ def fetch_nearby_city_places(
                         "opening_hours": p_hours,
                         "source": "Geoapify Places",
                     })
+
+                # If 0 results within clamped_radius, expand Geoapify radius to 10000m
+                if not places and clamped_radius < 10000:
+                    params["filter"] = f"circle:{lon},{lat},10000"
+                    resp_exp = requests.get(
+                        GEOAPIFY_PLACES_URL,
+                        params=params,
+                        timeout=GEOAPIFY_TIMEOUT_SECONDS,
+                        headers={"User-Agent": "CivicFix/1.0 (civic-city-places)"},
+                    )
+                    if resp_exp.status_code == 200:
+                        exp_data = resp_exp.json()
+                        for feat in exp_data.get("features", []):
+                            props = feat.get("properties", {})
+                            p_name = props.get("name") or props.get("address_line1") or cat_meta["default_name"]
+                            p_lat = props.get("lat")
+                            p_lon = props.get("lon")
+                            if p_lat is None or p_lon is None:
+                                continue
+                            try:
+                                p_lat_f = float(p_lat)
+                                p_lon_f = float(p_lon)
+                            except (ValueError, TypeError):
+                                continue
+                            if not is_valid_place_coordinate(p_lat_f, p_lon_f):
+                                continue
+                            p_dist_f = round(haversine_distance_meters(lat, lon, p_lat_f, p_lon_f), 1)
+                            p_address = props.get("formatted") or f"{props.get('address_line1', '')}, {props.get('city', '')}".strip(", ") or f"Near {round(p_lat_f, 4)}, {round(p_lon_f, 4)}"
+                            contact_dict = props.get("contact") or {}
+                            places.append({
+                                "id": str(props.get("place_id") or f"{norm_cat}_{round(p_lat_f, 5)}_{round(p_lon_f, 5)}"),
+                                "name": str(p_name).strip(),
+                                "category": norm_cat,
+                                "category_label": cat_meta["label"],
+                                "address": str(p_address).strip(),
+                                "latitude": p_lat_f,
+                                "longitude": p_lon_f,
+                                "distance_meters": p_dist_f,
+                                "phone": str(contact_dict.get("phone") or props.get("phone") or "").strip() or None,
+                                "website": str(contact_dict.get("website") or props.get("website") or "").strip() or None,
+                                "opening_hours": str(props.get("opening_hours") or "").strip() or None,
+                                "source": "Geoapify Places",
+                            })
         except Exception as exc:
             logger.warning("Geoapify Places query failed for %s: %s", norm_cat, exc)
 
     # 4. Fallback to OpenStreetMap Nominatim if Geoapify returned 0 places
     if not places:
         try:
-            osm_query = clean_query if clean_query else cat_meta["osm"]
+            tag_key, tag_val = cat_meta.get("osm_tag", ("amenity", norm_cat))
             deg_offset = clamped_radius / 111000.0
             viewbox = f"{lon - deg_offset},{lat + deg_offset},{lon + deg_offset},{lat - deg_offset}"
-            osm_params = {
-                "q": osm_query,
-                "format": "json",
-                "limit": clamped_limit,
-                "viewbox": viewbox,
-                "bounded": 1,
-            }
             osm_headers = {"User-Agent": "CivicFix/1.0 (civic-city-places)"}
+
+            # If user entered a specific text query (e.g. 'coffee' or 'pizza'), search with q=
+            if clean_query:
+                osm_params: Dict[str, Any] = {
+                    "q": clean_query,
+                    "format": "json",
+                    "limit": clamped_limit,
+                    "viewbox": viewbox,
+                    "bounded": 1,
+                }
+            else:
+                # Use structured OSM tag query (e.g. amenity=restaurant) for accurate POI discovery
+                osm_params = {
+                    tag_key: tag_val,
+                    "format": "json",
+                    "limit": clamped_limit,
+                    "viewbox": viewbox,
+                    "bounded": 1,
+                }
+
             resp = requests.get(
                 NOMINATIM_SEARCH_URL,
                 params=osm_params,
                 headers=osm_headers,
-                timeout=5,
+                timeout=8,
             )
-            if resp.status_code == 200:
-                osm_data = resp.json()
-                if isinstance(osm_data, list):
-                    for item in osm_data:
-                        if not isinstance(item, dict):
-                            continue
-                        item_lat = float(item.get("lat", 0.0))
-                        item_lon = float(item.get("lon", 0.0))
-                        if not is_valid_place_coordinate(item_lat, item_lon):
-                            continue
 
-                        display_name = item.get("display_name", "")
-                        name = display_name.split(",")[0].strip() or cat_meta["default_name"]
-                        dist = round(haversine_distance_meters(lat, lon, item_lat, item_lon), 1)
+            osm_data = resp.json() if resp.status_code == 200 else []
 
-                        places.append({
-                            "id": f"osm_{item.get('osm_id', round(item_lat, 5))}",
-                            "name": name,
-                            "category": norm_cat,
-                            "category_label": cat_meta["label"],
-                            "address": display_name.strip(),
-                            "latitude": item_lat,
-                            "longitude": item_lon,
-                            "distance_meters": dist,
-                            "phone": None,
-                            "website": None,
-                            "opening_hours": None,
-                            "source": "OpenStreetMap Nominatim",
-                        })
+            # If 0 results within clamped_radius, expand search area to 12km
+            if not osm_data and clamped_radius < 12000:
+                exp_deg = 12000 / 111000.0
+                exp_viewbox = f"{lon - exp_deg},{lat + exp_deg},{lon + exp_deg},{lat - exp_deg}"
+                osm_params["viewbox"] = exp_viewbox
+                osm_params["bounded"] = 0  # Use viewbox as proximity bias
+                resp2 = requests.get(
+                    NOMINATIM_SEARCH_URL,
+                    params=osm_params,
+                    headers=osm_headers,
+                    timeout=8,
+                )
+                if resp2.status_code == 200 and isinstance(resp2.json(), list):
+                    osm_data = resp2.json()
+
+            if isinstance(osm_data, list):
+                for item in osm_data:
+                    if not isinstance(item, dict):
+                        continue
+                    item_lat = float(item.get("lat", 0.0))
+                    item_lon = float(item.get("lon", 0.0))
+                    if not is_valid_place_coordinate(item_lat, item_lon):
+                        continue
+
+                    display_name = item.get("display_name", "")
+                    name = display_name.split(",")[0].strip() or cat_meta["default_name"]
+                    dist = round(haversine_distance_meters(lat, lon, item_lat, item_lon), 1)
+
+                    places.append({
+                        "id": f"osm_{item.get('osm_id', round(item_lat, 5))}",
+                        "name": name,
+                        "category": norm_cat,
+                        "category_label": cat_meta["label"],
+                        "address": display_name.strip(),
+                        "latitude": item_lat,
+                        "longitude": item_lon,
+                        "distance_meters": dist,
+                        "phone": None,
+                        "website": None,
+                        "opening_hours": None,
+                        "source": "OpenStreetMap Nominatim",
+                    })
         except Exception as exc:
             logger.warning("Nominatim fallback places search exception: %s", exc)
 

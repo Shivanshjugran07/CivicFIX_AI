@@ -3346,6 +3346,7 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   void initState() {
     super.initState();
+    NotificationSoundService.registerTokenIfLoggedIn();
     _leafAmbientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 60),

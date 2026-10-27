@@ -16,6 +16,8 @@ Core Design Rules:
    explicitly indicates is_available=False.
 6. Isolated HTTP client: uses standard library urllib.request to avoid polluting
    OSRM / Geoapify requests.get mocks in test suites.
+7. Rate-limit backoff: on HTTP 429, backs off for Retry-After duration (default 60s)
+   and serves cached/stale data without repeating upstream calls.
 """
 
 import datetime
@@ -76,6 +78,11 @@ WMO_WEATHER_CODE_MAP: Dict[int, Tuple[str, str]] = {
 # In-memory thread-safe weather cache: (lat_round3, lon_round3) -> (fetch_timestamp, payload_dict)
 _weather_cache: Dict[Tuple[float, float], Tuple[float, Dict[str, Any]]] = {}
 _weather_cache_lock = threading.Lock()
+_rate_limit_until: float = 0.0
+
+# In-flight request deduplication locks per coordinate
+_in_flight_locks: Dict[Tuple[float, float], threading.Lock] = {}
+_in_flight_meta_lock = threading.Lock()
 
 # Test mock override hook
 _weather_provider_override: Optional[Callable[[float, float], Optional[Dict[str, Any]]]] = None
@@ -90,9 +97,11 @@ def set_weather_provider_override(
 
 
 def clear_weather_cache() -> None:
-    """Clears the in-memory weather cache."""
+    """Clears the in-memory weather cache and resets rate limit backoff."""
+    global _rate_limit_until
     with _weather_cache_lock:
         _weather_cache.clear()
+        _rate_limit_until = 0.0
 
 
 def is_valid_weather_coordinate(lat: Optional[float], lon: Optional[float]) -> bool:
@@ -134,8 +143,10 @@ def fetch_weather_forecast(
     """
     Fetches real current weather and short-term forecast from Open-Meteo.
     Validates coordinates, checks 15-minute memory cache, and gracefully
-    handles timeouts and upstream failures.
+    handles timeouts, rate limits (HTTP 429), and upstream failures.
     """
+    global _rate_limit_until
+
     if not is_valid_weather_coordinate(lat, lon):
         return {
             "is_available": False,
@@ -162,163 +173,217 @@ def fetch_weather_forecast(
                     resp_copy["from_cache"] = True
                     return resp_copy
 
-    # 2. Query weather data (from test override or live Open-Meteo API)
-    data = None
-    try:
-        if _weather_provider_override is not None:
-            mock_result = _weather_provider_override(lat, lon)
-            if isinstance(mock_result, dict) and "is_available" in mock_result:
+    # 2. Check active rate-limit backoff window before upstream HTTP call
+    with _weather_cache_lock:
+        is_rate_limited = (now < _rate_limit_until)
+        remaining_backoff = int(_rate_limit_until - now) if is_rate_limited else 0
+
+    if is_rate_limited and _weather_provider_override is None:
+        logger.info(
+            "Open-Meteo rate limit backoff active (%ds remaining); serving cached/fallback.",
+            remaining_backoff,
+        )
+        return _fallback_from_cache_or_error(
+            cache_key,
+            status="rate_limited",
+            message=f"Weather updates briefly paused due to provider rate limit. Retry in {remaining_backoff}s.",
+        )
+
+    # 3. Deduplicate concurrent requests for identical coordinates using lock
+    with _in_flight_meta_lock:
+        if cache_key not in _in_flight_locks:
+            _in_flight_locks[cache_key] = threading.Lock()
+        coord_lock = _in_flight_locks[cache_key]
+
+    with coord_lock:
+        # Re-check cache after acquiring lock
+        now = time.time()
+        if not force_refresh:
+            with _weather_cache_lock:
+                if cache_key in _weather_cache:
+                    ts, cached_payload = _weather_cache[cache_key]
+                    if now - ts < WEATHER_CACHE_TTL_SECONDS:
+                        resp_copy = dict(cached_payload)
+                        resp_copy["is_stale"] = False
+                        resp_copy["from_cache"] = True
+                        return resp_copy
+
+        # 4. Query weather data (from test override or live Open-Meteo API)
+        data = None
+        try:
+            if _weather_provider_override is not None:
+                mock_result = _weather_provider_override(lat, lon)
+                if isinstance(mock_result, dict) and "is_available" in mock_result:
+                    with _weather_cache_lock:
+                        _weather_cache[cache_key] = (now, mock_result)
+                    return mock_result
+                data = mock_result if isinstance(mock_result, dict) else {}
+            else:
+                # Query Open-Meteo API using urllib.request
+                query_params = {
+                    "latitude": f"{round(float(lat), 4)}",
+                    "longitude": f"{round(float(lon), 4)}",
+                    "current": (
+                        "temperature_2m,relative_humidity_2m,apparent_temperature,"
+                        "precipitation,rain,weather_code,wind_speed_10m,is_day"
+                    ),
+                    "hourly": "temperature_2m,precipitation_probability,precipitation,rain,weather_code",
+                    "forecast_days": "2",
+                    "timezone": "auto",
+                }
+                url = f"{OPEN_METEO_BASE_URL}?{urllib.parse.urlencode(query_params)}"
+                req = urllib.request.Request(
+                    url,
+                    headers={"User-Agent": "CivicFix/1.0 (civic-weather-service)"},
+                )
+
+                with urllib.request.urlopen(req, timeout=WEATHER_REQUEST_TIMEOUT_SECONDS) as response:
+                    body_bytes = response.read()
+                    data = json.loads(body_bytes.decode("utf-8"))
+        except urllib.error.HTTPError as http_err:
+            if http_err.code == 429:
+                retry_after = 60
+                try:
+                    retry_hdr = http_err.headers.get("Retry-After")
+                    if retry_hdr:
+                        retry_after = max(30, min(int(retry_hdr), 300))
+                except Exception:
+                    retry_after = 60
                 with _weather_cache_lock:
-                    _weather_cache[cache_key] = (now, mock_result)
-                return mock_result
-            data = mock_result if isinstance(mock_result, dict) else {}
-        else:
-            # 3. Query Open-Meteo API using urllib.request
-            query_params = {
-                "latitude": f"{round(float(lat), 4)}",
-                "longitude": f"{round(float(lon), 4)}",
-                "current": (
-                    "temperature_2m,relative_humidity_2m,apparent_temperature,"
-                    "precipitation,rain,weather_code,wind_speed_10m,is_day"
-                ),
-                "hourly": "temperature_2m,precipitation_probability,precipitation,rain,weather_code",
-                "forecast_days": "2",
-                "timezone": "auto",
-            }
-            url = f"{OPEN_METEO_BASE_URL}?{urllib.parse.urlencode(query_params)}"
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "CivicFix/1.0 (civic-weather-service)"},
+                    _rate_limit_until = time.time() + retry_after
+                logger.warning(
+                    "Open-Meteo HTTP 429 Rate Limit encountered. Backing off for %ds.",
+                    retry_after,
+                )
+                return _fallback_from_cache_or_error(
+                    cache_key,
+                    status="rate_limited",
+                    message=f"Weather updates briefly paused due to provider rate limit. Retry in {retry_after}s.",
+                )
+            logger.warning("Open-Meteo HTTP error %d: %s", http_err.code, http_err.reason)
+            return _fallback_from_cache_or_error(
+                cache_key,
+                status="error",
+                message=f"Weather service returned status {http_err.code}.",
+            )
+        except (urllib.error.URLError, socket.timeout, TimeoutError) as net_err:
+            logger.warning("Open-Meteo network/timeout error for [%.4f, %.4f]: %s", lat, lon, net_err)
+            return _fallback_from_cache_or_error(
+                cache_key,
+                status="timeout",
+                message="Weather provider request timed out. Real-time routing remains functional.",
+            )
+        except Exception as exc:
+            logger.warning("Failed to decode Open-Meteo response: %s", exc)
+            return _fallback_from_cache_or_error(
+                cache_key,
+                status="malformed_response",
+                message="Malformed response received from weather provider.",
             )
 
-            with urllib.request.urlopen(req, timeout=WEATHER_REQUEST_TIMEOUT_SECONDS) as response:
-                body_bytes = response.read()
-                data = json.loads(body_bytes.decode("utf-8"))
-    except (urllib.error.HTTPError) as http_err:
-        logger.warning("Open-Meteo HTTP error %d: %s", http_err.code, http_err.reason)
-        return _fallback_from_cache_or_error(
-            cache_key,
-            status="error",
-            message=f"Weather service returned status {http_err.code}.",
-        )
-    except (urllib.error.URLError, socket.timeout, TimeoutError) as net_err:
-        logger.warning("Open-Meteo network/timeout error for [%.4f, %.4f]: %s", lat, lon, net_err)
-        return _fallback_from_cache_or_error(
-            cache_key,
-            status="timeout",
-            message="Weather provider request timed out. Real-time routing remains functional.",
-        )
-    except Exception as exc:
-        logger.warning("Failed to decode Open-Meteo response: %s", exc)
-        return _fallback_from_cache_or_error(
-            cache_key,
-            status="malformed_response",
-            message="Malformed response received from weather provider.",
-        )
+        # 5. Parse current weather data
+        current_raw = data.get("current") or {}
+        w_code = current_raw.get("weather_code")
+        condition_desc, condition_icon = interpret_weather_code(w_code)
 
-    # 4. Parse current weather data
-    current_raw = data.get("current") or {}
-    w_code = current_raw.get("weather_code")
-    condition_desc, condition_icon = interpret_weather_code(w_code)
+        temp_c = float(current_raw.get("temperature_2m", 0.0))
+        app_temp_c = float(current_raw.get("apparent_temperature", temp_c))
+        humidity = int(current_raw.get("relative_humidity_2m", 0))
+        precip_mm = float(current_raw.get("precipitation", 0.0))
+        rain_mm = float(current_raw.get("rain", 0.0))
+        wind_kmh = float(current_raw.get("wind_speed_10m", 0.0))
+        is_day = bool(current_raw.get("is_day", 1))
+        current_time_str = str(current_raw.get("time") or datetime.datetime.utcnow().isoformat())
 
-    temp_c = float(current_raw.get("temperature_2m", 0.0))
-    app_temp_c = float(current_raw.get("apparent_temperature", temp_c))
-    humidity = int(current_raw.get("relative_humidity_2m", 0))
-    precip_mm = float(current_raw.get("precipitation", 0.0))
-    rain_mm = float(current_raw.get("rain", 0.0))
-    wind_kmh = float(current_raw.get("wind_speed_10m", 0.0))
-    is_day = bool(current_raw.get("is_day", 1))
-    current_time_str = str(current_raw.get("time") or datetime.datetime.utcnow().isoformat())
+        # 6. Parse hourly forecast (extract next 6 hours)
+        hourly_raw = data.get("hourly") or {}
+        times = hourly_raw.get("time") or []
+        hourly_temps = hourly_raw.get("temperature_2m") or []
+        hourly_precip_prob = hourly_raw.get("precipitation_probability") or []
+        hourly_precip = hourly_raw.get("precipitation") or []
+        hourly_rain = hourly_raw.get("rain") or []
+        hourly_codes = hourly_raw.get("weather_code") or []
 
-    # 5. Parse hourly forecast (extract next 6 hours)
-    hourly_raw = data.get("hourly") or {}
-    times = hourly_raw.get("time") or []
-    hourly_temps = hourly_raw.get("temperature_2m") or []
-    hourly_precip_prob = hourly_raw.get("precipitation_probability") or []
-    hourly_precip = hourly_raw.get("precipitation") or []
-    hourly_rain = hourly_raw.get("rain") or []
-    hourly_codes = hourly_raw.get("weather_code") or []
+        start_idx = 0
+        if current_time_str and times:
+            prefix = current_time_str[:13]  # YYYY-MM-DDTHH
+            for i, t in enumerate(times):
+                if str(t).startswith(prefix):
+                    start_idx = i
+                    break
 
-    start_idx = 0
-    if current_time_str and times:
-        prefix = current_time_str[:13]  # YYYY-MM-DDTHH
-        for i, t in enumerate(times):
-            if str(t).startswith(prefix):
-                start_idx = i
+        forecast_hourly: List[Dict[str, Any]] = []
+        for offset in range(min(6, len(times) - start_idx)):
+            idx = start_idx + offset
+            if idx >= len(times):
                 break
+            h_code = hourly_codes[idx] if idx < len(hourly_codes) else None
+            h_cond, h_icon = interpret_weather_code(h_code)
+            forecast_hourly.append({
+                "time": str(times[idx]),
+                "temperature_c": round(float(hourly_temps[idx]), 1) if idx < len(hourly_temps) else temp_c,
+                "precipitation_probability_pct": int(hourly_precip_prob[idx]) if idx < len(hourly_precip_prob) and hourly_precip_prob[idx] is not None else 0,
+                "precipitation_mm": round(float(hourly_precip[idx]), 2) if idx < len(hourly_precip) and hourly_precip[idx] is not None else 0.0,
+                "rain_mm": round(float(hourly_rain[idx]), 2) if idx < len(hourly_rain) and hourly_rain[idx] is not None else 0.0,
+                "weather_code": int(h_code) if h_code is not None else 0,
+                "condition": h_cond,
+                "icon": h_icon,
+            })
 
-    forecast_hourly: List[Dict[str, Any]] = []
-    for offset in range(min(6, len(times) - start_idx)):
-        idx = start_idx + offset
-        if idx >= len(times):
-            break
-        h_code = hourly_codes[idx] if idx < len(hourly_codes) else None
-        h_cond, h_icon = interpret_weather_code(h_code)
-        forecast_hourly.append({
-            "time": str(times[idx]),
-            "temperature_c": round(float(hourly_temps[idx]), 1) if idx < len(hourly_temps) else temp_c,
-            "precipitation_probability_pct": int(hourly_precip_prob[idx]) if idx < len(hourly_precip_prob) and hourly_precip_prob[idx] is not None else 0,
-            "precipitation_mm": round(float(hourly_precip[idx]), 2) if idx < len(hourly_precip) and hourly_precip[idx] is not None else 0.0,
-            "rain_mm": round(float(hourly_rain[idx]), 2) if idx < len(hourly_rain) and hourly_rain[idx] is not None else 0.0,
-            "weather_code": int(h_code) if h_code is not None else 0,
-            "condition": h_cond,
-            "icon": h_icon,
-        })
+        max_rain_prob = max([f["precipitation_probability_pct"] for f in forecast_hourly], default=0)
+        total_forecast_rain = sum([f["rain_mm"] for f in forecast_hourly])
 
-    max_rain_prob = max([f["precipitation_probability_pct"] for f in forecast_hourly], default=0)
-    total_forecast_rain = sum([f["rain_mm"] for f in forecast_hourly])
+        payload: Dict[str, Any] = {
+            "is_available": True,
+            "status": "ok",
+            "provider": "Open-Meteo",
+            "license": "CC BY 4.0 (Creative Commons Attribution 4.0 International)",
+            "attribution": "Weather data by Open-Meteo.com",
+            "fetched_at": datetime.datetime.utcnow().isoformat() + "Z",
+            "is_stale": False,
+            "from_cache": False,
+            "location": {
+                "latitude": round(float(lat), 4),
+                "longitude": round(float(lon), 4),
+                "name": location_name or f"{round(float(lat), 3)}°, {round(float(lon), 3)}°",
+            },
+            "forecast_period": "Next 6 Hours",
+            "units": {
+                "temperature": "°C",
+                "precipitation": "mm",
+                "wind_speed": "km/h",
+                "humidity": "%",
+                "precipitation_probability": "%",
+            },
+            "current": {
+                "time": current_time_str,
+                "temperature_c": round(temp_c, 1),
+                "apparent_temperature_c": round(app_temp_c, 1),
+                "relative_humidity_pct": humidity,
+                "precipitation_mm": round(precip_mm, 2),
+                "rain_mm": round(rain_mm, 2),
+                "weather_code": w_code,
+                "condition": condition_desc,
+                "icon": condition_icon,
+                "wind_speed_kmh": round(wind_kmh, 1),
+                "is_day": is_day,
+                "is_raining": (precip_mm > 0.0 or rain_mm > 0.0 or w_code in (51, 53, 55, 61, 63, 65, 80, 81, 82, 95)),
+            },
+            "summary": {
+                "max_rain_probability_pct": max_rain_prob,
+                "total_forecast_rain_mm": round(total_forecast_rain, 2),
+                "rain_expected": (max_rain_prob >= 40 or total_forecast_rain > 0.5),
+            },
+            "forecast_hourly": forecast_hourly,
+        }
 
-    payload: Dict[str, Any] = {
-        "is_available": True,
-        "status": "ok",
-        "provider": "Open-Meteo",
-        "license": "CC BY 4.0 (Creative Commons Attribution 4.0 International)",
-        "attribution": "Weather data by Open-Meteo.com",
-        "fetched_at": datetime.datetime.utcnow().isoformat() + "Z",
-        "is_stale": False,
-        "from_cache": False,
-        "location": {
-            "latitude": round(float(lat), 4),
-            "longitude": round(float(lon), 4),
-            "name": location_name or f"{round(float(lat), 3)}°, {round(float(lon), 3)}°",
-        },
-        "forecast_period": "Next 6 Hours",
-        "units": {
-            "temperature": "°C",
-            "precipitation": "mm",
-            "wind_speed": "km/h",
-            "humidity": "%",
-            "precipitation_probability": "%",
-        },
-        "current": {
-            "time": current_time_str,
-            "temperature_c": round(temp_c, 1),
-            "apparent_temperature_c": round(app_temp_c, 1),
-            "relative_humidity_pct": humidity,
-            "precipitation_mm": round(precip_mm, 2),
-            "rain_mm": round(rain_mm, 2),
-            "weather_code": w_code,
-            "condition": condition_desc,
-            "icon": condition_icon,
-            "wind_speed_kmh": round(wind_kmh, 1),
-            "is_day": is_day,
-            "is_raining": (precip_mm > 0.0 or rain_mm > 0.0 or w_code in (51, 53, 55, 61, 63, 65, 80, 81, 82, 95)),
-        },
-        "summary": {
-            "max_rain_probability_pct": max_rain_prob,
-            "total_forecast_rain_mm": round(total_forecast_rain, 2),
-            "rain_expected": (max_rain_prob >= 40 or total_forecast_rain > 0.5),
-        },
-        "forecast_hourly": forecast_hourly,
-    }
+        # Cache successful payload
+        with _weather_cache_lock:
+            if len(_weather_cache) > 1000:
+                _weather_cache.clear()
+            _weather_cache[cache_key] = (now, payload)
 
-    # Cache successful payload
-    with _weather_cache_lock:
-        if len(_weather_cache) > 1000:
-            _weather_cache.clear()
-        _weather_cache[cache_key] = (now, payload)
-
-    return payload
+        return payload
 
 
 def _fallback_from_cache_or_error(
@@ -341,6 +406,19 @@ def _fallback_from_cache_or_error(
                 f"Showing previous weather data (cached). {message}"
             )
             return stale_copy
+
+        # Check for any cached entry as regional fallback
+        if _weather_cache:
+            first_key = next(iter(_weather_cache))
+            _, cached_payload = _weather_cache[first_key]
+            regional_copy = dict(cached_payload)
+            regional_copy["is_stale"] = True
+            regional_copy["from_cache"] = True
+            regional_copy["status"] = "stale"
+            regional_copy["message"] = (
+                f"Showing regional weather data (cached). {message}"
+            )
+            return regional_copy
 
     return {
         "is_available": False,

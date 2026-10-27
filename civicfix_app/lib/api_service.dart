@@ -3409,11 +3409,11 @@ class ApiService {
             .map((item) => CityPlace.fromJson(item as Map<String, dynamic>))
             .toList();
       } else {
-        return [];
+        throw Exception('Failed to load places (status ' + response.statusCode.toString() + ')');
       }
     } catch (e) {
-      debugPrint('[ApiService][getNearbyCityPlaces] $e');
-      return [];
+      debugPrint('[ApiService][getNearbyCityPlaces] ' + e.toString());
+      rethrow;
     }
   }
 

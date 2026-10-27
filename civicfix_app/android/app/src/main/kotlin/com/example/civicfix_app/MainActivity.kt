@@ -165,9 +165,12 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 notificationManager.deleteNotificationChannel("fcm_fallback_notification_channel")
             } catch (_: Exception) {}
 
-            val soundUri = Uri.parse(
-                "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${packageName}/raw/stay_interstellar"
-            )
+            val soundResId = resources.getIdentifier("stay_interstellar", "raw", packageName)
+            val soundUri: Uri = if (soundResId != 0) {
+                Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://${packageName}/$soundResId")
+            } else {
+                android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+            }
 
             val audioAttributes = AudioAttributes.Builder()
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)

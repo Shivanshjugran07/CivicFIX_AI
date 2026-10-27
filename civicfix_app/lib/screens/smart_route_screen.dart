@@ -80,6 +80,8 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
   WeatherInfo? _weatherInfo;
   bool _loadingWeather = false;
   String? _weatherError;
+  bool _isSheetCollapsed = false;
+  DateTime? _lastWeatherRefreshAttempt;
   bool _showWeatherCard = false;
 
   // Phase 5: City Assist & Essential Places State
@@ -227,7 +229,9 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       );
 
       _fetchCivicComplaints();
-      _fetchWeather();
+      if (_weatherInfo == null && !_loadingWeather) {
+        _fetchWeather();
+      }
 
       // If destination was already selected, fetch routes now
       if (_destinationPoint != null) {
@@ -281,7 +285,24 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
 
   /// Phase 4: Fetches real-time weather and forecast using Open-Meteo.
   /// Gracefully sets loading and error states without disrupting route navigation.
+    void _onManualWeatherRefresh() {
+    final now = DateTime.now();
+    if (_lastWeatherRefreshAttempt != null &&
+        now.difference(_lastWeatherRefreshAttempt!).inSeconds < 30) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Weather was updated recently. Please wait a moment before refreshing.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+    _lastWeatherRefreshAttempt = now;
+    _fetchWeather(forceRefresh: true);
+  }
+
   Future<void> _fetchWeather({bool forceRefresh = false}) async {
+    if (_loadingWeather && !forceRefresh) return;
     final lat = _userLat ?? 30.3165;
     final lon = _userLon ?? 78.0322;
     setState(() {
@@ -300,8 +321,12 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       setState(() {
         _weatherInfo = info;
         _loadingWeather = false;
-        if (!info.isAvailable && info.message != null) {
-          _weatherError = info.message;
+        if (!info.isAvailable) {
+          if (info.status == 'rate_limited') {
+            _weatherError = 'Weather updates briefly paused (rate limit). Route navigation is fully active.';
+          } else if (info.message != null) {
+            _weatherError = info.message;
+          }
         }
       });
     } catch (e) {
@@ -310,7 +335,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
         _loadingWeather = false;
         _weatherError = ApiService.sanitizeErrorMessage(
           e,
-          'Unable to load weather information.',
+          'Weather information temporarily unavailable.',
         );
       });
     }
@@ -327,14 +352,16 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     }
 
     _debounceTimer = Timer(const Duration(milliseconds: 350), () async {
+      final activeQuery = query.trim();
       setState(() => _isSearching = true);
       try {
         final results = await ApiService.searchDestinations(
-          query,
+          activeQuery,
           proximityLat: _userLat,
           proximityLon: _userLon,
         );
         if (!mounted) return;
+        if (_searchController.text.trim() != activeQuery) return;
         setState(() {
           _searchResults = results;
           _showSearchResults = results.isNotEmpty;
@@ -342,6 +369,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
         });
       } catch (e) {
         if (!mounted) return;
+        if (_searchController.text.trim() != activeQuery) return;
         setState(() {
           _searchResults = [];
           _showSearchResults = false;
@@ -417,6 +445,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       _routes = [];
       _selectedRouteIndex = 0;
       _showSteps = false;
+      _isSheetCollapsed = false;
     });
 
     try {
@@ -1932,7 +1961,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
               else
                 InkWell(
                   key: const Key('weather_refresh_button'),
-                  onTap: () => _fetchWeather(forceRefresh: true),
+                  onTap: _onManualWeatherRefresh,
                   borderRadius: BorderRadius.circular(12),
                   child: const Padding(
                     padding: EdgeInsets.all(4),
@@ -2001,7 +2030,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                   ),
                   TextButton(
                     key: const Key('weather_retry_button'),
-                    onPressed: () => _fetchWeather(forceRefresh: true),
+                    onPressed: _onManualWeatherRefresh,
                     child: const Text('Retry Weather', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
                 ],
@@ -2202,6 +2231,102 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       orElse: () => _routes.first,
     );
 
+    if (_isSheetCollapsed) {
+      return Container(
+        key: const Key('collapsed_route_bar'),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.16),
+              blurRadius: 16,
+              offset: const Offset(0, -2),
+            ),
+          ],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => setState(() => _isSheetCollapsed = false),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            selectedRoute.formattedDuration,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '(${selectedRoute.formattedDistance})',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.shield_outlined,
+                            size: 13,
+                            color: _getRiskLevelColor(selectedRoute.civicRiskLevel),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            selectedRoute.nearbyComplaintsCount == 0
+                                ? 'Safe corridor • Tap to expand'
+                                : '${selectedRoute.nearbyComplaintsCount} hazard(s) • Tap to expand',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.expand_less_rounded),
+                tooltip: 'Expand route details',
+                onPressed: () => setState(() => _isSheetCollapsed = false),
+              ),
+              const SizedBox(width: 4),
+              ElevatedButton.icon(
+                key: const Key('start_navigation_button_collapsed'),
+                onPressed: _startNavigation,
+                icon: const Icon(Icons.navigation_rounded, size: 16),
+                label: const Text('Start'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  elevation: 0,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Container(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(context).size.height *
@@ -2221,14 +2346,17 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Drag Handle
-          Container(
-            margin: const EdgeInsets.only(top: 10, bottom: 6),
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
-              borderRadius: BorderRadius.circular(2),
+          // Drag Handle (tap to minimize)
+          GestureDetector(
+            onTap: () => setState(() => _isSheetCollapsed = true),
+            child: Container(
+              margin: const EdgeInsets.only(top: 10, bottom: 6),
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
           ),
 
@@ -2250,21 +2378,31 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                     ),
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: () => setState(() => _showSteps = !_showSteps),
-                  icon: Icon(
-                    _showSteps ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                    size: 18,
-                    color: const Color(0xFF0D9488),
-                  ),
-                  label: Text(
-                    _showSteps ? 'Hide Steps' : 'View Steps',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0D9488),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => setState(() => _showSteps = !_showSteps),
+                      icon: Icon(
+                        _showSteps ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                        size: 18,
+                        color: const Color(0xFF0D9488),
+                      ),
+                      label: Text(
+                        _showSteps ? 'Hide Steps' : 'View Steps',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0D9488),
+                        ),
+                      ),
                     ),
-                  ),
+                    IconButton(
+                      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
+                      tooltip: 'Minimize sheet',
+                      onPressed: () => setState(() => _isSheetCollapsed = true),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -2781,14 +2919,18 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                                 spacing: 4,
                                 runSpacing: 3,
                                 children: [
-                                  if (route.isCivicSmart)
-                                    _buildPillBadge('Civic-Smart', const Color(0xFF0D9488)),
-                                  if (route.isFastest)
-                                    _buildPillBadge('Fastest', const Color(0xFF10B981)),
-                                  if (route.isShortest)
-                                    _buildPillBadge('Shortest', const Color(0xFF3B82F6)),
-                                  if (!route.isCivicSmart && !route.isFastest && !route.isShortest)
-                                    _buildPillBadge('Alt ${index + 1}', const Color(0xFF64748B)),
+                                  if (_routes.length == 1) ...[
+                                    _buildPillBadge('Direct Route', const Color(0xFF0D9488)),
+                                  ] else ...[
+                                    if (route.isCivicSmart)
+                                      _buildPillBadge('Civic-Smart', const Color(0xFF0D9488)),
+                                    if (route.isFastest)
+                                      _buildPillBadge('Fastest', const Color(0xFF10B981)),
+                                    if (route.isShortest)
+                                      _buildPillBadge('Shortest', const Color(0xFF3B82F6)),
+                                    if (!route.isCivicSmart && !route.isFastest && !route.isShortest)
+                                      _buildPillBadge('Alt ${index + 1}', const Color(0xFF64748B)),
+                                  ],
                                 ],
                               ),
                             ),
@@ -2882,7 +3024,9 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'OSRM returned only 1 driving corridor; no alternative route was available.',
+                      _travelMode == 'walking'
+                          ? 'OSRM returned 1 pedestrian route; no alternative route was available.'
+                          : 'OSRM returned only 1 driving corridor; no alternative route was available.',
                       style: TextStyle(
                         fontSize: 11,
                         color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
@@ -3521,9 +3665,11 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     );
   }
 
-  Future<void> _fetchCityPlaces() async {
+  Future<void> _fetchCityPlaces({int radiusMeters = 5000}) async {
     final lat = _userLat ?? 30.3165;
     final lon = _userLon ?? 78.0322;
+    final targetCategory = _selectedCityCategory;
+    final targetQuery = _cityPlacesSearchQuery;
 
     setState(() {
       _loadingCityPlaces = true;
@@ -3535,20 +3681,23 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
         lat: lat,
         lon: lon,
         category: _selectedCityCategory,
+        radiusMeters: radiusMeters,
         query: _cityPlacesSearchQuery.isNotEmpty ? _cityPlacesSearchQuery : null,
       );
       if (!mounted) return;
+      if (_selectedCityCategory != targetCategory || _cityPlacesSearchQuery != targetQuery) return;
       setState(() {
         _cityPlaces = places;
         _loadingCityPlaces = false;
       });
     } catch (e) {
       if (!mounted) return;
+      if (_selectedCityCategory != targetCategory || _cityPlacesSearchQuery != targetQuery) return;
       setState(() {
         _loadingCityPlaces = false;
         _cityPlacesError = ApiService.sanitizeErrorMessage(
           e,
-          'Unable to load nearby places.',
+          'Unable to load nearby places. Please check your connection and retry.',
         );
       });
     }
@@ -3964,6 +4113,17 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                                           fontSize: 13,
                                           color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
                                         ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      OutlinedButton.icon(
+                                        key: const Key('city_places_expand_radius_button'),
+                                        onPressed: () {
+                                          _fetchCityPlaces(radiusMeters: 10000).then((_) {
+                                            if (mounted) setSheetState(() {});
+                                          });
+                                        },
+                                        icon: const Icon(Icons.radar_rounded, size: 16),
+                                        label: const Text('Expand Search Radius (10 km)'),
                                       ),
                                     ],
                                   ),

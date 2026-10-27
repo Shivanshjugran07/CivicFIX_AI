@@ -433,6 +433,40 @@ class TestSmartRoutePhase4Backend(unittest.TestCase):
             # Weather metadata reports is_available=False
             self.assertFalse(data["metadata"]["weather"]["is_available"])
 
+    # 15. Weather Rate-Limit 429 Backoff and Caching
+    def test_15_weather_rate_limit_429_backoff(self):
+        """Tests that HTTP 429 sets rate limit backoff and returns structured rate_limited status."""
+        from urllib.error import HTTPError
+        from io import BytesIO
+
+        clear_weather_cache()
+        set_weather_provider_override(None)
+
+        with patch("urllib.request.urlopen") as mock_urlopen:
+            mock_headers = {"Retry-After": "45"}
+            err = HTTPError(
+                "https://api.open-meteo.com/v1/forecast",
+                429,
+                "Too Many Requests",
+                mock_headers,
+                BytesIO(b"{}"),
+            )
+            mock_urlopen.side_effect = err
+
+            res1 = fetch_weather_forecast(30.3165, 78.0322)
+            self.assertFalse(res1["is_available"])
+            self.assertEqual(res1["status"], "rate_limited")
+            self.assertIn("paused", res1["message"].lower())
+
+            # Second call within backoff window should NOT call urlopen again
+            mock_urlopen.reset_mock()
+            res2 = fetch_weather_forecast(30.3165, 78.0322)
+            self.assertFalse(res2["is_available"])
+            self.assertEqual(res2["status"], "rate_limited")
+            mock_urlopen.assert_not_called()
+
+        clear_weather_cache()
+
 
 if __name__ == "__main__":
     unittest.main()
