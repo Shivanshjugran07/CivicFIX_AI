@@ -473,6 +473,10 @@ def create_notification(db: Session, user_id: str, complaint_id: str, message: s
             fcm_token=user.fcm_token,
             title="CivicFix AI Update",
             body=message,
+            data={
+                "notification_id": str(notif.id),
+                "complaint_id": str(complaint_id or ""),
+            },
         )
 
 

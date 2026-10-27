@@ -5,10 +5,11 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_messaging/firebase_messaging.dart' show RemoteMessage;
 
 import 'api_service.dart';
 import 'core/theme/app_text_styles.dart';
-import 'main.dart' show LoginScreen;
+import 'main.dart' show LoginScreen, NotificationsScreen, slideFadeRoute;
 import 'ml_verification_screen.dart';
 import 'widgets/civic_button.dart';
 import 'widgets/hanging_mascot_banner.dart';
@@ -1113,6 +1114,9 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
     ];
   }
   bool _categorySaving = false;
+  int _unreadNotifCount = 0;
+  StreamSubscription<RemoteMessage>? _notifSub;
+  Timer? _notifSyncTimer;
 
   @override
   void initState() {
@@ -1121,14 +1125,48 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
     _tabController = TabController(length: 4, vsync: this);
     _loadDashboardData();
     _loadUserManagementData();
+    _loadUnreadNotifications(initialSeed: true);
+
+    _notifSub = NotificationSoundService.onForegroundNotification.listen((_) {
+      if (!mounted) return;
+      _loadUnreadNotifications(syncSound: false);
+    });
+
+    _notifSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted && ApiService.isLoggedIn) {
+        _loadUnreadNotifications(syncSound: true);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _notifSub?.cancel();
+    _notifSyncTimer?.cancel();
     _tabController.dispose();
     _searchController.dispose();
     _userSearchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadUnreadNotifications({bool initialSeed = false, bool syncSound = false}) async {
+    if (!ApiService.isLoggedIn) return;
+    try {
+      final results = await Future.wait([
+        ApiService.getUnreadNotificationCount(),
+        ApiService.getNotifications().catchError((_) => <AppNotification>[]),
+      ]);
+      final count = results[0] as int;
+      final notifs = results[1] as List<AppNotification>;
+
+      if (initialSeed) {
+        NotificationSoundService.seedHistoricalNotificationIds(notifs.map((n) => n.id));
+      } else if (syncSound) {
+        await NotificationSoundService.syncNewNotifications(notifs);
+      }
+
+      if (mounted) setState(() => _unreadNotifCount = count);
+    } catch (_) {}
   }
 
   Future<void> _loadDashboardData() async {
@@ -1334,6 +1372,45 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
           ],
         ),
         actions: [
+          IconButton(
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.notifications_outlined, color: opForestGreen, size: 21),
+                if (_unreadNotifCount > 0)
+                  Positioned(
+                    top: -4,
+                    right: -4,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: opHighRed,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: Text(
+                        _unreadNotifCount > 9 ? '9+' : '$_unreadNotifCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            tooltip: 'Notifications',
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                slideFadeRoute(const NotificationsScreen()),
+              );
+              _loadUnreadNotifications(syncSound: false);
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.fact_check_outlined, color: opForestGreen),
             tooltip: 'Benchmark Review Queue (83 Cases)',

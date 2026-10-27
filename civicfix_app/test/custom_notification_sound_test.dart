@@ -195,5 +195,93 @@ void main() {
 
       NotificationSoundService.clearProcessedMessageIds();
     });
+
+    test('11. Dynamic Dashboard Notification Lifecycle: Seeding, Genuinely New Arrival, Rebuild, and Bursts', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      // SCENARIO A: Dashboard initially loads historical notifications (e.g. 2 unread records)
+      final historicalList = [
+        AppNotification(
+          id: 'notif_hist_001',
+          complaintId: 'CFX-001',
+          message: 'Street Light In Progress',
+          isRead: false,
+          createdAt: '2026-10-26T10:00:00Z',
+        ),
+        AppNotification(
+          id: 'notif_hist_002',
+          complaintId: 'CFX-001',
+          message: 'Street Light Resolved',
+          isRead: false,
+          createdAt: '2026-10-27T10:00:00Z',
+        ),
+      ];
+
+      // Initial load: seeds records without playing sound
+      final newCountInitial = await NotificationSoundService.syncNewNotifications(historicalList);
+      expect(newCountInitial, equals(0), reason: 'Historical notifications must not trigger sound');
+      expect(NotificationSoundService.knownNotificationIds.length, equals(2));
+
+      // SCENARIO C & D: Dashboard rebuilds / unread count polling returns same records
+      final rebuildCount = await NotificationSoundService.syncNewNotifications(historicalList);
+      expect(rebuildCount, equals(0), reason: 'Rebuilds or polling existing records must not trigger sound');
+
+      // SCENARIO B: A genuinely NEW notification arrives while dashboard is visible
+      final updatedListWithOneNew = [
+        ...historicalList,
+        AppNotification(
+          id: 'notif_new_003',
+          complaintId: 'CFX-002',
+          message: 'Pothole Assigned to Roads Dept',
+          isRead: false,
+          createdAt: '2026-10-27T12:00:00Z',
+        ),
+      ];
+
+      final newCountArrival = await NotificationSoundService.syncNewNotifications(updatedListWithOneNew);
+      expect(newCountArrival, equals(1), reason: 'Genuinely new notification must trigger exactly one sound');
+      expect(NotificationSoundService.knownNotificationIds.contains('notif_new_003'), isTrue);
+
+      // SCENARIO F: Same notification ID delivered twice
+      final repeatedDelivery = await NotificationSoundService.processGenuinelyNewNotification(
+        id: 'notif_new_003',
+        title: 'CivicFix AI Update',
+      );
+      expect(repeatedDelivery, isFalse, reason: 'Duplicate notification ID must be suppressed');
+
+      // SCENARIO G: Distinct new notification arrives via FCM
+      final distinctNewFCM = await NotificationSoundService.processGenuinelyNewNotification(
+        id: 'notif_new_004',
+        title: 'Traffic Signal Fixed',
+      );
+      expect(distinctNewFCM, isTrue, reason: 'Distinct new notification must trigger sound');
+
+      // SCENARIO H: Burst of 5 distinct new notifications arrives
+      final burstList = List.generate(
+        5,
+        (i) => AppNotification(
+          id: 'notif_burst_${i + 1}',
+          complaintId: 'CFX-BURST-${i + 1}',
+          message: 'Burst alert #${i + 1}',
+          isRead: false,
+          createdAt: '2026-10-27T14:00:00Z',
+        ),
+      );
+
+      final burstDiscovered = await NotificationSoundService.syncNewNotifications([
+        ...updatedListWithOneNew,
+        ...burstList,
+      ]);
+      expect(burstDiscovered, equals(5), reason: 'All 5 distinct burst notifications must be detected and processed');
+
+      // Immediately repeated sync of burst list
+      final burstRecheck = await NotificationSoundService.syncNewNotifications([
+        ...updatedListWithOneNew,
+        ...burstList,
+      ]);
+      expect(burstRecheck, equals(0), reason: 'Subsequent sync of burst notifications must not replay sound');
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
   });
 }

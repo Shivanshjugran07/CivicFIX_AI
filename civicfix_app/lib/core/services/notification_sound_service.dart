@@ -16,6 +16,9 @@ class NotificationSoundService {
       MethodChannel('com.example.civicfix_app/notifications');
 
   static final Set<String> _processedMessageIds = <String>{};
+  static final Set<String> _knownNotificationIds = <String>{};
+  static bool _hasSeededHistorical = false;
+
   static final StreamController<RemoteMessage> _foregroundStreamController =
       StreamController<RemoteMessage>.broadcast();
 
@@ -28,9 +31,74 @@ class NotificationSoundService {
   /// Visible for testing: inspects tracked message IDs
   static Set<String> get processedMessageIds => Set.unmodifiable(_processedMessageIds);
 
-  /// Visible for testing: resets tracked message IDs
+  /// Visible for testing: inspects known notification IDs
+  static Set<String> get knownNotificationIds => Set.unmodifiable(_knownNotificationIds);
+
+  /// Visible for testing: resets tracked message IDs and historical seed state
   static void clearProcessedMessageIds() {
     _processedMessageIds.clear();
+    _knownNotificationIds.clear();
+    _hasSeededHistorical = false;
+  }
+
+  /// Seeds existing historical notifications without playing sound.
+  static void seedHistoricalNotificationIds(Iterable<String> ids) {
+    _knownNotificationIds.addAll(ids);
+    _processedMessageIds.addAll(ids);
+    _hasSeededHistorical = true;
+    debugPrint('[NotificationSoundService] Seeded ${_knownNotificationIds.length} historical notification IDs without sound.');
+  }
+
+  /// Processes a genuinely new notification by unique ID, plays stay_interstellar.wav once, and deduplicates.
+  static Future<bool> processGenuinelyNewNotification({
+    required String id,
+    String? title,
+    String? body,
+  }) async {
+    if (id.isEmpty) return false;
+    if (_processedMessageIds.contains(id) || _knownNotificationIds.contains(id)) {
+      debugPrint('[NotificationSoundService] Duplicate notification suppressed: $id');
+      return false;
+    }
+    _processedMessageIds.add(id);
+    _knownNotificationIds.add(id);
+
+    debugPrint('[NotificationSoundService] Genuinely new notification detected: id=$id, title=$title');
+    await playCustomNotificationSound();
+    return true;
+  }
+
+  /// Synchronizes incoming notifications list from polling/dashboard refresh:
+  /// - On first load: seeds all IDs without playing sound.
+  /// - On subsequent loads: identifies genuinely new unread notifications,
+  ///   plays sound once per new notification, and updates tracked sets.
+  static Future<int> syncNewNotifications(List<AppNotification> notifications) async {
+    if (!_hasSeededHistorical) {
+      seedHistoricalNotificationIds(notifications.map((n) => n.id));
+      return 0;
+    }
+
+    final newUnread = notifications.where((n) {
+      return !n.isRead &&
+          !_knownNotificationIds.contains(n.id) &&
+          !_processedMessageIds.contains(n.id);
+    }).toList();
+
+    if (newUnread.isEmpty) {
+      return 0;
+    }
+
+    debugPrint('[NotificationSoundService] Discovered ${newUnread.length} new unread notifications via sync.');
+
+    for (final notif in newUnread) {
+      await processGenuinelyNewNotification(
+        id: notif.id,
+        title: 'CivicFix AI Update',
+        body: notif.message,
+      );
+    }
+
+    return newUnread.length;
   }
 
   /// Initializes native notification channel, FCM permissions, token refresh listener, and foreground listeners.
@@ -92,20 +160,21 @@ class NotificationSoundService {
   /// Handles incoming foreground notification: deduplicates by message ID, plays sound once, and emits to stream.
   static Future<bool> handleIncomingForegroundMessage(RemoteMessage message) async {
     final title = message.notification?.title ?? message.data['title'] ?? 'CivicFix AI Update';
-    final id = message.messageId ??
+    final id = message.data['notification_id'] ??
+        message.messageId ??
         '${message.sentTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch}_$title';
 
     debugPrint('[NotificationSoundService][Foreground] FCM received. id=$id, title=$title, dataKeys=${message.data.keys.toList()}');
 
-    // Duplicate prevention guard: never play sound more than once for identical message
-    if (_processedMessageIds.contains(id)) {
-      debugPrint('[NotificationSoundService][Foreground] Duplicate message suppressed: $id');
+    final isNew = await processGenuinelyNewNotification(
+      id: id,
+      title: title,
+      body: message.notification?.body ?? message.data['body'],
+    );
+
+    if (!isNew) {
       return false;
     }
-    _processedMessageIds.add(id);
-
-    // Play custom sound for genuine foreground arrival
-    await playCustomNotificationSound();
 
     _foregroundStreamController.add(message);
     return true;

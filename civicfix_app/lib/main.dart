@@ -3598,6 +3598,8 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
   List<Complaint>? _recentComplaints;
   bool _complaintsLoading = true;
 
+  StreamSubscription<RemoteMessage>? _foregroundNotifSub;
+  Timer? _periodicSyncTimer;
   late final AnimationController _entranceController;
 
   @override
@@ -3614,19 +3616,38 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     if (_recentComplaints != null) _complaintsLoading = false;
     if (_stats != null) _statsLoading = false;
 
-    _loadAllData();
+    // 1. Initial data load: seeds historical notifications without playing sound
+    _loadAllData(initialSeed: true);
+
+    // 2. Listen to foreground FCM messages to immediately update badge count
+    _foregroundNotifSub = NotificationSoundService.onForegroundNotification.listen((_) {
+      if (!mounted) return;
+      _loadUnreadCount(syncSound: false);
+    });
+
+    // 3. Periodic synchronization (every 20s) while dashboard remains visible
+    _periodicSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted && ApiService.isLoggedIn) {
+        _loadUnreadCount(syncSound: true);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _foregroundNotifSub?.cancel();
+    _periodicSyncTimer?.cancel();
     _entranceController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadAllData({bool forceRefresh = false}) async {
+  Future<void> _loadAllData({bool forceRefresh = false, bool initialSeed = false}) async {
     final unreadFuture = ApiService.isLoggedIn
         ? ApiService.getUnreadNotificationCount()
         : Future.value(0);
+    final notifsFuture = ApiService.isLoggedIn
+        ? ApiService.getNotifications().catchError((_) => <AppNotification>[])
+        : Future.value(<AppNotification>[]);
     final statsFuture = ApiService.getStats(forceRefresh: forceRefresh);
     final complaintsFuture = ApiService.getComplaints(
       forceRefresh: forceRefresh,
@@ -3637,16 +3658,27 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
         unreadFuture.catchError((_) => _unreadCount),
         statsFuture.catchError((_) => _stats ?? <String, dynamic>{}),
         complaintsFuture.catchError((_) => _recentComplaints ?? <Complaint>[]),
+        notifsFuture,
       ]);
 
       if (!mounted) return;
+
+      final count = results[0] as int;
+      final rawStats = results[1] as Map<String, dynamic>;
+      final rawComplaints = results[2] as List<Complaint>;
+      final notifs = results[3] as List<AppNotification>;
+
+      if (initialSeed) {
+        NotificationSoundService.seedHistoricalNotificationIds(notifs.map((n) => n.id));
+      } else {
+        await NotificationSoundService.syncNewNotifications(notifs);
+      }
+
       setState(() {
-        _unreadCount = results[0] as int;
-        final rawStats = results[1] as Map<String, dynamic>;
+        _unreadCount = count;
         if (rawStats.isNotEmpty) _stats = rawStats;
         _statsLoading = false;
 
-        final rawComplaints = results[2] as List<Complaint>;
         if (rawComplaints.isNotEmpty || _recentComplaints == null) {
           _recentComplaints = rawComplaints;
         }
@@ -3662,11 +3694,22 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     }
   }
 
-  Future<void> _loadUnreadCount() async {
+  Future<void> _loadUnreadCount({bool syncSound = false}) async {
     if (!ApiService.isLoggedIn) return;
     try {
-      final count = await ApiService.getUnreadNotificationCount();
-      if (mounted) setState(() => _unreadCount = count);
+      if (syncSound) {
+        final results = await Future.wait([
+          ApiService.getUnreadNotificationCount(),
+          ApiService.getNotifications().catchError((_) => <AppNotification>[]),
+        ]);
+        final count = results[0] as int;
+        final notifs = results[1] as List<AppNotification>;
+        await NotificationSoundService.syncNewNotifications(notifs);
+        if (mounted) setState(() => _unreadCount = count);
+      } else {
+        final count = await ApiService.getUnreadNotificationCount();
+        if (mounted) setState(() => _unreadCount = count);
+      }
     } catch (_) {}
   }
 
@@ -3674,7 +3717,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     await Navigator.of(
       context,
     ).push(slideFadeRoute(const NotificationsScreen()));
-    _loadUnreadCount();
+    _loadUnreadCount(syncSound: false);
   }
 
   String get _greeting {
