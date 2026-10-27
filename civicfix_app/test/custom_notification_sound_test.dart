@@ -123,20 +123,45 @@ void main() {
       NotificationSoundService.clearProcessedMessageIds();
     });
 
-    test('8. canPlayNotificationSound respects platform channel response', () async {
+    test('8. canPlayNotificationSound handles map response with reason and ringer status', () async {
       const channel = MethodChannel('com.example.civicfix_app/notifications');
 
-      // Simulate device in silent mode (canPlaySound returns false)
+      // Simulate device in silent mode (canPlaySound returns detailed map)
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
         if (methodCall.method == 'canPlaySound') {
-          return false;
+          return {
+            'canPlay': false,
+            'reason': 'RINGER_MODE_SILENT',
+            'notificationsEnabled': true,
+            'channelImportance': 4,
+            'ringerMode': 0,
+            'notifVolume': 0,
+            'ringVolume': 0,
+          };
+        }
+        if (methodCall.method == 'getChannelInfo') {
+          return {
+            'channelId': 'civicfix_custom_alerts_v2',
+            'channelName': 'CivicFix AI Alerts',
+            'sound': 'stay_interstellar',
+            'existsOnDevice': true,
+            'channelSoundUri': 'android.resource://com.example.civicfix_app/2131820544',
+            'channelImportance': 4,
+            'notificationsEnabled': true,
+            'packageName': 'com.example.civicfix_app',
+          };
         }
         return null;
       });
 
-      // Verification does not throw and completes cleanly
-      expect(await NotificationSoundService.canPlayNotificationSound(), isNotNull);
+      // Verification does not throw and correctly evaluates false
+      final canPlay = await NotificationSoundService.canPlayNotificationSound(force: true);
+      expect(canPlay, isFalse);
+
+      final channelInfo = await NotificationSoundService.getChannelInfo(force: true);
+      expect(channelInfo?['channelId'], equals('civicfix_custom_alerts_v2'));
+      expect(channelInfo?['existsOnDevice'], isTrue);
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
@@ -150,6 +175,25 @@ void main() {
       expect(content.contains('channel_id="civicfix_custom_alerts_v2"'), isTrue);
       expect(content.contains('sound="stay_interstellar"'), isTrue);
       expect(content.contains('default_sound=False'), isTrue);
+      expect(content.contains('FCM push notification sent successfully: message_id='), isTrue);
+    });
+
+    test('10. Foreground notification with null messageId deduplicates safely without crash', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      final nullIdMessage = RemoteMessage(
+        sentTime: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+        data: const {'title': 'Fallback Title', 'body': 'Fallback Body'},
+      );
+
+      final handled1 = await NotificationSoundService.handleIncomingForegroundMessage(nullIdMessage);
+      expect(handled1, isTrue);
+
+      // Same null ID message should be deduplicated based on timestamp and fallback title
+      final handled2 = await NotificationSoundService.handleIncomingForegroundMessage(nullIdMessage);
+      expect(handled2, isFalse);
+
+      NotificationSoundService.clearProcessedMessageIds();
     });
   });
 }

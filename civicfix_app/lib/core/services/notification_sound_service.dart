@@ -91,17 +91,19 @@ class NotificationSoundService {
 
   /// Handles incoming foreground notification: deduplicates by message ID, plays sound once, and emits to stream.
   static Future<bool> handleIncomingForegroundMessage(RemoteMessage message) async {
+    final title = message.notification?.title ?? message.data['title'] ?? 'CivicFix AI Update';
     final id = message.messageId ??
-        '${message.sentTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch}_${message.notification?.title ?? "notif"}';
+        '${message.sentTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch}_$title';
+
+    debugPrint('[NotificationSoundService][Foreground] FCM received. id=$id, title=$title, dataKeys=${message.data.keys.toList()}');
 
     // Duplicate prevention guard: never play sound more than once for identical message
     if (_processedMessageIds.contains(id)) {
-      debugPrint('[NotificationSoundService] Ignoring duplicate message: $id');
+      debugPrint('[NotificationSoundService][Foreground] Duplicate message suppressed: $id');
       return false;
     }
     _processedMessageIds.add(id);
 
-    debugPrint('[NotificationSoundService] Foreground message received: ${message.notification?.title}');
     // Play custom sound for genuine foreground arrival
     await playCustomNotificationSound();
 
@@ -137,14 +139,40 @@ class NotificationSoundService {
     }
   }
 
+  /// Queries the current native Android notification channel status and parameters.
+  static Future<Map<dynamic, dynamic>?> getChannelInfo({bool force = false}) async {
+    if (!force && (kIsWeb || !Platform.isAndroid)) return null;
+    try {
+      return await _platformChannel.invokeMethod<Map<dynamic, dynamic>>('getChannelInfo');
+    } catch (e) {
+      debugPrint('[NotificationSoundService] getChannelInfo notice: $e');
+      return null;
+    }
+  }
+
   /// Checks whether Android notification sound is currently allowed by system settings,
   /// notification permissions, channel importance, and silent/vibrate ringer mode.
-  static Future<bool> canPlayNotificationSound() async {
-    if (kIsWeb || !Platform.isAndroid) return true;
+  static Future<bool> canPlayNotificationSound({bool force = false}) async {
+    if (!force && (kIsWeb || !Platform.isAndroid)) return true;
     try {
-      final canPlay = await _platformChannel.invokeMethod<bool>('canPlaySound');
-      return canPlay ?? true;
-    } catch (_) {
+      final res = await _platformChannel.invokeMethod<dynamic>('canPlaySound');
+      if (res is bool) {
+        return res;
+      } else if (res is Map) {
+        final canPlay = res['canPlay'] as bool? ?? true;
+        final reason = res['reason'] as String? ?? 'OK';
+        if (!canPlay) {
+          debugPrint(
+            '[NotificationSoundService] Sound suppressed by system policy: reason=$reason '
+            '(notificationsEnabled=${res['notificationsEnabled']}, ringerMode=${res['ringerMode']}, '
+            'notifVol=${res['notifVolume']}, ringVol=${res['ringVolume']})',
+          );
+        }
+        return canPlay;
+      }
+      return true;
+    } catch (e) {
+      debugPrint('[NotificationSoundService] canPlaySound check notice: $e');
       return true;
     }
   }
@@ -160,10 +188,11 @@ class NotificationSoundService {
       // Respect Android system sound settings, Do Not Disturb, and ringer mode
       final allowed = await canPlayNotificationSound();
       if (!allowed) {
-        debugPrint('[NotificationSoundService] Playback suppressed: device is in silent/vibrate mode or notifications muted.');
+        debugPrint('[NotificationSoundService] Playback skipped due to system sound policy.');
         return;
       }
 
+      debugPrint('[NotificationSoundService] Initiating audio playback of $soundAssetPath');
       _audioPlayer ??= AudioPlayer();
       try {
         await _audioPlayer!.setAudioContext(
@@ -181,13 +210,17 @@ class NotificationSoundService {
             ),
           ),
         );
-      } catch (_) {}
+      } catch (ctxErr) {
+        debugPrint('[NotificationSoundService] AudioContext notice: $ctxErr');
+      }
       await _audioPlayer!.stop();
-      await _audioPlayer!.play(AssetSource(soundAssetPath)).catchError((e) {
-        debugPrint('[NotificationSoundService] Sound playback error ignored: $e');
+      await _audioPlayer!.play(AssetSource(soundAssetPath)).then((_) {
+        debugPrint('[NotificationSoundService] Audio playback started successfully.');
+      }).catchError((e) {
+        debugPrint('[NotificationSoundService] AudioPlayer play error: $e');
       });
     } catch (e) {
-      debugPrint('[NotificationSoundService] Sound playback error ignored: $e');
+      debugPrint('[NotificationSoundService] Sound playback error: $e');
     }
   }
 }

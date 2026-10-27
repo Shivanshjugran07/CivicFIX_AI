@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import java.util.Locale
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -18,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     companion object {
+        const val TAG = "CivicFixAlerts"
         const val CHANNEL_ID = "civicfix_custom_alerts_v2"
         const val CHANNEL_NAME = "CivicFix AI Alerts"
         const val METHOD_CHANNEL = "com.example.civicfix_app/notifications"
@@ -63,23 +65,41 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 "setupNotificationChannel" -> {
                     setupNotificationChannel()
                     val soundResId = resources.getIdentifier("stay_interstellar", "raw", packageName)
+                    val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        notificationManager?.getNotificationChannel(CHANNEL_ID)
+                    } else null
+
                     result.success(
                         mapOf(
                             "channelId" to CHANNEL_ID,
                             "sound" to "stay_interstellar",
                             "configured" to true,
-                            "resourceId" to soundResId
+                            "resourceId" to soundResId,
+                            "existsOnDevice" to (channel != null),
+                            "soundUri" to (channel?.sound?.toString() ?: "none")
                         )
                     )
                 }
                 "getChannelInfo" -> {
                     val soundResId = resources.getIdentifier("stay_interstellar", "raw", packageName)
+                    val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        notificationManager?.getNotificationChannel(CHANNEL_ID)
+                    } else null
+                    val notifsEnabled = notificationManager?.areNotificationsEnabled() ?: true
+
                     result.success(
                         mapOf(
                             "channelId" to CHANNEL_ID,
+                            "channelName" to CHANNEL_NAME,
                             "sound" to "stay_interstellar",
-                            "name" to CHANNEL_NAME,
-                            "resourceId" to soundResId
+                            "resourceId" to soundResId,
+                            "existsOnDevice" to (channel != null),
+                            "channelSoundUri" to (channel?.sound?.toString() ?: "none"),
+                            "channelImportance" to (channel?.importance ?: -1),
+                            "notificationsEnabled" to notifsEnabled,
+                            "packageName" to packageName
                         )
                     )
                 }
@@ -87,33 +107,48 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-                    if (notificationManager != null && !notificationManager.areNotificationsEnabled()) {
-                        result.success(false)
-                        return@setMethodCallHandler
+                    val notifsEnabled = notificationManager?.areNotificationsEnabled() ?: true
+                    val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationManager != null) {
+                        notificationManager.getNotificationChannel(CHANNEL_ID)
+                    } else null
+                    val channelImportance = channel?.importance ?: NotificationManager.IMPORTANCE_HIGH
+                    val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+                    val notifVolume = audioManager?.getStreamVolume(AudioManager.STREAM_NOTIFICATION) ?: 1
+                    val ringVolume = audioManager?.getStreamVolume(AudioManager.STREAM_RING) ?: 1
+
+                    var canPlay = true
+                    var reason = "OK"
+
+                    if (!notifsEnabled) {
+                        canPlay = false
+                        reason = "NOTIFICATIONS_DISABLED_FOR_APP"
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && channel != null && channelImportance < NotificationManager.IMPORTANCE_DEFAULT) {
+                        canPlay = false
+                        reason = "CHANNEL_IMPORTANCE_TOO_LOW_${channelImportance}"
+                    } else if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
+                        canPlay = false
+                        reason = "RINGER_MODE_SILENT"
+                    } else if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+                        canPlay = false
+                        reason = "RINGER_MODE_VIBRATE"
+                    } else if (notifVolume == 0 && ringVolume == 0) {
+                        canPlay = false
+                        reason = "STREAM_VOLUME_ZERO"
                     }
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && notificationManager != null) {
-                        val channel = notificationManager.getNotificationChannel(CHANNEL_ID)
-                        if (channel != null && channel.importance < NotificationManager.IMPORTANCE_DEFAULT) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                    }
+                    Log.d(TAG, "canPlaySound: canPlay=$canPlay, reason=$reason, ringerMode=$ringerMode, notifVol=$notifVolume, ringVol=$ringVolume")
 
-                    if (audioManager != null) {
-                        val ringerMode = audioManager.ringerMode
-                        if (ringerMode == AudioManager.RINGER_MODE_SILENT || ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                        val notifVolume = audioManager.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
-                        if (notifVolume == 0) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                    }
-
-                    result.success(true)
+                    result.success(
+                        mapOf(
+                            "canPlay" to canPlay,
+                            "reason" to reason,
+                            "notificationsEnabled" to notifsEnabled,
+                            "channelImportance" to channelImportance,
+                            "ringerMode" to ringerMode,
+                            "notifVolume" to notifVolume,
+                            "ringVolume" to ringVolume
+                        )
+                    )
                 }
                 else -> result.notImplemented()
             }
@@ -201,11 +236,17 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-            // Clean up obsolete/silent channels to ensure smooth migration
+            // Clean up obsolete/silent channels only if they exist on the device
             try {
-                notificationManager.deleteNotificationChannel("civicfix_custom_alerts_v1")
-                notificationManager.deleteNotificationChannel("civicfix_alerts_channel")
-                notificationManager.deleteNotificationChannel("fcm_fallback_notification_channel")
+                if (notificationManager.getNotificationChannel("civicfix_custom_alerts_v1") != null) {
+                    notificationManager.deleteNotificationChannel("civicfix_custom_alerts_v1")
+                }
+                if (notificationManager.getNotificationChannel("civicfix_alerts_channel") != null) {
+                    notificationManager.deleteNotificationChannel("civicfix_alerts_channel")
+                }
+                if (notificationManager.getNotificationChannel("fcm_fallback_notification_channel") != null) {
+                    notificationManager.deleteNotificationChannel("fcm_fallback_notification_channel")
+                }
             } catch (_: Exception) {}
 
             val soundResId = resources.getIdentifier("stay_interstellar", "raw", packageName)
@@ -234,6 +275,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             }
 
             notificationManager.createNotificationChannel(channel)
+            Log.i(TAG, "NotificationChannel $CHANNEL_ID initialized. soundResId=$soundResId, soundUri=$soundUri")
         }
     }
 }

@@ -30,6 +30,7 @@ import 'core/services/notification_sound_service.dart';
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
+  debugPrint('[FirebaseMessaging][Background] Message received: id=${message.messageId}, channel=${message.notification?.android?.channelId}');
 }
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

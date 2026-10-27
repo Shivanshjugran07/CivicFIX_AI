@@ -1140,17 +1140,30 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str, data
                 default_sound=False,
             ),
         )
-        str_data = {str(k): str(v) for k, v in (data or {}).items()} if data else {}
+        str_data = {
+            "title": str(title),
+            "body": str(body),
+            "channel_id": "civicfix_custom_alerts_v2",
+            "sound": "stay_interstellar",
+            **({str(k): str(v) for k, v in data.items()} if data else {}),
+        }
         message = messaging.Message(
             notification=messaging.Notification(title=title, body=body),
             android=android_config,
             data=str_data,
             token=fcm_token,
         )
-        messaging.send(message)
+        response = messaging.send(message)
+        logger.info(
+            "FCM push notification sent successfully: message_id=%s, channel=%s, sound=%s, token_prefix=%s...",
+            response,
+            "civicfix_custom_alerts_v2",
+            "stay_interstellar",
+            fcm_token[:8] if len(fcm_token) >= 8 else "short",
+        )
     except Exception as e:
         # Don't let a push failure break the API request — just log it.
-        logger.warning("Push notification failed: %s", e)
+        logger.warning("Push notification failed for token_prefix=%s...: %s (%s)", fcm_token[:8] if len(fcm_token) >= 8 else "short", type(e).__name__, e)
 
 
 def _infer_image_media_type(filename_or_path: Optional[str], content_type: Optional[str] = None) -> str:
