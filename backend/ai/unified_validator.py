@@ -108,11 +108,12 @@ def _calculate_provisional_bounded_severity(
     validated visual evidence. Replaces arbitrary client claims without
     fabricating uncalibrated ML models (Phase 7D boundary).
     """
+    is_road = normalized_category == "Pothole / Road Damage"
     score = int(round(confidence * 100))
-    score = max(0, min(100, score))
+    score = max(0, min(100, score)) if is_road else 0
 
     if not detections or confidence < 0.30:
-        return "Low", max(10, min(35, score))
+        return "Low", (max(10, min(35, score)) if is_road else 0)
 
     if confidence >= 0.75:
         severity = "High"
@@ -278,7 +279,7 @@ def validate_civic_report(
             visual_evidence_observed=reasoning_res.visual_evidence_observed,
             textual_evidence_observed=reasoning_res.textual_evidence_observed,
             severity="Medium" if is_valid else "Not analyzed",
-            road_damage_score=int(round(reasoning_res.confidence * 100)) if is_valid else 0,
+            road_damage_score=int(round(reasoning_res.confidence * 100)) if (is_valid and normalized_selected == "Pothole / Road Damage") else 0,
             severity_available=False,
             timings=timings,
         )

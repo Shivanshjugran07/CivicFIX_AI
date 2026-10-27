@@ -3,6 +3,7 @@ import 'package:geolocator/geolocator.dart';
 import 'api_service.dart';
 import 'main.dart';
 import 'report_flow.dart';
+import 'screens/civic_repair_experience_screen.dart';
 import 'core/services/permission_service.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/theme/app_colors.dart';
@@ -1437,20 +1438,40 @@ class _MyComplaintsScreenState extends State<MyComplaintsScreen> {
                     const Spacer(),
 
                     // Action prompt
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Track',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: brandPrimary,
+                    Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            slideFadeRoute(
+                              CivicRepairExperienceScreen(
+                                complaintId: complaint.id,
+                                initialComplaint: complaint,
+                              ),
+                            ),
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Track',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: brandPrimary,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(Icons.arrow_forward_ios_rounded, size: 11, color: brandPrimary),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 2),
-                        Icon(Icons.arrow_forward_ios_rounded, size: 11, color: brandPrimary),
-                      ],
+                      ),
                     ),
                   ],
                 ),

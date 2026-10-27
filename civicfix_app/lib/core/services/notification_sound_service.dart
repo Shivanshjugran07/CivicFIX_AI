@@ -1,0 +1,114 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter/services.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+
+/// Service managing custom CivicFix notification sound and FCM notification channels.
+class NotificationSoundService {
+  static const String channelId = 'civicfix_custom_alerts_v1';
+  static const String channelName = 'CivicFix AI Alerts';
+  static const String soundResourceName = 'stay_interstellar';
+  static const String soundAssetPath = 'sounds/stay_interstellar.wav';
+  static const MethodChannel _platformChannel =
+      MethodChannel('com.example.civicfix_app/notifications');
+
+  static final Set<String> _processedMessageIds = <String>{};
+  static final StreamController<RemoteMessage> _foregroundStreamController =
+      StreamController<RemoteMessage>.broadcast();
+
+  static Stream<RemoteMessage> get onForegroundNotification =>
+      _foregroundStreamController.stream;
+
+  static bool _initialized = false;
+
+  /// Initializes native notification channel, FCM permissions, and foreground listeners.
+  static Future<void> initialize() async {
+    if (_initialized) return;
+    _initialized = true;
+
+    // 1. Setup native Android notification channel with custom sound
+    await setupNativeChannel();
+
+    // 2. Request FCM permissions if not in test environment
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+
+    try {
+      final messaging = FirebaseMessaging.instance;
+      await messaging.requestPermission(
+        alert: true,
+        badge: true,
+        sound: true,
+      );
+
+      // Disable default system foreground alert sound to prevent dual playback
+      await messaging.setForegroundNotificationPresentationOptions(
+        alert: false,
+        badge: true,
+        sound: false,
+      );
+
+      // 3. Listen to foreground FCM messages
+      FirebaseMessaging.onMessage.listen((RemoteMessage message) async {
+        final id = message.messageId ??
+            '${message.sentTime?.millisecondsSinceEpoch ?? DateTime.now().millisecondsSinceEpoch}_${message.notification?.title ?? "notif"}';
+
+        // Duplicate prevention guard
+        if (_processedMessageIds.contains(id)) {
+          debugPrint('[NotificationSoundService] Ignoring duplicate message: $id');
+          return;
+        }
+        _processedMessageIds.add(id);
+
+        debugPrint('[NotificationSoundService] Foreground message received: ${message.notification?.title}');
+        // Play custom sound for foreground arrival
+        await playCustomNotificationSound();
+
+        _foregroundStreamController.add(message);
+      });
+
+      // 4. Background notification tap (do NOT replay sound to prevent duplicate playback)
+      FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+        debugPrint('[NotificationSoundService] App opened from background notification: ${message.notification?.title}');
+      });
+
+      // 5. Cold start notification tap (do NOT replay sound)
+      final initialMessage = await messaging.getInitialMessage();
+      if (initialMessage != null) {
+        debugPrint('[NotificationSoundService] App launched from cold notification: ${initialMessage.notification?.title}');
+      }
+    } catch (e) {
+      debugPrint('[NotificationSoundService] FCM init warning: $e');
+    }
+  }
+
+  /// Configures native Android NotificationChannel with stay_interstellar sound.
+  static Future<void> setupNativeChannel({bool force = false}) async {
+    if (!force && (kIsWeb || !Platform.isAndroid)) return;
+    try {
+      final result = await _platformChannel.invokeMethod<Map<dynamic, dynamic>>('setupNotificationChannel');
+      debugPrint('[NotificationSoundService] Native notification channel setup: $result');
+    } catch (e) {
+      debugPrint('[NotificationSoundService] Native channel setup notice: $e');
+    }
+  }
+
+  /// Plays the custom "stay_interstellar.wav" sound.
+  /// Fails safely without interrupting application operations.
+  static Future<void> playCustomNotificationSound() async {
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return;
+    }
+    try {
+      final player = AudioPlayer();
+      await player.play(AssetSource(soundAssetPath)).catchError((e) {
+        debugPrint('[NotificationSoundService] Sound playback error ignored: $e');
+      });
+    } catch (e) {
+      debugPrint('[NotificationSoundService] Sound playback error ignored: $e');
+    }
+  }
+}

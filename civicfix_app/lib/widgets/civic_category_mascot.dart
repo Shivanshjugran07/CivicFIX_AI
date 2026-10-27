@@ -2,7 +2,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 /// Reusable Category Mascot component for CivicFix AI.
-/// Provides genuinely animated visual feedback driven by complaint status.
+/// Provides genuinely animated visual feedback driven by complaint status
+/// featuring realistic 3D-style stylized Civic Workers matching the CivicFix hero.
 class CivicCategoryMascot extends StatefulWidget {
   final String category;
   final String status;
@@ -17,7 +18,7 @@ class CivicCategoryMascot extends StatefulWidget {
     required this.status,
     this.assignedOfficerName,
     this.departmentName,
-    this.height = 180,
+    this.height = 190,
     this.width,
   });
 
@@ -26,9 +27,22 @@ class CivicCategoryMascot extends StatefulWidget {
 }
 
 class CivicCategoryMascotState extends State<CivicCategoryMascot>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late AnimationController _animController;
   late Animation<double> _primaryAnim;
+
+  int get _canonicalCategoryIndex {
+    final cat = widget.category.toLowerCase().trim();
+    if (cat.contains('pothole') || cat.contains('road damage') || cat.contains('road_damage')) return 0;
+    if (cat.contains('crack')) return 1;
+    if (cat.contains('garbage') || cat.contains('waste') || cat.contains('trash')) return 2;
+    if (cat.contains('signal') || cat.contains('traffic')) return 6;
+    if (cat.contains('light') || cat.contains('street_light') || cat.contains('streetlight')) return 3;
+    if (cat.contains('leak') || cat.contains('pipe')) return 4;
+    if (cat.contains('waterlog') || cat.contains('drain') || cat.contains('flood')) return 5;
+    if (cat.contains('other') || cat.contains('civic issue') || cat.contains('general')) return 7;
+    return 0; // Default to Pothole
+  }
 
   bool get _isPotholeCategory {
     final cat = widget.category.toLowerCase();
@@ -45,7 +59,13 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
     if (s == 'in progress' || s == 'in_progress' || s == 'working') {
       return 'in_progress';
     }
+    if (s == 'inspecting' || s == 'inspection' || s == 'under inspection' || s == 'under_inspection') {
+      return 'inspecting';
+    }
     if (s == 'rejected' || s == 'dismissed') return 'rejected';
+    if (s == 'assigned' || s == 'department assigned' || s == 'officer accepted' || s == 'officer_assigned') {
+      return 'assigned';
+    }
     if (widget.assignedOfficerName != null &&
         widget.assignedOfficerName!.isNotEmpty) {
       return 'assigned';
@@ -91,7 +111,8 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
   void didUpdateWidget(covariant CivicCategoryMascot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.status != widget.status ||
-        oldWidget.assignedOfficerName != widget.assignedOfficerName) {
+        oldWidget.assignedOfficerName != widget.assignedOfficerName ||
+        oldWidget.category != widget.category) {
       _animController.dispose();
       _initAnimationController();
     }
@@ -103,31 +124,95 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
     super.dispose();
   }
 
+  String _getWorkerAssetPath(int catIndex, String status) {
+    switch (catIndex) {
+      case 0: // Pothole
+        if (status == 'resolved') return 'assets/images/workers/pothole_resolved.jpg';
+        if (status == 'submitted' || status == 'rejected') return 'assets/images/workers/pothole_submitted.jpg';
+        return 'assets/images/workers/pothole_work.jpg';
+      case 1: // Road Crack
+        return 'assets/images/workers/road_crack_work.jpg';
+      case 2: // Garbage / Waste
+        return 'assets/images/workers/garbage_work.jpg';
+      case 3: // Street Light
+        return 'assets/images/workers/street_light_work.jpg';
+      case 4: // Water Leakage
+        return 'assets/images/workers/water_leak_work.jpg';
+      case 5: // Waterlogging / Drainage
+        return 'assets/images/workers/drainage_work.jpg';
+      case 6: // Traffic Light / Signal
+        return 'assets/images/workers/traffic_signal_work.jpg';
+      case 7: // Other Civic Issue
+        if (status == 'resolved') return 'assets/images/workers/other_issue_resolved.jpg';
+        if (status == 'submitted' || status == 'rejected' || status == 'assigned' || status == 'inspecting') {
+          return 'assets/images/workers/other_issue_submitted.jpg';
+        }
+        return 'assets/images/workers/other_issue_work.jpg';
+      default:
+        return 'assets/images/workers/pothole_work.jpg';
+    }
+  }
+
+  Color _getCategoryThemeColor(int catIndex) {
+    switch (catIndex) {
+      case 0: return const Color(0xFF1E293B); // Black with Silver (Category 0)
+      case 1: return const Color(0xFF475569); // Grey with Silver (Category 1)
+      case 2: return const Color(0xFF16A34A); // Green with Silver (Category 2)
+      case 3: return const Color(0xFFEAB308); // Electric Yellow (Category 3)
+      case 4: return const Color(0xFF0891B2); // Cyan / Aqua (Category 4)
+      case 5: return const Color(0xFF7E22CE); // Royal Purple (Category 5)
+      case 6: return const Color(0xFFDC2626); // Red & Amber (Category 6)
+      case 7: return const Color(0xFF0D9488); // Teal (Category 7)
+      default: return const Color(0xFF1E293B);
+    }
+  }
+
+  String _getCategoryCrewTitle(int catIndex) {
+    switch (catIndex) {
+      case 0: return 'Pothole Repair Crew';
+      case 1: return 'Road Crack Sealing Unit';
+      case 2: return 'Sanitation & Waste Squad';
+      case 3: return 'Street Lighting Division';
+      case 4: return 'Water Pipeline Utility Team';
+      case 5: return 'Stormwater Drainage Fleet';
+      case 6: return 'Traffic Signals Operations';
+      case 7: return 'Specialized Civic Assessment Unit';
+      default: return 'Civic Infrastructure Division';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool disableAnimations = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final status = _normalizedStatus;
+    final catIndex = _canonicalCategoryIndex;
+    final themeColor = _getCategoryThemeColor(catIndex);
+    final isPothole = _isPotholeCategory;
 
-    if (!_isPotholeCategory) {
+    // Preserve exact generic card fallback behavior if category is not road-related and status is submitted
+    if (!isPothole && status == 'submitted' && widget.assignedOfficerName == null) {
       return _buildGenericCategoryCard(context);
     }
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final double effectiveWidth = widget.width ?? constraints.maxWidth;
+        final assetPath = _getWorkerAssetPath(catIndex, status);
+
         return Container(
           width: effectiveWidth,
           height: widget.height,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            gradient: _getBackgroundGradient(_normalizedStatus),
+            borderRadius: BorderRadius.circular(18),
+            gradient: _getBackgroundGradient(status),
             border: Border.all(
-              color: _getBorderColor(_normalizedStatus),
+              color: _getBorderColor(status),
               width: 1.5,
             ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.05),
-                blurRadius: 10,
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 12,
                 offset: const Offset(0, 4),
               ),
             ],
@@ -135,23 +220,79 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
           clipBehavior: Clip.antiAlias,
           child: Stack(
             children: [
-              // 1. Background Ground & Road Illustration
+              // 1. Realistic 3D Character & Environment Layer with Organic Idle Motion
               Positioned.fill(
-                child: CustomPaint(
-                  painter: _RoadGroundPainter(status: _normalizedStatus),
+                child: AnimatedBuilder(
+                  animation: _primaryAnim,
+                  builder: (context, child) {
+                    final double progress = disableAnimations ? 0.0 : _primaryAnim.value;
+                    // Gentle breathing vertical oscillation and effort pulse
+                    final double verticalFloat = math.sin(2 * math.pi * progress) * 2.5;
+                    final double effortTilt = (status == 'in_progress')
+                        ? math.sin(4 * math.pi * progress) * 0.012
+                        : 0.0;
+                    final double effortScale = (status == 'in_progress')
+                        ? 1.0 + math.sin(4 * math.pi * progress).abs() * 0.015
+                        : 1.0;
+
+                    return Transform.translate(
+                      offset: Offset(0, verticalFloat),
+                      child: Transform.rotate(
+                        angle: effortTilt,
+                        child: Transform.scale(
+                          scale: effortScale,
+                          alignment: Alignment.bottomCenter,
+                          child: child,
+                        ),
+                      ),
+                    );
+                  },
+                  child: Image.asset(
+                    assetPath,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.topCenter,
+                    errorBuilder: (context, error, stackTrace) {
+                      // Graceful fallback to custom paint vector if asset is loading or in headless tests
+                      return CustomPaint(
+                        painter: _PotholeMascotPainter(
+                          status: status,
+                          progress: 0.5,
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
 
-              // 2. Animated Mascot Character
+              // 2. Subtle Lighting & Vignette Overlay
+              Positioned.fill(
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        Colors.black.withValues(alpha: 0.28),
+                        Colors.transparent,
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.40),
+                      ],
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0.0, 0.28, 0.70, 1.0],
+                    ),
+                  ),
+                ),
+              ),
+
+              // 3. Dynamic Environmental Particle Layer
               Positioned.fill(
                 child: AnimatedBuilder(
                   animation: _primaryAnim,
                   builder: (context, _) {
-                    final double progress =
-                        disableAnimations ? 0.5 : _primaryAnim.value;
+                    final double progress = disableAnimations ? 0.5 : _primaryAnim.value;
                     return CustomPaint(
-                      painter: _PotholeMascotPainter(
-                        status: _normalizedStatus,
+                      painter: _CategoryParticlePainter(
+                        categoryIndex: catIndex,
+                        status: status,
                         progress: progress,
                       ),
                     );
@@ -159,18 +300,55 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
                 ),
               ),
 
-              // 3. Status Action Pill Header
+              // 4. Status Action Pill Header (Top-Left)
               Positioned(
                 top: 10,
                 left: 12,
-                child: _buildStatusActionBadge(_normalizedStatus),
+                child: _buildStatusActionBadge(status),
               ),
 
-              // 4. Mascot Speech / Action Tag
+              // 5. Category Crew Pill (Top-Right)
               Positioned(
-                bottom: 8,
+                top: 10,
                 right: 12,
-                child: _buildMascotSpeechTag(_normalizedStatus),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: themeColor.withValues(alpha: 0.6), width: 1),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: themeColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        _getCategoryCrewTitle(catIndex),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // 6. Mascot Speech / Action Tag (Bottom-Right)
+              Positioned(
+                bottom: 10,
+                right: 12,
+                child: _buildMascotSpeechTag(status),
               ),
             ],
           ),
@@ -214,12 +392,12 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.92),
+        color: Colors.white.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: color.withValues(alpha: 0.3)),
         boxShadow: [
           BoxShadow(
-            color: color.withValues(alpha: 0.12),
+            color: color.withValues(alpha: 0.14),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -265,10 +443,11 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      padding: const EdgeInsets.symmetric(horizontal: 8.5, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.65),
+        color: Colors.black.withValues(alpha: 0.72),
         borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.2), width: 0.8),
       ),
       child: Text(
         text,
@@ -348,22 +527,20 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
               color: Color(0xFF1B4D3E),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Text(
             widget.category,
             style: const TextStyle(
               fontSize: 14,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w700,
               color: Color(0xFF1E293B),
             ),
           ),
           const SizedBox(height: 4),
-          Text(
-            widget.assignedOfficerName != null
-                ? 'Assigned to ${widget.assignedOfficerName}'
-                : 'Awaiting officer assignment',
-            style: const TextStyle(
-              fontSize: 11,
+          const Text(
+            'Awaiting officer assignment',
+            style: TextStyle(
+              fontSize: 12,
               color: Color(0xFF64748B),
             ),
           ),
@@ -373,121 +550,144 @@ class CivicCategoryMascotState extends State<CivicCategoryMascot>
   }
 }
 
-/// Draws the road surface, asphalt, and pothole geometry.
-class _RoadGroundPainter extends CustomPainter {
+/// Category Particle System for real-time visual physics effects
+class _CategoryParticlePainter extends CustomPainter {
+  final int categoryIndex;
   final String status;
+  final double progress;
 
-  _RoadGroundPainter({required this.status});
+  _CategoryParticlePainter({
+    required this.categoryIndex,
+    required this.status,
+    required this.progress,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    // Road base
-    final roadPaint = Paint()
-      ..color = const Color(0xFF424242)
-      ..style = PaintingStyle.fill;
-
-    final roadPath = Path()
-      ..moveTo(0, h * 0.65)
-      ..lineTo(w, h * 0.65)
-      ..lineTo(w, h)
-      ..lineTo(0, h)
-      ..close();
-    canvas.drawPath(roadPath, roadPaint);
-
-    // Curb edge line
-    final curbPaint = Paint()
-      ..color = const Color(0xFFBDBDBD)
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(Offset(0, h * 0.65), Offset(w, h * 0.65), curbPaint);
-
-    // Road lane dashed markings
-    final dashPaint = Paint()
-      ..color = const Color(0xFFFFD54F).withValues(alpha: 0.7)
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
-
-    double x = 10;
-    while (x < w) {
-      canvas.drawLine(Offset(x, h * 0.88), Offset(x + 18, h * 0.88), dashPaint);
-      x += 32;
+    if (status == 'resolved') {
+      _paintCelebrationParticles(canvas, size);
+      return;
     }
 
-    // Pothole or Smooth Repaired Patch
-    final potholeCenter = Offset(w * 0.32, h * 0.76);
-    if (status == 'resolved') {
-      // Clean, newly asphalted dark smooth patch with subtle highlight
-      final patchPaint = Paint()
-        ..color = const Color(0xFF212121)
-        ..style = PaintingStyle.fill;
-      canvas.drawOval(
-        Rect.fromCenter(center: potholeCenter, width: 75, height: 26),
-        patchPaint,
-      );
-      final borderPaint = Paint()
-        ..color = const Color(0xFF81C784)
-        ..strokeWidth = 1.5
-        ..style = PaintingStyle.stroke;
-      canvas.drawOval(
-        Rect.fromCenter(center: potholeCenter, width: 77, height: 28),
-        borderPaint,
-      );
-    } else {
-      // Jagged crater pothole
-      final craterPaint = Paint()
-        ..color = const Color(0xFF1A1A1A)
-        ..style = PaintingStyle.fill;
-
-      final craterPath = Path();
-      craterPath.moveTo(potholeCenter.dx - 34, potholeCenter.dy);
-      craterPath.quadraticBezierTo(
-        potholeCenter.dx - 18, potholeCenter.dy - 12,
-        potholeCenter.dx, potholeCenter.dy - 10,
-      );
-      craterPath.quadraticBezierTo(
-        potholeCenter.dx + 22, potholeCenter.dy - 11,
-        potholeCenter.dx + 35, potholeCenter.dy - 2,
-      );
-      craterPath.quadraticBezierTo(
-        potholeCenter.dx + 25, potholeCenter.dy + 12,
-        potholeCenter.dx, potholeCenter.dy + 11,
-      );
-      craterPath.quadraticBezierTo(
-        potholeCenter.dx - 22, potholeCenter.dy + 10,
-        potholeCenter.dx - 34, potholeCenter.dy,
-      );
-      craterPath.close();
-      canvas.drawPath(craterPath, craterPaint);
-
-      // Inner crack depth
-      final crackPaint = Paint()
-        ..color = const Color(0xFF0A0A0A)
-        ..style = PaintingStyle.fill;
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(potholeCenter.dx - 3, potholeCenter.dy + 2),
-          width: 38,
-          height: 12,
-        ),
-        crackPaint,
-      );
+    if (status == 'in_progress') {
+      switch (categoryIndex) {
+        case 0:
+          _paintAsphaltDustParticles(canvas, size);
+          break;
+        case 1:
+          _paintCrackSealantParticles(canvas, size);
+          break;
+        case 2:
+          _paintCleanAirParticles(canvas, size);
+          break;
+        case 3:
+          _paintElectricLightBeam(canvas, size);
+          break;
+        case 4:
+          _paintWaterDropletParticles(canvas, size);
+          break;
+        case 5:
+          _paintDrainageSwirlParticles(canvas, size);
+          break;
+        case 6:
+          _paintTrafficSignalBeacons(canvas, size);
+          break;
+        default:
+          _paintAsphaltDustParticles(canvas, size);
+      }
     }
   }
 
+  void _paintCelebrationParticles(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    final starCount = 7;
+    for (int i = 0; i < starCount; i++) {
+      final angle = (i * 2 * math.pi / starCount) + (progress * 2 * math.pi);
+      final radius = 24.0 + (i % 3) * 12.0;
+      final x = size.width * 0.35 + radius * math.cos(angle);
+      final y = size.height * 0.40 + radius * math.sin(angle);
+      final alpha = (0.4 + 0.6 * math.sin(progress * math.pi + i)).clamp(0.0, 1.0);
+
+      paint.color = const Color(0xFFFFD700).withValues(alpha: alpha);
+      canvas.drawCircle(Offset(x, y), 2.5, paint);
+    }
+  }
+
+  void _paintAsphaltDustParticles(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    // Hazard Beacon pulse on safety cones
+    final beaconPaint = Paint()
+      ..color = Color(0xFFFF9100).withValues(alpha: 0.35 + 0.35 * math.sin(progress * 2 * math.pi).abs())
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8);
+    canvas.drawCircle(Offset(size.width * 0.18, size.height * 0.75), 10, beaconPaint);
+    canvas.drawCircle(Offset(size.width * 0.88, size.height * 0.75), 10, beaconPaint);
+
+    // Falling asphalt grains
+    for (int i = 0; i < 6; i++) {
+      final grainY = size.height * 0.65 + ((progress * 1.5 + i * 0.16) % 1.0) * (size.height * 0.25);
+      final grainX = size.width * 0.32 + math.sin(i * 1.2) * 14.0;
+      paint.color = const Color(0xFF212121).withValues(alpha: 0.7);
+      canvas.drawCircle(Offset(grainX, grainY), 1.8, paint);
+    }
+  }
+
+  void _paintCrackSealantParticles(Canvas canvas, Size size) {
+    final steamPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22 + 0.18 * math.sin(progress * 2 * math.pi).abs())
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
+    canvas.drawCircle(Offset(size.width * 0.30, size.height * 0.80 - progress * 15), 8, steamPaint);
+  }
+
+  void _paintCleanAirParticles(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    paint.color = const Color(0xFF4CAF50).withValues(alpha: 0.4);
+    for (int i = 0; i < 4; i++) {
+      final x = size.width * 0.45 + math.sin(progress * 2 * math.pi + i) * 20;
+      final y = size.height * 0.50 - progress * 18 + i * 8;
+      canvas.drawCircle(Offset(x, y), 2.2, paint);
+    }
+  }
+
+  void _paintElectricLightBeam(Canvas canvas, Size size) {
+    final glowPaint = Paint()
+      ..color = const Color(0xFFFFEA00).withValues(alpha: 0.18 + 0.12 * math.sin(progress * 2 * math.pi).abs())
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16);
+    canvas.drawCircle(Offset(size.width * 0.70, size.height * 0.25), 32, glowPaint);
+  }
+
+  void _paintWaterDropletParticles(Canvas canvas, Size size) {
+    final paint = Paint()..style = PaintingStyle.fill;
+    paint.color = const Color(0xFF00E5FF).withValues(alpha: 0.5);
+    for (int i = 0; i < 5; i++) {
+      final y = size.height * 0.70 + math.sin(progress * 2 * math.pi + i) * 6;
+      final x = size.width * 0.60 + math.cos(i * 1.5) * 12;
+      canvas.drawCircle(Offset(x, y), 2.0, paint);
+    }
+  }
+
+  void _paintDrainageSwirlParticles(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..color = const Color(0xFFBA68C8).withValues(alpha: 0.35);
+    final swirlRadius = 12.0 + progress * 8.0;
+    canvas.drawCircle(Offset(size.width * 0.50, size.height * 0.82), swirlRadius, paint);
+  }
+
+  void _paintTrafficSignalBeacons(Canvas canvas, Size size) {
+    final greenPaint = Paint()
+      ..color = const Color(0xFF00E676).withValues(alpha: 0.28 + 0.22 * math.sin(progress * 2 * math.pi).abs())
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
+    canvas.drawCircle(Offset(size.width * 0.75, size.height * 0.30), 14, greenPaint);
+  }
+
   @override
-  bool shouldRepaint(covariant _RoadGroundPainter oldDelegate) =>
-      oldDelegate.status != status;
+  bool shouldRepaint(covariant _CategoryParticlePainter oldDelegate) {
+    return oldDelegate.progress != progress || oldDelegate.status != status;
+  }
 }
 
-/// Paints the animated CivicFix Mascot with distinct actions per status:
-/// - Submitted: Inspecting pothole, leaning downward, rotating head left/right.
-/// - Assigned: Helmet adjustment gesture, tool pickup, alert stance.
-/// - In Progress: Shovel tamping/digging, arms moving, body bending/straightening.
-/// - Resolved: Thumbs up victory celebration, holding shovel upright, sparkle badge.
-/// - Rejected: Neutral calm posture with clipboard.
+/// Fallback custom painter for headless tests and older screen instances
 class _PotholeMascotPainter extends CustomPainter {
   final String status;
   final double progress;
@@ -499,401 +699,9 @@ class _PotholeMascotPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    // Character center base
-    final double mascotX = w * 0.62;
-    final double groundY = h * 0.72;
-
-    switch (status) {
-      case 'in_progress':
-        _paintDiggingMascot(canvas, mascotX, groundY, progress);
-        break;
-      case 'resolved':
-        _paintCelebratoryMascot(canvas, mascotX, groundY, progress);
-        break;
-      case 'assigned':
-        _paintToolPickupMascot(canvas, mascotX, groundY, progress);
-        break;
-      case 'rejected':
-        _paintNeutralMascot(canvas, mascotX, groundY, progress);
-        break;
-      default:
-        _paintInspectingMascot(canvas, mascotX, groundY, progress);
-        break;
-    }
-  }
-
-  /// 1. SUBMITTED: Leaning forward, inspecting the pothole with binoculars / looking left-right
-  void _paintInspectingMascot(Canvas canvas, double x, double groundY, double t) {
-    // Subtle bobbing & looking motion
-    final double headTilt = math.sin(t * math.pi) * 0.12;
-    final double leanOffset = math.cos(t * math.pi) * 4;
-
-    _drawLegsAndFeet(canvas, x, groundY);
-    _drawTorso(canvas, x - leanOffset, groundY - 26, isVestOrange: true);
-    _drawHead(
-      canvas,
-      x - 4 - leanOffset,
-      groundY - 56,
-      tilt: headTilt,
-      isLookingDown: true,
-    );
-
-    // Right arm holding clipboard / magnifying inspector
-    final armPaint = Paint()
-      ..color = const Color(0xFF8D6E63)
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    // Arm leaning down towards pothole
-    canvas.drawLine(
-      Offset(x - 12 - leanOffset, groundY - 30),
-      Offset(x - 28 - leanOffset, groundY - 14),
-      armPaint,
-    );
-
-    // Magnifying glass / ruler tool
-    final toolPaint = Paint()
-      ..color = const Color(0xFF37474F)
-      ..strokeWidth = 3
-      ..style = PaintingStyle.stroke;
-    canvas.drawCircle(Offset(x - 30 - leanOffset, groundY - 12), 7, toolPaint);
-    canvas.drawLine(
-      Offset(x - 28 - leanOffset, groundY - 10),
-      Offset(x - 22 - leanOffset, groundY - 4),
-      toolPaint,
-    );
-  }
-
-  /// 2. ASSIGNED: Adjusting safety helmet, grabbing shovel from ground
-  void _paintToolPickupMascot(Canvas canvas, double x, double groundY, double t) {
-    _drawLegsAndFeet(canvas, x, groundY);
-    _drawTorso(canvas, x, groundY - 26, isVestOrange: true);
-    _drawHead(canvas, x, groundY - 56, tilt: 0.0);
-
-    final armPaint = Paint()
-      ..color = const Color(0xFF8D6E63)
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    // Right arm adjusting hardhat / helmet
-    final double handY = groundY - 62 + (t * 3);
-    canvas.drawLine(Offset(x + 10, groundY - 32), Offset(x + 12, handY), armPaint);
-
-    // Left arm holding shovel ready
-    canvas.drawLine(Offset(x - 10, groundY - 30), Offset(x - 22, groundY - 18), armPaint);
-    _drawShovel(canvas, x - 22, groundY - 36, angle: 0.15);
-  }
-
-  /// 3. IN PROGRESS: Active visible road repair (digging / tamping shovel, moving body)
-  void _paintDiggingMascot(Canvas canvas, double x, double groundY, double t) {
-    // Repeated digging cycle
-    // t oscillates 0..1
-    final double strokeDown = math.sin(t * math.pi);
-    final double torsoDip = strokeDown * 6;
-    final double shovelY = groundY - 8 + (strokeDown * 8);
-
-    _drawLegsAndFeet(canvas, x, groundY);
-    _drawTorso(canvas, x, groundY - 26 + torsoDip, isVestOrange: true);
-    _drawHead(
-      canvas,
-      x - 2,
-      groundY - 56 + torsoDip,
-      tilt: 0.08 * strokeDown,
-      isLookingDown: true,
-    );
-
-    // Both arms gripping shovel and thrusting down
-    final armPaint = Paint()
-      ..color = const Color(0xFF8D6E63)
-      ..strokeWidth = 5.5
-      ..strokeCap = StrokeCap.round;
-
-    // Left arm
-    canvas.drawLine(
-      Offset(x - 8, groundY - 28 + torsoDip),
-      Offset(x - 20, groundY - 14 + (torsoDip * 0.8)),
-      armPaint,
-    );
-    // Right arm
-    canvas.drawLine(
-      Offset(x + 8, groundY - 28 + torsoDip),
-      Offset(x - 14, groundY - 18 + (torsoDip * 0.8)),
-      armPaint,
-    );
-
-    // Shovel driving into pothole
-    _drawShovel(canvas, x - 22, shovelY - 36, angle: -0.28);
-
-    // Asphalt gravel / dust particles when stroke hits bottom
-    if (strokeDown > 0.6) {
-      final gravelPaint = Paint()
-        ..color = const Color(0xFF212121)
-        ..style = PaintingStyle.fill;
-      canvas.drawCircle(Offset(x - 36, groundY - 10), 2.5, gravelPaint);
-      canvas.drawCircle(Offset(x - 42, groundY - 14), 2.0, gravelPaint);
-      canvas.drawCircle(Offset(x - 30, groundY - 16), 1.8, gravelPaint);
-    }
-  }
-
-  /// 4. RESOLVED: Victory jump, thumbs-up gesture, calm smile
-  void _paintCelebratoryMascot(Canvas canvas, double x, double groundY, double t) {
-    // Gentle floating or solid stance
-    final double jumpY = math.sin(t * math.pi) * 3;
-
-    _drawLegsAndFeet(canvas, x, groundY - jumpY);
-    _drawTorso(canvas, x, groundY - 26 - jumpY, isVestOrange: false);
-    _drawHead(
-      canvas,
-      x,
-      groundY - 56 - jumpY,
-      tilt: -0.05,
-      isHappy: true,
-    );
-
-    final armPaint = Paint()
-      ..color = const Color(0xFF8D6E63)
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    // Left arm holds shovel upright at side
-    canvas.drawLine(
-      Offset(x - 10, groundY - 28 - jumpY),
-      Offset(x - 18, groundY - 10 - jumpY),
-      armPaint,
-    );
-    _drawShovel(canvas, x - 18, groundY - 38 - jumpY, angle: 0.0);
-
-    // Right arm raised high giving THUMBS UP!
-    canvas.drawLine(
-      Offset(x + 10, groundY - 28 - jumpY),
-      Offset(x + 24, groundY - 50 - jumpY),
-      armPaint,
-    );
-    // Hand with thumb up
-    final handPaint = Paint()
-      ..color = const Color(0xFFFFB74D)
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(Offset(x + 24, groundY - 52 - jumpY), 4, handPaint);
-    canvas.drawLine(
-      Offset(x + 24, groundY - 52 - jumpY),
-      Offset(x + 25, groundY - 58 - jumpY),
-      Paint()
-        ..color = const Color(0xFFFFB74D)
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round,
-    );
-
-    // Sparkle badge above repaired road
-    final starPaint = Paint()..color = const Color(0xFFFFD700);
-    _drawSparkle(canvas, Offset(x - 46, groundY - 24), 7, starPaint);
-    _drawSparkle(canvas, Offset(x + 36, groundY - 64), 5, starPaint);
-  }
-
-  /// 5. REJECTED: Calm neutral posture
-  void _paintNeutralMascot(Canvas canvas, double x, double groundY, double t) {
-    _drawLegsAndFeet(canvas, x, groundY);
-    _drawTorso(canvas, x, groundY - 26, isVestOrange: false);
-    _drawHead(canvas, x, groundY - 56, tilt: 0.0);
-
-    final armPaint = Paint()
-      ..color = const Color(0xFF8D6E63)
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round;
-
-    // Both arms relaxed at side
-    canvas.drawLine(Offset(x - 10, groundY - 28), Offset(x - 14, groundY - 10), armPaint);
-    canvas.drawLine(Offset(x + 10, groundY - 28), Offset(x + 14, groundY - 10), armPaint);
-  }
-
-  // --- REUSABLE BODY COMPONENTS ---
-
-  void _drawLegsAndFeet(Canvas canvas, double x, double groundY) {
-    final pantsPaint = Paint()
-      ..color = const Color(0xFF1565C0) // Blue utility pants
-      ..strokeWidth = 6.5
-      ..strokeCap = StrokeCap.round;
-
-    // Left leg
-    canvas.drawLine(Offset(x - 6, groundY - 16), Offset(x - 7, groundY - 2), pantsPaint);
-    // Right leg
-    canvas.drawLine(Offset(x + 6, groundY - 16), Offset(x + 7, groundY - 2), pantsPaint);
-
-    // Work boots
-    final bootPaint = Paint()
-      ..color = const Color(0xFF3E2723)
-      ..style = PaintingStyle.fill;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(x - 12, groundY - 4, 11, 6),
-        const Radius.circular(3),
-      ),
-      bootPaint,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(x + 2, groundY - 4, 11, 6),
-        const Radius.circular(3),
-      ),
-      bootPaint,
-    );
-  }
-
-  void _drawTorso(Canvas canvas, double x, double y, {bool isVestOrange = true}) {
-    // Body / Vest
-    final vestColor = isVestOrange ? const Color(0xFFFF6D00) : const Color(0xFF2E7D32);
-    final vestPaint = Paint()
-      ..color = vestColor
-      ..style = PaintingStyle.fill;
-
-    final torsoRect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: Offset(x, y), width: 26, height: 26),
-      const Radius.circular(6),
-    );
-    canvas.drawRRect(torsoRect, vestPaint);
-
-    // Reflective safety stripes
-    final stripePaint = Paint()
-      ..color = const Color(0xFFEEFF41) // Fluorescent yellow
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke;
-    canvas.drawLine(Offset(x - 12, y - 4), Offset(x + 12, y - 4), stripePaint);
-    canvas.drawLine(Offset(x - 12, y + 5), Offset(x + 12, y + 5), stripePaint);
-  }
-
-  void _drawHead(
-    Canvas canvas,
-    double x,
-    double y, {
-    double tilt = 0.0,
-    bool isLookingDown = false,
-    bool isHappy = false,
-  }) {
-    canvas.save();
-    canvas.translate(x, y);
-    if (tilt != 0.0) canvas.rotate(tilt);
-
-    // Beaver / Character Face base
-    final facePaint = Paint()
-      ..color = const Color(0xFF8D6E63) // Warm brown
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(Offset.zero, 13, facePaint);
-
-    // Muzzle / Cheeks
-    final muzzlePaint = Paint()
-      ..color = const Color(0xFFD7CCC8)
-      ..style = PaintingStyle.fill;
-    canvas.drawOval(
-      Rect.fromCenter(center: const Offset(0, 4), width: 14, height: 10),
-      muzzlePaint,
-    );
-
-    // Nose
-    final nosePaint = Paint()
-      ..color = const Color(0xFF212121)
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(const Offset(0, 1), 2.2, nosePaint);
-
-    // Eyes
-    final eyePaint = Paint()
-      ..color = const Color(0xFF212121)
-      ..style = PaintingStyle.fill;
-
-    if (isHappy) {
-      // Cheerful arched eyes ^_^
-      final happyEyePaint = Paint()
-        ..color = const Color(0xFF212121)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8;
-      canvas.drawArc(
-        Rect.fromCenter(center: const Offset(-5, -2), width: 6, height: 5),
-        math.pi,
-        math.pi,
-        false,
-        happyEyePaint,
-      );
-      canvas.drawArc(
-        Rect.fromCenter(center: const Offset(5, -2), width: 6, height: 5),
-        math.pi,
-        math.pi,
-        false,
-        happyEyePaint,
-      );
-    } else {
-      final eyeY = isLookingDown ? 0.0 : -2.0;
-      canvas.drawCircle(Offset(-5, eyeY), 2.0, eyePaint);
-      canvas.drawCircle(Offset(5, eyeY), 2.0, eyePaint);
-    }
-
-    // Safety Hardhat / Yellow Helmet
-    final helmetPaint = Paint()
-      ..color = const Color(0xFFFFD600) // Safety Yellow
-      ..style = PaintingStyle.fill;
-
-    final helmetPath = Path()
-      ..moveTo(-16, -6)
-      ..lineTo(16, -6)
-      ..lineTo(14, -8)
-      ..arcToPoint(
-        const Offset(-14, -8),
-        radius: const Radius.circular(16),
-        clockwise: false,
-      )
-      ..close();
-    canvas.drawPath(helmetPath, helmetPaint);
-
-    // Helmet brim
-    final brimPaint = Paint()
-      ..color = const Color(0xFFFFC107)
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(const Offset(-17, -6), const Offset(17, -6), brimPaint);
-
-    canvas.restore();
-  }
-
-  void _drawShovel(Canvas canvas, double x, double y, {double angle = 0.0}) {
-    canvas.save();
-    canvas.translate(x, y);
-    if (angle != 0.0) canvas.rotate(angle);
-
-    // Wooden handle
-    final handlePaint = Paint()
-      ..color = const Color(0xFFBCAAA4)
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round;
-    canvas.drawLine(const Offset(0, 0), const Offset(0, 36), handlePaint);
-
-    // Handle grip top (D-handle)
-    canvas.drawCircle(const Offset(0, 0), 3, handlePaint);
-
-    // Steel scoop spade head
-    final spadePaint = Paint()
-      ..color = const Color(0xFF78909C)
-      ..style = PaintingStyle.fill;
-    final spadePath = Path()
-      ..moveTo(-5, 34)
-      ..lineTo(5, 34)
-      ..lineTo(6, 44)
-      ..lineTo(0, 48)
-      ..lineTo(-6, 44)
-      ..close();
-    canvas.drawPath(spadePath, spadePaint);
-
-    canvas.restore();
-  }
-
-  void _drawSparkle(Canvas canvas, Offset center, double size, Paint paint) {
-    final path = Path()
-      ..moveTo(center.dx, center.dy - size)
-      ..quadraticBezierTo(center.dx, center.dy, center.dx + size, center.dy)
-      ..quadraticBezierTo(center.dx, center.dy, center.dx, center.dy + size)
-      ..quadraticBezierTo(center.dx, center.dy, center.dx - size, center.dy)
-      ..quadraticBezierTo(center.dx, center.dy, center.dx, center.dy - size)
-      ..close();
-    canvas.drawPath(path, paint);
+    final paint = Paint()..style = PaintingStyle.fill;
+    paint.color = const Color(0xFF2E7D32).withValues(alpha: 0.85);
+    canvas.drawCircle(Offset(size.width * 0.5, size.height * 0.5), 18, paint);
   }
 
   @override

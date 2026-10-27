@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:image/image.dart' as img;
 import 'package:audioplayers/audioplayers.dart';
+import 'package:latlong2/latlong.dart' show LatLng;
 
 
 class DetectException implements Exception {
@@ -86,6 +87,561 @@ const String _kCustomApiUrl = String.fromEnvironment('API_URL');
 String get baseUrl => ApiService.baseUrl;
 
 
+
+class SmartRouteStep {
+  final String instruction;
+  final String name;
+  final double distanceMeters;
+  final double durationSeconds;
+  final String maneuverType;
+  final String? maneuverModifier;
+
+  const SmartRouteStep({
+    required this.instruction,
+    required this.name,
+    required this.distanceMeters,
+    required this.durationSeconds,
+    this.maneuverType = '',
+    this.maneuverModifier,
+  });
+
+  factory SmartRouteStep.fromJson(Map<String, dynamic> json) {
+    final maneuver = json['maneuver'] as Map<String, dynamic>?;
+    return SmartRouteStep(
+      instruction: json['instruction'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
+      durationSeconds: (json['duration_seconds'] as num?)?.toDouble() ?? 0.0,
+      maneuverType: maneuver?['type'] as String? ?? '',
+      maneuverModifier: maneuver?['modifier'] as String?,
+    );
+  }
+}
+
+class SmartRoute {
+  final String id;
+  final String name;
+  final double distanceMeters;
+  final double durationSeconds;
+  final List<LatLng> coordinates;
+  final List<SmartRouteStep> steps;
+  final bool isFastest;
+  final bool isShortest;
+  final bool isCivicSmart;
+  final String civicScoreStatus;
+  final double civicRiskScore;
+  final String civicRiskLevel;
+  final int nearbyComplaintsCount;
+  final Map<String, int> categoryBreakdown;
+  final List<String> scoringFactors;
+  final String? recommendationReason;
+  final List<String> nearbyComplaintIds;
+  final RouteWaterloggingIntelligence? waterloggingIntelligence;
+
+  const SmartRoute({
+    required this.id,
+    required this.name,
+    required this.distanceMeters,
+    required this.durationSeconds,
+    required this.coordinates,
+    required this.steps,
+    this.isFastest = false,
+    this.isShortest = false,
+    this.isCivicSmart = false,
+    this.civicScoreStatus = 'scored',
+    this.civicRiskScore = 0.0,
+    this.civicRiskLevel = 'Low',
+    this.nearbyComplaintsCount = 0,
+    this.categoryBreakdown = const {},
+    this.scoringFactors = const [],
+    this.recommendationReason,
+    this.nearbyComplaintIds = const [],
+    this.waterloggingIntelligence,
+  });
+
+  /// Waterlogging complaints count on this specific route corridor.
+  int get waterloggingComplaintsCount =>
+      waterloggingIntelligence?.complaintsCount ?? (categoryBreakdown['Waterlogging / Drainage'] ?? 0);
+
+  /// Waterlogging risk level on this specific route corridor.
+  String get waterloggingRiskLevel =>
+      waterloggingIntelligence?.riskLevel ?? (waterloggingComplaintsCount > 0 ? 'Moderate' : 'None');
+
+  /// Duration formatted as "X min" or "X hr Y min".
+  String get formattedDuration {
+    final totalMinutes = (durationSeconds / 60).round();
+    if (totalMinutes < 60) {
+      return '$totalMinutes min';
+    }
+    final hours = totalMinutes ~/ 60;
+    final minutes = totalMinutes % 60;
+    return minutes > 0 ? '$hours hr $minutes min' : '$hours hr';
+  }
+
+  /// Distance formatted as "X.X km" or "X m".
+  String get formattedDistance {
+    if (distanceMeters < 1000) {
+      return '${distanceMeters.round()} m';
+    }
+    return '${(distanceMeters / 1000).toStringAsFixed(1)} km';
+  }
+
+  factory SmartRoute.fromJson(Map<String, dynamic> json) {
+    final geometry = json['geometry'] as Map<String, dynamic>? ?? {};
+    final rawCoords = geometry['coordinates'] as List? ?? [];
+    final List<LatLng> points = [];
+
+    for (final item in rawCoords) {
+      if (item is List && item.length >= 2) {
+        // GeoJSON coordinates use [longitude, latitude] -> convert to LatLng(latitude, longitude)
+        final lon = (item[0] as num).toDouble();
+        final lat = (item[1] as num).toDouble();
+        points.add(LatLng(lat, lon));
+      }
+    }
+
+    final rawSteps = json['steps'] as List? ?? [];
+    final steps = rawSteps
+        .map((s) => SmartRouteStep.fromJson(s as Map<String, dynamic>))
+        .toList();
+
+    final civicScoring = json['civic_scoring'] as Map<String, dynamic>?;
+    final rawBreakdown = civicScoring?['category_breakdown'] as Map<String, dynamic>? ?? {};
+    final categoryBreakdown = <String, int>{};
+    rawBreakdown.forEach((k, v) {
+      if (v is num) categoryBreakdown[k] = v.toInt();
+    });
+
+    final rawFactors = civicScoring?['scoring_factors'] as List? ?? [];
+    final scoringFactors = rawFactors.map((e) => e.toString()).toList();
+
+    final rawNearbyIds = civicScoring?['nearby_complaint_ids'] as List? ?? [];
+    final nearbyComplaintIds = rawNearbyIds.map((e) => e.toString()).toList();
+
+    final riskScore = (civicScoring?['risk_score'] as num?)?.toDouble() ?? 0.0;
+    final riskLevel = civicScoring?['risk_level'] as String? ?? 'Low';
+    final count = (civicScoring?['nearby_complaints_count'] as num?)?.toInt() ?? 0;
+
+    final rawWl = json['waterlogging_intelligence'] as Map<String, dynamic>?;
+    final wlIntel = rawWl != null ? RouteWaterloggingIntelligence.fromJson(rawWl) : null;
+
+    return SmartRoute(
+      id: json['id'] as String? ?? 'route_0',
+      name: json['name'] as String? ?? 'Standard Route',
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
+      durationSeconds: (json['duration_seconds'] as num?)?.toDouble() ?? 0.0,
+      coordinates: points,
+      steps: steps,
+      isFastest: json['is_fastest'] == true,
+      isShortest: json['is_shortest'] == true,
+      isCivicSmart: json['is_civic_smart'] == true,
+      civicScoreStatus: json['civic_score_status'] as String? ?? 'scored',
+      civicRiskScore: riskScore,
+      civicRiskLevel: riskLevel,
+      nearbyComplaintsCount: count,
+      categoryBreakdown: categoryBreakdown,
+      scoringFactors: scoringFactors,
+      recommendationReason: json['recommendation_reason'] as String?,
+      nearbyComplaintIds: nearbyComplaintIds,
+      waterloggingIntelligence: wlIntel,
+    );
+  }
+}
+
+class RouteWaterloggingIntelligence {
+  final int complaintsCount;
+  final String riskLevel; // "None", "Low", "Moderate", "High"
+  final List<String> factors;
+  final String assessment;
+  final List<String> nearbyComplaintIds;
+  final String disclaimer;
+
+  const RouteWaterloggingIntelligence({
+    this.complaintsCount = 0,
+    this.riskLevel = 'None',
+    this.factors = const [],
+    this.assessment = '',
+    this.nearbyComplaintIds = const [],
+    this.disclaimer = '',
+  });
+
+  factory RouteWaterloggingIntelligence.fromJson(Map<String, dynamic> json) {
+    final rawFactors = json['waterlogging_factors'] as List? ?? [];
+    final rawIds = json['nearby_waterlogging_complaint_ids'] as List? ?? [];
+    return RouteWaterloggingIntelligence(
+      complaintsCount: (json['waterlogging_complaints_count'] as num?)?.toInt() ?? 0,
+      riskLevel: json['waterlogging_risk_level'] as String? ?? 'None',
+      factors: rawFactors.map((e) => e.toString()).toList(),
+      assessment: json['waterlogging_assessment'] as String? ?? '',
+      nearbyComplaintIds: rawIds.map((e) => e.toString()).toList(),
+      disclaimer: json['disclaimer'] as String? ?? '',
+    );
+  }
+}
+
+class WeatherCurrent {
+  final String time;
+  final double temperatureC;
+  final double apparentTemperatureC;
+  final int relativeHumidityPct;
+  final double precipitationMm;
+  final double rainMm;
+  final int? weatherCode;
+  final String condition;
+  final String icon;
+  final double windSpeedKmh;
+  final bool isDay;
+  final bool isRaining;
+
+  const WeatherCurrent({
+    required this.time,
+    required this.temperatureC,
+    required this.apparentTemperatureC,
+    required this.relativeHumidityPct,
+    required this.precipitationMm,
+    required this.rainMm,
+    this.weatherCode,
+    required this.condition,
+    required this.icon,
+    required this.windSpeedKmh,
+    this.isDay = true,
+    this.isRaining = false,
+  });
+
+  factory WeatherCurrent.fromJson(Map<String, dynamic> json) {
+    return WeatherCurrent(
+      time: json['time'] as String? ?? '',
+      temperatureC: (json['temperature_c'] as num?)?.toDouble() ?? 0.0,
+      apparentTemperatureC: (json['apparent_temperature_c'] as num?)?.toDouble() ?? 0.0,
+      relativeHumidityPct: (json['relative_humidity_pct'] as num?)?.toInt() ?? 0,
+      precipitationMm: (json['precipitation_mm'] as num?)?.toDouble() ?? 0.0,
+      rainMm: (json['rain_mm'] as num?)?.toDouble() ?? 0.0,
+      weatherCode: (json['weather_code'] as num?)?.toInt(),
+      condition: json['condition'] as String? ?? 'Clear',
+      icon: json['icon'] as String? ?? 'clear',
+      windSpeedKmh: (json['wind_speed_kmh'] as num?)?.toDouble() ?? 0.0,
+      isDay: json['is_day'] != false,
+      isRaining: json['is_raining'] == true,
+    );
+  }
+}
+
+class WeatherForecastItem {
+  final String time;
+  final double temperatureC;
+  final int precipitationProbabilityPct;
+  final double precipitationMm;
+  final double rainMm;
+  final int weatherCode;
+  final String condition;
+  final String icon;
+
+  const WeatherForecastItem({
+    required this.time,
+    required this.temperatureC,
+    required this.precipitationProbabilityPct,
+    required this.precipitationMm,
+    required this.rainMm,
+    required this.weatherCode,
+    required this.condition,
+    required this.icon,
+  });
+
+  String get formattedHour {
+    if (time.isEmpty) return '';
+    try {
+      final parsed = DateTime.parse(time);
+      final hour = parsed.hour;
+      final suffix = hour >= 12 ? 'PM' : 'AM';
+      final h12 = hour % 12 == 0 ? 12 : hour % 12;
+      return '$h12 $suffix';
+    } catch (_) {
+      if (time.contains('T')) {
+        return time.split('T').last.substring(0, 5);
+      }
+      return time;
+    }
+  }
+
+  factory WeatherForecastItem.fromJson(Map<String, dynamic> json) {
+    return WeatherForecastItem(
+      time: json['time'] as String? ?? '',
+      temperatureC: (json['temperature_c'] as num?)?.toDouble() ?? 0.0,
+      precipitationProbabilityPct: (json['precipitation_probability_pct'] as num?)?.toInt() ?? 0,
+      precipitationMm: (json['precipitation_mm'] as num?)?.toDouble() ?? 0.0,
+      rainMm: (json['rain_mm'] as num?)?.toDouble() ?? 0.0,
+      weatherCode: (json['weather_code'] as num?)?.toInt() ?? 0,
+      condition: json['condition'] as String? ?? 'Clear',
+      icon: json['icon'] as String? ?? 'clear',
+    );
+  }
+}
+
+class WeatherInfo {
+  final bool isAvailable;
+  final String status;
+  final String? message;
+  final String provider;
+  final String license;
+  final String attribution;
+  final String? fetchedAt;
+  final bool isStale;
+  final bool fromCache;
+  final String locationName;
+  final double latitude;
+  final double longitude;
+  final String forecastPeriod;
+  final WeatherCurrent? current;
+  final int maxRainProbabilityPct;
+  final double totalForecastRainMm;
+  final bool rainExpected;
+  final List<WeatherForecastItem> forecastHourly;
+
+  const WeatherInfo({
+    required this.isAvailable,
+    required this.status,
+    this.message,
+    this.provider = 'Open-Meteo',
+    this.license = 'CC BY 4.0 (Creative Commons Attribution 4.0 International)',
+    this.attribution = 'Weather data by Open-Meteo.com',
+    this.fetchedAt,
+    this.isStale = false,
+    this.fromCache = false,
+    required this.locationName,
+    required this.latitude,
+    required this.longitude,
+    this.forecastPeriod = 'Next 6 Hours',
+    this.current,
+    this.maxRainProbabilityPct = 0,
+    this.totalForecastRainMm = 0.0,
+    this.rainExpected = false,
+    this.forecastHourly = const [],
+  });
+
+  factory WeatherInfo.unavailable({
+    String? message,
+    required double lat,
+    required double lon,
+    String? locationName,
+  }) {
+    return WeatherInfo(
+      isAvailable: false,
+      status: 'unavailable',
+      message: message ?? 'Weather information currently unavailable.',
+      provider: 'Open-Meteo',
+      license: 'CC BY 4.0',
+      attribution: 'Weather data by Open-Meteo.com',
+      locationName: locationName ?? '$lat, $lon',
+      latitude: lat,
+      longitude: lon,
+      forecastPeriod: 'Unavailable',
+    );
+  }
+
+  factory WeatherInfo.fromJson(Map<String, dynamic> json) {
+    final isAvail = json['is_available'] == true;
+    final loc = json['location'] as Map<String, dynamic>? ?? {};
+    final summ = json['summary'] as Map<String, dynamic>? ?? {};
+    final currentJson = json['current'] as Map<String, dynamic>?;
+    final rawHourly = json['forecast_hourly'] as List? ?? [];
+
+    return WeatherInfo(
+      isAvailable: isAvail,
+      status: json['status'] as String? ?? (isAvail ? 'ok' : 'unavailable'),
+      message: json['message'] as String?,
+      provider: json['provider'] as String? ?? 'Open-Meteo',
+      license: json['license'] as String? ?? 'CC BY 4.0',
+      attribution: json['attribution'] as String? ?? 'Weather data by Open-Meteo.com',
+      fetchedAt: json['fetched_at'] as String?,
+      isStale: json['is_stale'] == true,
+      fromCache: json['from_cache'] == true,
+      locationName: loc['name'] as String? ?? '${loc['latitude'] ?? ''}, ${loc['longitude'] ?? ''}',
+      latitude: (loc['latitude'] as num?)?.toDouble() ?? 0.0,
+      longitude: (loc['longitude'] as num?)?.toDouble() ?? 0.0,
+      forecastPeriod: json['forecast_period'] as String? ?? 'Next 6 Hours',
+      current: currentJson != null ? WeatherCurrent.fromJson(currentJson) : null,
+      maxRainProbabilityPct: (summ['max_rain_probability_pct'] as num?)?.toInt() ?? 0,
+      totalForecastRainMm: (summ['total_forecast_rain_mm'] as num?)?.toDouble() ?? 0.0,
+      rainExpected: summ['rain_expected'] == true,
+      forecastHourly: rawHourly
+          .map((h) => WeatherForecastItem.fromJson(h as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class EmergencyPlace {
+  final String name;
+  final String placeType; // "hospital" or "police"
+  final String address;
+  final double latitude;
+  final double longitude;
+  final double? distanceMeters;
+  final String? phone;
+  final String source;
+
+  const EmergencyPlace({
+    required this.name,
+    required this.placeType,
+    required this.address,
+    required this.latitude,
+    required this.longitude,
+    this.distanceMeters,
+    this.phone,
+    this.source = 'Geoapify Places',
+  });
+
+  String get formattedDistance {
+    if (distanceMeters == null) return '';
+    if (distanceMeters! < 1000) {
+      return '${distanceMeters!.round()} m away';
+    }
+    return '${(distanceMeters! / 1000).toStringAsFixed(1)} km away';
+  }
+
+  factory EmergencyPlace.fromJson(Map<String, dynamic> json) {
+    return EmergencyPlace(
+      name: json['name'] as String? ?? 'Emergency Facility',
+      placeType: json['place_type'] as String? ?? 'hospital',
+      address: json['address'] as String? ?? '',
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble(),
+      phone: json['phone'] as String?,
+      source: json['source'] as String? ?? 'Geoapify Places',
+    );
+  }
+}
+
+class RouteWaypoint {
+  final String name;
+  final double latitude;
+  final double longitude;
+  final String? category;
+  final String? address;
+
+  const RouteWaypoint({
+    required this.name,
+    required this.latitude,
+    required this.longitude,
+    this.category,
+    this.address,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'latitude': latitude,
+    'longitude': longitude,
+    if (category != null) 'category': category,
+    if (address != null) 'address': address,
+  };
+
+  factory RouteWaypoint.fromJson(Map<String, dynamic> json) {
+    return RouteWaypoint(
+      name: json['name'] as String? ?? 'Stop',
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
+      category: json['category'] as String?,
+      address: json['address'] as String?,
+    );
+  }
+}
+
+class CityPlace {
+  final String id;
+  final String name;
+  final String category;
+  final String categoryLabel;
+  final String address;
+  final double latitude;
+  final double longitude;
+  final double distanceMeters;
+  final String? phone;
+  final String? website;
+  final String? openingHours;
+  final String source;
+
+  const CityPlace({
+    required this.id,
+    required this.name,
+    required this.category,
+    required this.categoryLabel,
+    required this.address,
+    required this.latitude,
+    required this.longitude,
+    required this.distanceMeters,
+    this.phone,
+    this.website,
+    this.openingHours,
+    this.source = 'Geoapify Places',
+  });
+
+  String get formattedDistance {
+    if (distanceMeters < 1000) {
+      return '${distanceMeters.round()} m away';
+    }
+    return '${(distanceMeters / 1000).toStringAsFixed(1)} km away';
+  }
+
+  factory CityPlace.fromJson(Map<String, dynamic> json) {
+    return CityPlace(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? 'Nearby Place',
+      category: json['category'] as String? ?? '',
+      categoryLabel: json['category_label'] as String? ?? 'Essential Stop',
+      address: json['address'] as String? ?? '',
+      latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
+      phone: json['phone'] as String?,
+      website: json['website'] as String?,
+      openingHours: json['opening_hours'] as String?,
+      source: json['source'] as String? ?? 'Geoapify Places',
+    );
+  }
+
+  RouteWaypoint toWaypoint() {
+    return RouteWaypoint(
+      name: name,
+      latitude: latitude,
+      longitude: longitude,
+      category: category,
+      address: address,
+    );
+  }
+}
+
+class DestinationPlace {
+  final String title;
+  final String subtitle;
+  final double latitude;
+  final double longitude;
+  final double? distanceMeters;
+  final String? phone;
+  final String? placeType;
+
+  const DestinationPlace({
+    required this.title,
+    required this.subtitle,
+    required this.latitude,
+    required this.longitude,
+    this.distanceMeters,
+    this.phone,
+    this.placeType,
+  });
+
+  factory DestinationPlace.fromJson(Map<String, dynamic> json) {
+    return DestinationPlace(
+      title: json['title'] as String? ?? '',
+      subtitle: json['subtitle'] as String? ?? '',
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble(),
+      phone: json['phone'] as String?,
+      placeType: json['place_type'] as String?,
+    );
+  }
+}
 
 class AppUser {
   final String id;
@@ -170,6 +726,7 @@ class Complaint {
   final int? roadDamageScore;
   final String? imageStoragePath;
   final String? imageUrl;
+  final double? distanceToRouteMeters;
 
   Complaint({
     required this.id,
@@ -185,6 +742,7 @@ class Complaint {
     this.roadDamageScore,
     this.imageStoragePath,
     this.imageUrl,
+    this.distanceToRouteMeters,
   });
 
   factory Complaint.fromJson(Map<String, dynamic> json) {
@@ -202,6 +760,7 @@ class Complaint {
       roadDamageScore: (json['road_damage_score'] as num?)?.toInt(),
       imageStoragePath: json['image_storage_path'] as String?,
       imageUrl: json['image_url'] as String?,
+      distanceToRouteMeters: (json['distance_to_route_meters'] as num?)?.toDouble(),
     );
   }
 }
@@ -447,7 +1006,15 @@ class ApiService {
   // shared_preferences or secure storage.)
   static String? authToken;
   static AppUser? currentUser;
-  static final Geocoding _geocoding = Geocoding();
+  static Geocoding? _geocodingInstance;
+  static Geocoding? get _geocoding {
+    if (_geocodingInstance == null) {
+      try {
+        _geocodingInstance = Geocoding();
+      } catch (_) {}
+    }
+    return _geocodingInstance;
+  }
 
   static bool get isLoggedIn => authToken != null;
 
@@ -512,19 +1079,22 @@ class ApiService {
     String address =
         '${position.latitude.toStringAsFixed(4)}° N, ${position.longitude.toStringAsFixed(4)}° E';
     try {
-      final placemarks = await _geocoding
-          .placemarkFromCoordinates(position.latitude, position.longitude)
-          .timeout(
-            const Duration(seconds: 4),
-            onTimeout: () =>
-                throw TimeoutException('geocoding_timeout', const Duration(seconds: 4)),
-          );
-      if (placemarks.isNotEmpty) {
-        final p = placemarks.first;
-        final parts = [p.street, p.subLocality, p.locality]
-            .where((s) => s != null && s.trim().isNotEmpty)
-            .toList();
-        if (parts.isNotEmpty) address = parts.join(', ');
+      final g = _geocoding;
+      if (g != null) {
+        final placemarks = await g
+            .placemarkFromCoordinates(position.latitude, position.longitude)
+            .timeout(
+              const Duration(seconds: 4),
+              onTimeout: () =>
+                  throw TimeoutException('geocoding_timeout', const Duration(seconds: 4)),
+            );
+        if (placemarks.isNotEmpty) {
+          final p = placemarks.first;
+          final parts = [p.street, p.subLocality, p.locality]
+              .where((s) => s != null && s.trim().isNotEmpty)
+              .toList();
+          if (parts.isNotEmpty) address = parts.join(', ');
+        }
       }
     } catch (_) {
       // Reverse geocoding can fail or timeout — we keep coordinate-based fallback above.
@@ -1596,7 +2166,7 @@ class ApiService {
     }
   }
 
-  /// Plays local bundled success confirmation sound once.
+  /// Plays local bundled custom notification sound (stay_interstellar.wav) once.
   /// Strictly fail-safe: any failure does not break the submission flow.
   static Future<void> playSuccessSound() async {
     if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -1604,13 +2174,18 @@ class ApiService {
     }
     try {
       final player = AudioPlayer();
-      await player.play(AssetSource('sounds/success.wav')).catchError((e) {
+      await player.play(AssetSource('sounds/stay_interstellar.wav')).catchError((e) {
         debugPrint('[ApiService][playSuccessSound] Ignored sound playback error: $e');
       });
     } catch (e) {
       // Sound failure must never interrupt the user flow
       debugPrint('[ApiService][playSuccessSound] Ignored sound playback error: $e');
     }
+  }
+
+  /// Plays the custom CivicFix notification sound (stay_interstellar.wav).
+  static Future<void> playNotificationSound() async {
+    await playSuccessSound();
   }
 
   /// Submits human ground-truth ML labels (Severity, Priority, Human Review Required)
@@ -2380,6 +2955,50 @@ class ApiService {
     }
   }
 
+  /// Admin: Creates a new municipal officer (POST /admin/officers).
+  static Future<Map<String, dynamic>> createOfficer({
+    required String name,
+    required String email,
+    required String departmentId,
+    String? phone,
+    List<String>? assignedCategories,
+    bool isActive = true,
+  }) async {
+    final uri = Uri.parse('$baseUrl/admin/officers');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      if (authToken != null) 'Authorization': 'Bearer $authToken',
+    };
+    final payload = <String, dynamic>{
+      'name': name.trim(),
+      'email': email.trim().toLowerCase(),
+      'department_id': departmentId,
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+      if (assignedCategories case final cats?) 'assigned_categories': cats,
+      'is_active': isActive,
+    };
+    try {
+      final response = await http
+          .post(uri, headers: headers, body: jsonEncode(payload))
+          .timeout(submitTimeout);
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      } else {
+        String msg = 'Failed to create officer (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][createOfficer] $e');
+      rethrow;
+    }
+  }
+
   /// Admin: Assigns complaint to department and/or officer (PATCH /complaints/{id}/assign).
   static Future<Map<String, dynamic>> assignComplaint({
     required String complaintId,
@@ -2584,6 +3203,439 @@ class ApiService {
       debugPrint('[ApiService][getAuditLogs] $e');
       rethrow;
     }
+  }
+
+  // --- Smart Route Handlers & Methods ---
+  static List<Complaint> lastNearbyComplaints = [];
+  static WeatherInfo? lastWeatherInfo;
+
+  static dynamic getSmartRoutesHandler;
+
+  static Future<List<DestinationPlace>> Function(
+    String query, {
+    double? proximityLat,
+    double? proximityLon,
+  })? searchDestinationsHandler;
+
+  static Future<List<EmergencyPlace>> Function({
+    required double lat,
+    required double lon,
+    required String placeType,
+    int radiusMeters,
+  })? getNearbyEmergencyPlacesHandler;
+
+  static Future<List<CityPlace>> Function({
+    required double lat,
+    required double lon,
+    required String category,
+    int radiusMeters,
+    int limit,
+    String? query,
+  })? getNearbyCityPlacesHandler;
+
+  static Future<WeatherInfo> Function({
+    required double lat,
+    required double lon,
+    String? locationName,
+    bool forceRefresh,
+  })? getWeatherHandler;
+
+  static Stream<Position> Function({LocationSettings? locationSettings})? positionStreamHandler;
+
+  /// Returns a stream of real device GPS position updates.
+  /// Uses positionStreamHandler if set in test environments.
+  static Stream<Position> getPositionStream({LocationSettings? locationSettings}) {
+    if (positionStreamHandler != null) {
+      return positionStreamHandler!(locationSettings: locationSettings);
+    }
+    return Geolocator.getPositionStream(
+      locationSettings: locationSettings ??
+          const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 5,
+          ),
+    );
+  }
+
+  /// Determines if a complaint represents a Street Light or nocturnal illumination issue.
+  static bool isStreetlightComplaint(Complaint c) {
+    final cat = c.category.toLowerCase();
+    return cat.contains('light') || cat.contains('lamp');
+  }
+
+  /// Determines if a complaint represents an active Waterlogging or drainage issue.
+  static bool isWaterloggingComplaint(Complaint c) {
+    final cat = c.category.toLowerCase();
+    return cat.contains('waterlog') || cat.contains('drainage');
+  }
+
+  /// Fetches real-time weather and forecast via backend Open-Meteo proxy.
+  static Future<WeatherInfo> getWeather({
+    required double lat,
+    required double lon,
+    String? locationName,
+    bool forceRefresh = false,
+  }) async {
+    if (getWeatherHandler != null) {
+      return getWeatherHandler!(
+        lat: lat,
+        lon: lon,
+        locationName: locationName,
+        forceRefresh: forceRefresh,
+      );
+    }
+
+    final queryParams = {
+      'lat': lat.toString(),
+      'lon': lon.toString(),
+      if (locationName != null) 'location_name': locationName,
+      if (forceRefresh) 'force_refresh': 'true',
+    };
+    final uri = Uri.parse('$baseUrl/routes/weather').replace(queryParameters: queryParams);
+
+    try {
+      final response = await http.get(uri).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final info = WeatherInfo.fromJson(data);
+        lastWeatherInfo = info;
+        return info;
+      } else {
+        return WeatherInfo.unavailable(
+          message: 'Weather service returned ${response.statusCode}',
+          lat: lat,
+          lon: lon,
+          locationName: locationName ?? '$lat, $lon',
+        );
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getWeather] $e');
+      return WeatherInfo.unavailable(
+        message: sanitizeErrorMessage(e, 'Unable to load weather information.'),
+        lat: lat,
+        lon: lon,
+        locationName: locationName ?? '$lat, $lon',
+      );
+    }
+  }
+
+  /// Fetches nearby verified emergency facilities (hospitals or police stations) from backend.
+  static Future<List<EmergencyPlace>> getNearbyEmergencyPlaces({
+    required double lat,
+    required double lon,
+    required String placeType,
+    int radiusMeters = 8000,
+  }) async {
+    if (getNearbyEmergencyPlacesHandler != null) {
+      return getNearbyEmergencyPlacesHandler!(
+        lat: lat,
+        lon: lon,
+        placeType: placeType,
+        radiusMeters: radiusMeters,
+      );
+    }
+
+    try {
+      final uri = Uri.parse('$baseUrl/routes/nearby-emergency-places').replace(
+        queryParameters: {
+          'lat': lat.toString(),
+          'lon': lon.toString(),
+          'place_type': placeType,
+          'radius_meters': radiusMeters.toString(),
+        },
+      );
+      final response = await http.get(uri).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final results = data['results'] as List? ?? [];
+        return results
+            .map((item) => EmergencyPlace.fromJson(item as Map<String, dynamic>))
+            .toList();
+      } else {
+        String msg = 'Failed to load emergency facilities (${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getNearbyEmergencyPlaces] $e');
+      rethrow;
+    }
+  }
+
+  /// Fetches nearby provider-backed city places (fuel, ev_charging, pharmacy, atm, toilet, parking, restaurant, cafe, park, attraction).
+  static Future<List<CityPlace>> getNearbyCityPlaces({
+    required double lat,
+    required double lon,
+    required String category,
+    int radiusMeters = 5000,
+    int limit = 10,
+    String? query,
+  }) async {
+    if (getNearbyCityPlacesHandler != null) {
+      return getNearbyCityPlacesHandler!(
+        lat: lat,
+        lon: lon,
+        category: category,
+        radiusMeters: radiusMeters,
+        limit: limit,
+        query: query,
+      );
+    }
+
+    try {
+      final queryParams = {
+        'lat': lat.toString(),
+        'lon': lon.toString(),
+        'category': category,
+        'radius_meters': radiusMeters.toString(),
+        'limit': limit.toString(),
+      };
+      if (query != null && query.trim().isNotEmpty) {
+        queryParams['query'] = query.trim();
+      }
+      final uri = Uri.parse('$baseUrl/routes/nearby-city-places').replace(
+        queryParameters: queryParams,
+      );
+      final response = await http.get(uri).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final results = data['results'] as List? ?? [];
+        return results
+            .map((item) => CityPlace.fromJson(item as Map<String, dynamic>))
+            .toList();
+      } else {
+        return [];
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getNearbyCityPlaces] $e');
+      return [];
+    }
+  }
+
+  /// Returns True only if complaint has valid GPS coordinates and is an active, unresolved issue.
+  /// Explicitly excludes 'Resolved' and 'Rejected'.
+  /// Does NOT silently reinterpret unknown or missing statuses as active.
+  static bool isEligibleCivicComplaint(Complaint c) {
+    if (c.latitude == null || c.longitude == null) return false;
+    final lat = c.latitude!;
+    final lon = c.longitude!;
+    if (lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) return false;
+    if (lat.abs() < 1e-6 && lon.abs() < 1e-6) return false;
+
+    final status = c.status.toLowerCase().trim();
+    if (status == 'resolved' || status == 'rejected') return false;
+    return status == 'submitted' ||
+        status == 'pending' ||
+        status == 'pending review' ||
+        status == 'in progress';
+  }
+
+  /// Fetches real driving or walking routes between origin and destination via OSRM proxy.
+  /// Supports optional intermediate waypoints along the journey.
+  /// Also stores nearby civic complaints from Phase 2 response in [lastNearbyComplaints].
+  static Future<List<SmartRoute>> getSmartRoutes({
+    required double originLat,
+    required double originLon,
+    required double destLat,
+    required double destLon,
+    int maxAlternatives = 3,
+    List<RouteWaypoint>? waypoints,
+    String mode = 'driving',
+  }) async {
+    if (getSmartRoutesHandler != null) {
+      try {
+        return await (getSmartRoutesHandler as dynamic)(
+          originLat: originLat,
+          originLon: originLon,
+          destLat: destLat,
+          destLon: destLon,
+          maxAlternatives: maxAlternatives,
+          waypoints: waypoints,
+          mode: mode,
+        );
+      } catch (e) {
+        return await (getSmartRoutesHandler as dynamic)(
+          originLat: originLat,
+          originLon: originLon,
+          destLat: destLat,
+          destLon: destLon,
+          maxAlternatives: maxAlternatives,
+        );
+      }
+    }
+
+    final uri = Uri.parse('$baseUrl/routes/smart-route');
+    final Map<String, dynamic> payload = {
+      'origin': [originLat, originLon],
+      'destination': [destLat, destLon],
+      'max_alternatives': maxAlternatives,
+      'mode': mode,
+    };
+    if (waypoints != null && waypoints.isNotEmpty) {
+      payload['waypoints'] = waypoints.map((w) => [w.latitude, w.longitude]).toList();
+    }
+
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final rawRoutes = data['routes'] as List? ?? [];
+        final rawNearby = data['nearby_complaints'] as List? ?? [];
+        lastNearbyComplaints = rawNearby
+            .map((c) => Complaint.fromJson(c as Map<String, dynamic>))
+            .where((c) => isEligibleCivicComplaint(c))
+            .toList();
+
+        final rawWeather = data['metadata']?['weather'] as Map<String, dynamic>?;
+        if (rawWeather != null) {
+          try {
+            lastWeatherInfo = WeatherInfo.fromJson(rawWeather);
+          } catch (_) {}
+        }
+
+        return rawRoutes
+            .map((r) => SmartRoute.fromJson(r as Map<String, dynamic>))
+            .toList();
+      } else {
+        String msg = 'Failed to calculate route (status ${response.statusCode})';
+        try {
+          final err = jsonDecode(response.body);
+          if (err is Map && err['detail'] != null) {
+            msg = err['detail'].toString();
+          }
+        } catch (_) {}
+        throw Exception(msg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][getSmartRoutes] $e');
+      rethrow;
+    }
+  }
+
+  /// Searches for destinations matching query via backend Geoapify proxy or device Geocoder fallback.
+  static Future<List<DestinationPlace>> searchDestinations(
+    String query, {
+    double? proximityLat,
+    double? proximityLon,
+  }) async {
+    if (searchDestinationsHandler != null) {
+      return searchDestinationsHandler!(
+        query,
+        proximityLat: proximityLat,
+        proximityLon: proximityLon,
+      );
+    }
+
+    final trimmed = query.trim();
+    if (trimmed.length < 2) return [];
+
+    // 1. Attempt backend search proxy first (uses server-side Geoapify without exposing API keys)
+    try {
+      final queryParams = <String, String>{'q': trimmed};
+      if (proximityLat != null && proximityLon != null) {
+        queryParams['proximity_lat'] = proximityLat.toString();
+        queryParams['proximity_lon'] = proximityLon.toString();
+      }
+      final uri = Uri.parse('$baseUrl/routes/search-destinations')
+          .replace(queryParameters: queryParams);
+      final response = await http.get(uri).timeout(const Duration(seconds: 6));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final results = data['results'] as List? ?? [];
+        if (results.isNotEmpty) {
+          return results
+              .map((item) =>
+                  DestinationPlace.fromJson(item as Map<String, dynamic>))
+              .toList();
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService][searchDestinations] backend search error: $e');
+    }
+
+    // 2. Fallback to device Geocoder
+    try {
+      final g = _geocoding;
+      if (g != null) {
+        final locations = await g
+            .locationFromAddress(trimmed)
+            .timeout(const Duration(seconds: 4));
+        final List<DestinationPlace> fallbackResults = [];
+        for (final loc in locations.take(5)) {
+          String subtitle =
+              '${loc.latitude.toStringAsFixed(4)}, ${loc.longitude.toStringAsFixed(4)}';
+          try {
+            final placemarks = await g
+                .placemarkFromCoordinates(loc.latitude, loc.longitude)
+                .timeout(const Duration(seconds: 2));
+            if (placemarks.isNotEmpty) {
+              final p = placemarks.first;
+              final parts = [
+                p.street,
+                p.subLocality,
+                p.locality,
+                p.administrativeArea
+              ].where((s) => s != null && s.trim().isNotEmpty).toList();
+              if (parts.isNotEmpty) subtitle = parts.join(', ');
+            }
+          } catch (_) {}
+
+          double? dist;
+          if (proximityLat != null && proximityLon != null) {
+            dist = Geolocator.distanceBetween(
+                proximityLat, proximityLon, loc.latitude, loc.longitude);
+          }
+
+          fallbackResults.add(DestinationPlace(
+            title: trimmed,
+            subtitle: subtitle,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            distanceMeters: dist,
+          ));
+        }
+        return fallbackResults;
+      }
+      return [];
+    } catch (e) {
+      debugPrint(
+          '[ApiService][searchDestinations] device geocoder fallback error: $e');
+      return [];
+    }
+  }
+
+  /// Reverse geocodes coordinates to a clean place or street name.
+  static Future<String?> reverseGeocodeCoordinates(
+      double lat, double lon) async {
+    try {
+      final g = _geocoding;
+      if (g == null) return null;
+      final placemarks = await g
+          .placemarkFromCoordinates(lat, lon)
+          .timeout(const Duration(seconds: 3));
+      if (placemarks.isNotEmpty) {
+        final p = placemarks.first;
+        final name = [p.name, p.street, p.subLocality, p.locality]
+            .whereType<String>()
+            .where((s) => s.trim().isNotEmpty)
+            .firstOrNull;
+        return name;
+      }
+    } catch (_) {}
+    return null;
   }
 }
 

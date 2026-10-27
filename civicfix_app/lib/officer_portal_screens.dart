@@ -1042,6 +1042,15 @@ class OfficerDashboardScreen extends StatefulWidget {
   final Future<List<Map<String, dynamic>>> Function()? customUsersLoader;
   final Future<List<Map<String, dynamic>>> Function()? customOfficersLoader;
   final Future<List<Map<String, dynamic>>> Function()? customAuditLogsLoader;
+  final Future<List<Map<String, dynamic>>> Function()? customDepartmentsLoader;
+  final Future<Map<String, dynamic>> Function({
+    required String name,
+    required String email,
+    required String departmentId,
+    String? phone,
+    List<String>? assignedCategories,
+    bool isActive,
+  })? customOfficerCreator;
 
   const OfficerDashboardScreen({
     super.key,
@@ -1050,6 +1059,8 @@ class OfficerDashboardScreen extends StatefulWidget {
     this.customUsersLoader,
     this.customOfficersLoader,
     this.customAuditLogsLoader,
+    this.customDepartmentsLoader,
+    this.customOfficerCreator,
   });
 
   @override
@@ -1077,12 +1088,27 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
   List<Map<String, dynamic>> _allUsersList = [];
   List<Map<String, dynamic>> _allOfficersList = [];
   List<Map<String, dynamic>> _allAuditLogsList = [];
+  List<Map<String, dynamic>> _allDepartmentsList = [];
   bool _userMgmtLoading = false;
   String? _userMgmtError;
   final TextEditingController _userSearchController = TextEditingController();
   String _userFilterQuery = '';
   String? _categorySelectedOfficerId;
   List<String> _categoryEditingList = [];
+
+  List<Map<String, dynamic>> get _availableDepartments {
+    if (_allDepartmentsList.isNotEmpty) {
+      return _allDepartmentsList;
+    }
+    return const [
+      {'id': 'dept_roads_01', 'name': 'Roads & Infrastructure'},
+      {'id': 'dept_san_01', 'name': 'Sanitation & Waste'},
+      {'id': 'dept_water_01', 'name': 'Water Supply & Sewerage'},
+      {'id': 'dept_elec_01', 'name': 'Electrical & Lighting'},
+      {'id': 'dept_traffic_01', 'name': 'Traffic & Transportation'},
+      {'id': 'dept_general_01', 'name': 'General Municipal'},
+    ];
+  }
   bool _categorySaving = false;
 
   @override
@@ -3417,6 +3443,17 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
     'Traffic Light / Signal',
   ];
 
+  static const List<String> _supportedOfficerCategories = [
+    'Pothole / Road Damage',
+    'Road Crack',
+    'Garbage / Waste',
+    'Street Light',
+    'Water Leakage',
+    'Waterlogging / Drainage',
+    'Traffic Light / Signal',
+    'Other Civic Issue',
+  ];
+
   Future<void> _loadUserManagementData() async {
     if (!mounted) return;
     setState(() {
@@ -3434,13 +3471,24 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
       final auditFuture = widget.customAuditLogsLoader != null
           ? widget.customAuditLogsLoader!()
           : ApiService.getAuditLogs();
-      final results = await Future.wait([usersFuture, officersFuture, auditFuture]);
+      Future<List<Map<String, dynamic>>> loadDepts() async {
+        if (widget.customDepartmentsLoader != null) {
+          return await widget.customDepartmentsLoader!();
+        }
+        try {
+          return await ApiService.getDepartments();
+        } catch (_) {
+          return [];
+        }
+      }
+      final results = await Future.wait([usersFuture, officersFuture, auditFuture, loadDepts()]);
 
       if (!mounted) return;
       setState(() {
         _allUsersList = results[0];
         _allOfficersList = results[1];
         _allAuditLogsList = results[2];
+        _allDepartmentsList = results[3];
         _userMgmtLoading = false;
 
         // Auto-select first officer for category view if none selected
@@ -3911,144 +3959,711 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
 
   // --- SUBVIEW 2: OFFICERS & CATEGORIES ---
   Widget _buildOfficersSection() {
-    if (_allOfficersList.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(32),
-          child: Text('No officer records found.', style: TextStyle(color: opSlateText)),
-        ),
-      );
-    }
-
-    return ListView.separated(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: _allOfficersList.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 10),
-      itemBuilder: (context, index) {
-        final officer = _allOfficersList[index];
-        final rawCats = officer['assigned_categories'];
-        final List<String> categories = (rawCats is List) ? rawCats.map((e) => e.toString()).toList() : [];
-        final isActive = officer['is_active'] != false;
-
-        return Container(
-          padding: const EdgeInsets.all(14),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Top header with title, count, and "+ Add Officer" action button
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          margin: const EdgeInsets.only(bottom: 12),
           decoration: BoxDecoration(
             color: opSurface,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: opBorder),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.03),
+                color: Colors.black.withValues(alpha: 0.02),
                 blurRadius: 4,
-                offset: const Offset(0, 2),
+                offset: const Offset(0, 1),
               ),
             ],
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      const CircleAvatar(
-                        radius: 16,
-                        backgroundColor: Color(0xFFE8F5E9),
-                        child: Icon(Icons.engineering, size: 18, color: opForestGreen),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            officer['name'] ?? 'Officer',
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: opDarkText),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.engineering_rounded, size: 16, color: opForestGreen),
+                        const SizedBox(width: 6),
+                        Text(
+                          'OFFICER ROSTER (${_allOfficersList.length})',
+                          style: AppTextStyles.caption.copyWith(
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.1,
+                            color: opForestGreen,
                           ),
-                          Text(
-                            'Dept: ${officer['department_name'] ?? 'General Municipal'}',
-                            style: const TextStyle(fontSize: 11, color: opSlateText),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Authorized field supervisors and ticket resolvers.',
+                      style: TextStyle(fontSize: 11, color: opSlateText),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                key: const Key('add_officer_button'),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 16, color: Colors.white),
+                label: const Text(
+                  '+ Add Officer',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: opForestGreen,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: _showAddOfficerDialog,
+              ),
+            ],
+          ),
+        ),
+
+        if (_allOfficersList.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(32),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: opSurface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: opBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.badge_outlined, size: 40, color: opSlateText),
+                const SizedBox(height: 10),
+                const Text(
+                  'No officer records found.',
+                  style: TextStyle(color: opDarkText, fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Click "+ Add Officer" above to register a new municipal officer.',
+                  style: TextStyle(color: opSlateText, fontSize: 11.5),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          )
+        else
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _allOfficersList.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemBuilder: (context, index) {
+              final officer = _allOfficersList[index];
+              final rawCats = officer['assigned_categories'];
+              final List<String> categories = (rawCats is List) ? rawCats.map((e) => e.toString()).toList() : [];
+              final isActive = officer['is_active'] != false;
+              final email = officer['email']?.toString();
+
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: opSurface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: opBorder),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.03),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const CircleAvatar(
+                                radius: 16,
+                                backgroundColor: Color(0xFFE8F5E9),
+                                child: Icon(Icons.engineering, size: 18, color: opForestGreen),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      officer['name'] ?? 'Officer',
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: opDarkText),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      'Dept: ${officer['department_name'] ?? 'General Municipal'}',
+                                      style: const TextStyle(fontSize: 11, color: opSlateText),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    if (email != null && email.isNotEmpty)
+                                      Text(
+                                        email,
+                                        style: const TextStyle(fontSize: 10.5, color: opForestGreen, fontWeight: FontWeight.w600),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                              decoration: BoxDecoration(
+                                color: isActive ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                isActive ? 'Active' : 'Inactive',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: isActive ? opForestGreen : opHighRed,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              icon: const Icon(Icons.edit_note_rounded, color: opForestGreen, size: 20),
+                              tooltip: 'Configure Category Permissions',
+                              onPressed: () {
+                                setState(() {
+                                  _selectOfficerForCategoryEdit(officer['id']?.toString());
+                                  _userMgmtSubTab = 2; // Jump to Category Permissions tab
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Divider(height: 1, color: opBorder.withValues(alpha: 0.6)),
+                    const SizedBox(height: 8),
+
+                    // Category Permissions Chips
+                    Text(
+                      'Permitted Complaint Categories:',
+                      style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w700, fontSize: 10.5, color: opSlateText),
+                    ),
+                    const SizedBox(height: 6),
+                    if (categories.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: opForestGreen.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text(
+                          'All Categories (Unrestricted)',
+                          style: TextStyle(fontSize: 11, color: opForestGreen, fontWeight: FontWeight.w700),
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: categories.map((cat) {
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: opSurfaceElevated,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: opBorder),
+                            ),
+                            child: Text(
+                              cat,
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: opDarkText),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Future<void> _showAddOfficerDialog() async {
+    final nameCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    String? selectedDeptId = _availableDepartments.isNotEmpty ? _availableDepartments.first['id']?.toString() : null;
+    List<String> selectedCategories = List.from(_supportedOfficerCategories);
+    bool isActive = true;
+    bool isSubmitting = false;
+    String? formError;
+    final formKey = GlobalKey<FormState>();
+
+    await showDialog(
+      context: context,
+      barrierDismissible: !isSubmitting,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return Dialog(
+              backgroundColor: opSurface,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+              insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520, maxHeight: 680),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Header
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: opForestGreen.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Icon(Icons.person_add_alt_1_rounded, color: opForestGreen, size: 22),
+                                ),
+                                const SizedBox(width: 10),
+                                const Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Add Municipal Officer',
+                                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: opDarkText),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        'Provision officer account and permissions',
+                                        style: TextStyle(fontSize: 11, color: opSlateText),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 20, color: opSlateText),
+                            onPressed: isSubmitting ? null : () => Navigator.of(dialogCtx).pop(),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Divider(height: 1, color: opBorder.withValues(alpha: 0.7)),
+                      const SizedBox(height: 12),
+
+                      // Scrollable form body
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Form(
+                            key: formKey,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // Error notification banner
+                                if (formError != null) ...[
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(12),
+                                    margin: const EdgeInsets.only(bottom: 14),
+                                    decoration: BoxDecoration(
+                                      color: opHighRed.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: opHighRed.withValues(alpha: 0.3)),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(Icons.error_outline_rounded, color: opHighRed, size: 18),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            formError!,
+                                            style: const TextStyle(
+                                              color: opHighRed,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+
+                                // Full Name
+                                const Text('Full Name *', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opDarkText)),
+                                const SizedBox(height: 4),
+                                TextFormField(
+                                  key: const Key('officer_name_input'),
+                                  controller: nameCtrl,
+                                  enabled: !isSubmitting,
+                                  decoration: InputDecoration(
+                                    hintText: 'e.g. Ramesh Kumar',
+                                    hintStyle: const TextStyle(fontSize: 12, color: opSlateText),
+                                    filled: true,
+                                    fillColor: opSurfaceElevated,
+                                    prefixIcon: const Icon(Icons.badge_outlined, size: 18, color: opSlateText),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+                                  ),
+                                  validator: (val) {
+                                    if (val == null || val.trim().isEmpty) return 'Full Name is required';
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Email Address
+                                const Text('Email Address *', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opDarkText)),
+                                const SizedBox(height: 4),
+                                TextFormField(
+                                  key: const Key('officer_email_input'),
+                                  controller: emailCtrl,
+                                  enabled: !isSubmitting,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: InputDecoration(
+                                    hintText: 'e.g. ramesh.kumar@civicfix.gov',
+                                    hintStyle: const TextStyle(fontSize: 12, color: opSlateText),
+                                    filled: true,
+                                    fillColor: opSurfaceElevated,
+                                    prefixIcon: const Icon(Icons.email_outlined, size: 18, color: opSlateText),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+                                  ),
+                                  validator: (val) {
+                                    if (val == null || val.trim().isEmpty) return 'Email Address is required';
+                                    if (!RegExp(r"^[^@\s]+@[^@\s]+\.[^@\s]+$").hasMatch(val.trim())) {
+                                      return 'Enter a valid email address';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Phone Number
+                                const Text('Phone Number (Optional)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opDarkText)),
+                                const SizedBox(height: 4),
+                                TextFormField(
+                                  key: const Key('officer_phone_input'),
+                                  controller: phoneCtrl,
+                                  enabled: !isSubmitting,
+                                  keyboardType: TextInputType.phone,
+                                  decoration: InputDecoration(
+                                    hintText: 'e.g. +91 98765 43210',
+                                    hintStyle: const TextStyle(fontSize: 12, color: opSlateText),
+                                    filled: true,
+                                    fillColor: opSurfaceElevated,
+                                    prefixIcon: const Icon(Icons.phone_outlined, size: 18, color: opSlateText),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Department
+                                const Text('Assigned Department *', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opDarkText)),
+                                const SizedBox(height: 4),
+                                DropdownButtonFormField<String>(
+                                  key: const Key('officer_department_dropdown'),
+                                  value: selectedDeptId,
+                                  isExpanded: true,
+                                  decoration: InputDecoration(
+                                    filled: true,
+                                    fillColor: opSurfaceElevated,
+                                    prefixIcon: const Icon(Icons.domain_rounded, size: 18, color: opSlateText),
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: opBorder)),
+                                  ),
+                                  items: _availableDepartments.map((d) {
+                                    return DropdownMenuItem<String>(
+                                      value: d['id']?.toString(),
+                                      child: Text(d['name']?.toString() ?? 'Department', style: const TextStyle(fontSize: 12.5)),
+                                    );
+                                  }).toList(),
+                                  onChanged: isSubmitting ? null : (val) => setDialogState(() => selectedDeptId = val),
+                                  validator: (val) => val == null ? 'Please select a department' : null,
+                                ),
+                                const SizedBox(height: 14),
+
+                                // Category Permissions
+                                Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        'Permitted Categories:',
+                                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: opDarkText),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: isSubmitting
+                                          ? null
+                                          : () => setDialogState(() => selectedCategories = List.from(_supportedOfficerCategories)),
+                                      child: const Text('Select All', style: TextStyle(fontSize: 11, color: opForestGreen, fontWeight: FontWeight.w700)),
+                                    ),
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: isSubmitting
+                                          ? null
+                                          : () => setDialogState(() => selectedCategories.clear()),
+                                      child: const Text('Clear All', style: TextStyle(fontSize: 11, color: opHighRed, fontWeight: FontWeight.w700)),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: _supportedOfficerCategories.map((cat) {
+                                    final isChecked = selectedCategories.contains(cat);
+                                    return FilterChip(
+                                      label: Text(cat),
+                                      selected: isChecked,
+                                      selectedColor: opForestGreen.withValues(alpha: 0.16),
+                                      checkmarkColor: opForestGreen,
+                                      labelStyle: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: isChecked ? FontWeight.w800 : FontWeight.w600,
+                                        color: isChecked ? opForestGreen : opDarkText,
+                                      ),
+                                      backgroundColor: opSurfaceElevated,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        side: BorderSide(
+                                          color: isChecked ? opForestGreen : opBorder,
+                                          width: isChecked ? 1.4 : 1,
+                                        ),
+                                      ),
+                                      onSelected: isSubmitting
+                                          ? null
+                                          : (selected) {
+                                              setDialogState(() {
+                                                if (selected) {
+                                                  selectedCategories.add(cat);
+                                                } else {
+                                                  selectedCategories.remove(cat);
+                                                }
+                                              });
+                                            },
+                                    );
+                                  }).toList(),
+                                ),
+                                const SizedBox(height: 14),
+
+                                // Active Status
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: opSurfaceElevated,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: opBorder),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Text('Account Status', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: opDarkText)),
+                                            Text(
+                                              isActive ? 'Active (Eligible for assignment)' : 'Inactive (Disabled)',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: isActive ? opForestGreen : opHighRed,
+                                              ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Switch(
+                                        value: isActive,
+                                        activeColor: opForestGreen,
+                                        onChanged: isSubmitting ? null : (val) => setDialogState(() => isActive = val),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+
+                                // Info note
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: opForestGreen.withValues(alpha: 0.06),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: opForestGreen.withValues(alpha: 0.2)),
+                                  ),
+                                  child: const Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(Icons.security_rounded, size: 14, color: opForestGreen),
+                                      SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          'A municipal officer user account will be provisioned in the database. Credentials and roles are server-verified.',
+                                          style: TextStyle(fontSize: 10.5, color: opForestGreen, height: 1.3),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // Actions
+                      const SizedBox(height: 16),
+                      Divider(height: 1, color: opBorder.withValues(alpha: 0.7)),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: isSubmitting ? null : () => Navigator.of(dialogCtx).pop(),
+                            child: const Text('Cancel', style: TextStyle(color: opSlateText, fontWeight: FontWeight.w700)),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            key: const Key('submit_add_officer_button'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: opForestGreen,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                                    if (!formKey.currentState!.validate()) return;
+                                    if (selectedDeptId == null) {
+                                      setDialogState(() => formError = 'Please select an assigned department.');
+                                      return;
+                                    }
+                                    setDialogState(() {
+                                      isSubmitting = true;
+                                      formError = null;
+                                    });
+
+                                    try {
+                                      final Map<String, dynamic> result;
+                                      if (widget.customOfficerCreator != null) {
+                                        result = await widget.customOfficerCreator!(
+                                          name: nameCtrl.text.trim(),
+                                          email: emailCtrl.text.trim(),
+                                          departmentId: selectedDeptId!,
+                                          phone: phoneCtrl.text.trim().isNotEmpty ? phoneCtrl.text.trim() : null,
+                                          assignedCategories: selectedCategories,
+                                          isActive: isActive,
+                                        );
+                                      } else {
+                                        result = await ApiService.createOfficer(
+                                          name: nameCtrl.text.trim(),
+                                          email: emailCtrl.text.trim(),
+                                          departmentId: selectedDeptId!,
+                                          phone: phoneCtrl.text.trim().isNotEmpty ? phoneCtrl.text.trim() : null,
+                                          assignedCategories: selectedCategories,
+                                          isActive: isActive,
+                                        );
+                                      }
+
+                                      if (!mounted || !dialogCtx.mounted) return;
+                                      Navigator.of(dialogCtx).pop();
+
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Row(
+                                            children: [
+                                              const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  'Officer "${result['name'] ?? nameCtrl.text.trim()}" added successfully.',
+                                                  style: const TextStyle(fontWeight: FontWeight.w700),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          backgroundColor: opBrandGreen,
+                                          behavior: SnackBarBehavior.floating,
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                        ),
+                                      );
+
+                                      await _loadUserManagementData();
+                                    } catch (e) {
+                                      if (!dialogCtx.mounted) return;
+                                      setDialogState(() {
+                                        isSubmitting = false;
+                                        formError = e.toString().replaceFirst('Exception: ', '');
+                                      });
+                                    }
+                                  },
+                            child: isSubmitting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  )
+                                : const Text('Add Officer', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                           ),
                         ],
                       ),
                     ],
                   ),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                        decoration: BoxDecoration(
-                          color: isActive ? const Color(0xFFE8F5E9) : const Color(0xFFFFEBEE),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          isActive ? 'Active' : 'Inactive',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: isActive ? opForestGreen : opHighRed,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        icon: const Icon(Icons.edit_note_rounded, color: opForestGreen, size: 20),
-                        tooltip: 'Configure Category Permissions',
-                        onPressed: () {
-                          setState(() {
-                            _selectOfficerForCategoryEdit(officer['id']?.toString());
-                            _userMgmtSubTab = 2; // Jump to Category Permissions tab
-                          });
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Divider(height: 1, color: opBorder.withValues(alpha: 0.6)),
-              const SizedBox(height: 8),
-
-              // Category Permissions Chips
-              Text(
-                'Permitted Complaint Categories:',
-                style: AppTextStyles.caption.copyWith(fontWeight: FontWeight.w700, fontSize: 10.5, color: opSlateText),
-              ),
-              const SizedBox(height: 6),
-              if (categories.isEmpty)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: opForestGreen.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text(
-                    'All Categories (Unrestricted)',
-                    style: TextStyle(fontSize: 11, color: opForestGreen, fontWeight: FontWeight.w700),
-                  ),
-                )
-              else
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: categories.map((cat) {
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: opSurfaceElevated,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: opBorder),
-                      ),
-                      child: Text(
-                        cat,
-                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: opDarkText),
-                      ),
-                    );
-                  }).toList(),
                 ),
-            ],
-          ),
+              ),
+            );
+          },
         );
       },
     );

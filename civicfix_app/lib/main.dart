@@ -9,6 +9,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'report_flow.dart';
 import 'more_screens.dart';
 import 'api_service.dart';
+import 'screens/smart_route_screen.dart';
 import 'officer_portal_screens.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_animations.dart';
@@ -24,6 +25,7 @@ import 'widgets/civic_rain_painter.dart';
 import 'widgets/operational_portal_ui.dart';
 import 'widgets/citizen_dashboard_mascot.dart';
 import 'civic_hero_welcome_screen.dart';
+import 'core/services/notification_sound_service.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -33,6 +35,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+  await NotificationSoundService.initialize();
   runApp(const CivicFixApp());
 }
 
@@ -3338,6 +3341,8 @@ class _HomeScreenState extends State<HomeScreen>
     });
   }
 
+  StreamSubscription<RemoteMessage>? _foregroundNotifSub;
+
   @override
   void initState() {
     super.initState();
@@ -3345,10 +3350,50 @@ class _HomeScreenState extends State<HomeScreen>
       vsync: this,
       duration: const Duration(seconds: 60),
     )..repeat();
+
+    _foregroundNotifSub = NotificationSoundService.onForegroundNotification.listen((message) {
+      if (!mounted) return;
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final title = message.notification?.title ?? 'CivicFix AI Update';
+      final body = message.notification?.body ?? 'New notification received.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFF1B7A3E),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          content: Row(
+            children: [
+              const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13)),
+                    const SizedBox(height: 2),
+                    Text(body, style: const TextStyle(color: Colors.white70, fontSize: 11.5), maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          action: SnackBarAction(
+            label: 'VIEW',
+            textColor: const Color(0xFFFACC15),
+            onPressed: () {
+              Navigator.of(context).push(slideFadeRoute(const NotificationsScreen()));
+            },
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    });
   }
 
   @override
   void dispose() {
+    _foregroundNotifSub?.cancel();
     _leafAmbientController.dispose();
     super.dispose();
   }
@@ -4214,12 +4259,14 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                               context,
                             ).push(slideFadeRoute(const MyComplaintsScreen())),
                           ),
-                          const _QuickAction(
+                          _QuickAction(
                             icon: Icons.alt_route_rounded,
                             label: 'Smart Route',
-                            iconColor: Color(0xFF8E8E93),
-                            containerColor: Color(0xFFF2F2F7),
-                            comingSoon: true,
+                            iconColor: const Color(0xFF0D9488),
+                            containerColor: const Color(0xFFE6FFFA),
+                            onTap: () => Navigator.of(
+                              context,
+                            ).push(slideFadeRoute(const SmartRouteScreen())),
                           ),
                           _QuickAction(
                             icon: Icons.emoji_events_rounded,
@@ -4614,7 +4661,7 @@ class _QuickAction extends StatefulWidget {
   final Color iconColor;
   final Color containerColor;
   final VoidCallback? onTap;
-  final bool comingSoon;
+  final bool comingSoon = false;
 
   const _QuickAction({
     required this.icon,
@@ -4622,7 +4669,6 @@ class _QuickAction extends StatefulWidget {
     this.iconColor = AppColors.primary,
     this.containerColor = AppColors.primaryLight,
     this.onTap,
-    this.comingSoon = false,
   });
 
   @override

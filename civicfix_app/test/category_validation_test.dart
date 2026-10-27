@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:civicfix_app/report_flow.dart';
@@ -923,6 +924,84 @@ void main() {
       expect(result.isNeedsReview, isTrue);
       expect(result.validationStatus, equals('NEEDS_REVIEW'));
       expect(result.detectedCategoryTitle, equals('Pothole / Road Damage'));
+    });
+
+    // ------------------------------------------------------------
+    // 30. Non-pothole categories (Garbage / Waste) must NEVER assign or emit roadDamageScore
+    // ------------------------------------------------------------
+    test('30. Garbage category with server road_damage_score ignores roadDamageScore', () async {
+      CategoryValidator.categoryValidatorOverride = ({
+        required XFile imageFile,
+        required String selectedCategory,
+      }) async {
+        return {
+          'matched': true,
+          'detected_category': 'Garbage / Waste',
+          'confidence': 0.72,
+          'validation_status': 'MATCH',
+          'can_submit': true,
+          'severity': 'Medium',
+          'road_damage_score': 72,
+          'reason': 'Visible garbage pile.',
+        };
+      };
+
+      final result = await CategoryValidator.validate(
+        selectedCategory: garbageCategory,
+        imageFile: dummyFile,
+      );
+
+      expect(result.isValid, isTrue);
+      expect(result.detectedCategoryTitle, equals('Garbage / Waste'));
+      expect(result.confidence, equals(0.72));
+      expect(result.roadDamageScore, isNull,
+          reason: 'Non-pothole categories must never set roadDamageScore');
+    });
+
+    // ------------------------------------------------------------
+    // 31. ReviewStepScreen widget test: Road Damage row never displayed for Garbage
+    // ------------------------------------------------------------
+    testWidgets('31. ReviewStepScreen never renders Road Damage for Garbage category', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: createReviewStepScreenForTesting(
+            imageFile: dummyFile,
+            category: garbageCategory,
+            confidence: 0.72,
+            severity: 'Medium',
+            roadDamageScore: 72, // Even if draft has a score, UI must suppress it for non-potholes
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Category'), findsOneWidget);
+      expect(find.text('Garbage / Waste'), findsWidgets);
+      expect(find.text('Road Damage'), findsNothing);
+      expect(find.text('72 / 100'), findsNothing);
+    });
+
+    // ------------------------------------------------------------
+    // 32. ReviewStepScreen widget test: Road Damage row DOES render for Pothole
+    // ------------------------------------------------------------
+    testWidgets('32. ReviewStepScreen renders Road Damage for Pothole category', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: createReviewStepScreenForTesting(
+            imageFile: dummyFile,
+            category: potholeCategory,
+            confidence: 0.88,
+            severity: 'High',
+            roadDamageScore: 88,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Category'), findsOneWidget);
+      expect(find.text('Pothole / Road Damage'), findsWidgets);
+      expect(find.text('Road Damage'), findsOneWidget);
+      expect(find.text('88 / 100'), findsOneWidget);
     });
   });
 }

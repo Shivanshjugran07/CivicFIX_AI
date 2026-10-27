@@ -14,6 +14,7 @@ import 'core/theme/app_icons.dart';
 import 'core/services/permission_service.dart';
 import 'ml_verification_screen.dart';
 import 'widgets/civic_category_mascot.dart';
+import 'screens/civic_repair_experience_screen.dart';
 
 const kPrimaryGreen = Color(0xFF1B7A3E);
 const kBackground = Color(0xFFEFF7EE);
@@ -2950,8 +2951,10 @@ class CategoryValidator {
     final bool canSubmit =
         validationResult['can_submit'] as bool? ??
         (isLegacySubthresholdMatch || validationMatched);
-    final int? serverDamageScore =
-        (validationResult['road_damage_score'] as num?)?.toInt();
+    final bool isPotholeCategory = selectedCategory.id == 'pothole';
+    final int? serverDamageScore = isPotholeCategory
+        ? (validationResult['road_damage_score'] as num?)?.toInt()
+        : null;
     final String? serverSeverity =
         validationResult['severity'] as String?;
 
@@ -3390,7 +3393,9 @@ class _AIProcessingStepScreenState extends State<_AIProcessingStepScreen>
     final isNeedsReview = validation?.validationStatus == 'NEEDS_REVIEW';
     final hasSeverity = validation?.severity != null && !isNeedsReview;
     final hasConfidence = validation?.confidence != null && !isNeedsReview;
-    final hasRoadDamage = validation?.roadDamageScore != null && !isNeedsReview;
+    final hasRoadDamage = widget.category.id == 'pothole' &&
+        validation?.roadDamageScore != null &&
+        !isNeedsReview;
     final accentThemeColor = isNeedsReview
         ? const Color(0xFFD97706)
         : (isDark ? AppDarkColors.success : kPrimaryGreen);
@@ -4531,7 +4536,8 @@ class _ReviewStepScreenState extends State<_ReviewStepScreen> {
 
     final hasSeverity = widget.draft.severity != null;
     final hasConfidence = widget.draft.confidence != null;
-    final hasRoadDamage = widget.draft.roadDamageScore != null;
+    final hasRoadDamage = widget.draft.category.id == 'pothole' &&
+        widget.draft.roadDamageScore != null;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -6072,6 +6078,30 @@ class _TimelineScreenState extends State<TimelineScreen> {
         complaint.assignedOfficerName!.trim().isNotEmpty;
     final bool hasDept = complaint.assignedDepartmentName != null &&
         complaint.assignedDepartmentName!.trim().isNotEmpty;
+    final String statusNorm = complaint.status.toLowerCase().trim();
+    final bool isResolved = statusNorm == 'resolved' || statusNorm == 'completed' || statusNorm == 'closed';
+    final bool isRejected = statusNorm == 'rejected' || statusNorm == 'dismissed';
+
+    String badgeLabel;
+    Color badgeBg;
+    Color badgeText;
+    if (isAssigned) {
+      badgeLabel = 'Assigned';
+      badgeBg = isDark ? const Color(0xFF1B382B) : const Color(0xFFE8F5E9);
+      badgeText = isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+    } else if (isResolved) {
+      badgeLabel = 'Resolved';
+      badgeBg = isDark ? const Color(0xFF1B382B) : const Color(0xFFE8F5E9);
+      badgeText = isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+    } else if (isRejected) {
+      badgeLabel = 'Review Closed';
+      badgeBg = isDark ? const Color(0xFF2A2D34) : const Color(0xFFECEFF1);
+      badgeText = isDark ? const Color(0xFFB0BEC5) : const Color(0xFF546E7A);
+    } else {
+      badgeLabel = 'Awaiting Officer';
+      badgeBg = isDark ? const Color(0xFF2D241E) : const Color(0xFFFFF3E0);
+      badgeText = isDark ? const Color(0xFFFFB74D) : const Color(0xFFE65100);
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -6140,19 +6170,15 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: isAssigned
-                            ? (isDark ? const Color(0xFF1B382B) : const Color(0xFFE8F5E9))
-                            : (isDark ? const Color(0xFF2D241E) : const Color(0xFFFFF3E0)),
+                        color: badgeBg,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        isAssigned ? 'Assigned' : 'Awaiting Officer',
+                        badgeLabel,
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: isAssigned
-                              ? (isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32))
-                              : (isDark ? const Color(0xFFFFB74D) : const Color(0xFFE65100)),
+                          color: badgeText,
                         ),
                       ),
                     ),
@@ -6247,26 +6273,99 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     ),
                   ),
                 ] else ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF221F17) : const Color(0xFFFFFBEB),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF5A481B) : const Color(0xFFFDE68A),
-                        width: 1,
+                  if (isResolved) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF1B382B).withValues(alpha: 0.5) : const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF2E7D32) : const Color(0xFFA5D6A7),
+                          width: 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Field resolution verified and completed.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? const Color(0xFF81C784) : const Color(0xFF1B5E20),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            hasDept
+                                ? 'Handled by ${complaint.assignedDepartmentName}. All restoration targets verified.'
+                                : 'Restoration completed and verified by Municipal Field Operations.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? const Color(0xFFC8E6C9) : const Color(0xFF2E7D32),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Your complaint is awaiting officer assignment.',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+                  ] else if (isRejected) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF2A2D34).withValues(alpha: 0.5) : const Color(0xFFECEFF1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF546E7A) : const Color(0xFFCFD8DC),
+                          width: 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Complaint reviewed and closed.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? const Color(0xFFECEFF1) : const Color(0xFF37474F),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Evaluated by the Municipal Review Board. No active field dispatch required at this location.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? const Color(0xFFB0BEC5) : const Color(0xFF546E7A),
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF221F17) : const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark ? const Color(0xFF5A481B) : const Color(0xFFFDE68A),
+                          width: 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Your complaint is awaiting officer assignment.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -6283,6 +6382,37 @@ class _TimelineScreenState extends State<TimelineScreen> {
                       ],
                     ),
                   ),
+                ],
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(color: brandPrimary.withValues(alpha: 0.5)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                    icon: Icon(Icons.fullscreen_rounded, size: 18, color: brandPrimary),
+                    label: Text(
+                      'Full-Screen Cinematic 3D Repair Experience',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: brandPrimary,
+                      ),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        slideFadeRoute(
+                          CivicRepairExperienceScreen(
+                            complaintId: complaint.id,
+                            initialComplaint: complaint,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
                 ],
               ],
             ),

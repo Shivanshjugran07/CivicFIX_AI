@@ -42,7 +42,7 @@ void main() {
       expect(find.text('Nearby Issues'), findsOneWidget);
       expect(find.text('My Complaints'), findsOneWidget);
       expect(find.text('Smart Route'), findsOneWidget);
-      expect(find.text('Soon'), findsOneWidget);
+      expect(find.text('Soon'), findsNothing);
       expect(find.text('Rewards'), findsOneWidget);
       expect(find.text('Profile'), findsWidgets); // Quick action + Bottom Nav
 

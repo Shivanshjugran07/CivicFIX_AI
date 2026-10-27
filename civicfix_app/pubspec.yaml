@@ -51,8 +51,10 @@ flutter:
     - assets/images/civic_hero_welcome.png
     - assets/images/civic_hero_thumbs_up.png
     - assets/images/civic_hero_idle.png
+    - assets/images/workers/
     - assets/sounds/success.wav
     - assets/sounds/civic_hero_welcome.wav
+    - assets/sounds/stay_interstellar.wav
 
 flutter_launcher_icons:
   android: true

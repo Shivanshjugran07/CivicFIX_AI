@@ -87,7 +87,51 @@ class TestCategoryValidation(unittest.TestCase):
         self.assertTrue(result["matched"])
         self.assertEqual(result["detected_category"], "Pothole / Road Damage")
         self.assertEqual(result["confidence"], 0.92)
+        self.assertEqual(result["road_damage_score"], 92)
         self.assertIn("Verified matching detection", result["reason"])
+
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_garbage_no_road_damage_score(self, mock_validate):
+        """Garbage / Waste match -> matched=True, but road_damage_score MUST be None."""
+        mock_res = MagicMock()
+        mock_res.valid = True
+        mock_res.decision = ValidationDecisionState.VALID
+        mock_res.normalized_selected_category = "Garbage / Waste"
+        mock_res.detected_categories = ["Garbage / Waste"]
+        mock_res.confidence = 0.72
+        mock_res.reason = "Strong visual evidence for 'Garbage / Waste'"
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Garbage / Waste",
+        )
+
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["detected_category"], "Garbage / Waste")
+        self.assertEqual(result["confidence"], 0.72)
+        self.assertIsNone(result["road_damage_score"], "Garbage / Waste must NEVER emit road_damage_score")
+
+    @patch("ai.validation_service.validate_civic_image")
+    def test_local_category_validation_street_light_no_road_damage_score(self, mock_validate):
+        """Street Light match -> matched=True, but road_damage_score MUST be None."""
+        mock_res = MagicMock()
+        mock_res.valid = True
+        mock_res.decision = ValidationDecisionState.VALID
+        mock_res.normalized_selected_category = "Street Light"
+        mock_res.detected_categories = ["Street Light"]
+        mock_res.confidence = 0.85
+        mock_res.reason = "Strong visual evidence for 'Street Light'"
+        mock_validate.return_value = mock_res
+
+        result = validate_category_local(
+            image_bytes=self.sample_image_bytes,
+            selected_category="Street Light",
+        )
+
+        self.assertTrue(result["matched"])
+        self.assertEqual(result["detected_category"], "Street Light")
+        self.assertIsNone(result["road_damage_score"], "Street Light must NEVER emit road_damage_score")
 
     @patch("ai.validation_service.validate_civic_image")
     def test_local_category_validation_mismatch(self, mock_validate):

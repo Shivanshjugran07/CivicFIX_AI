@@ -8,6 +8,7 @@ import math
 import logging
 import base64
 import json
+import threading
 from contextlib import asynccontextmanager
 import asyncio
 import torch
@@ -32,6 +33,24 @@ from pydantic import BaseModel
 from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, Text, create_engine, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from ai.category_mapping import normalize_app_category
+from civic_scoring import (
+    evaluate_route_recommendations,
+    extract_night_safety_insights,
+    extract_route_waterlogging_intelligence,
+    extract_corridor_waterlogging_insights,
+    is_eligible_complaint_status,
+    is_valid_coordinate,
+)
+from weather_service import (
+    fetch_weather_forecast,
+    is_valid_weather_coordinate,
+)
+from city_places_service import (
+    fetch_nearby_city_places,
+    is_valid_place_coordinate,
+    CITY_PLACE_CATEGORIES,
+    CITY_PLACES_DISCLAIMER,
+)
 from ultralytics import YOLO
 from PIL import Image, ImageOps
 import imagehash
@@ -417,6 +436,16 @@ def require_municipality_user(current_user: UserDB = Depends(get_current_user)) 
     """Require a municipality staff member, reviewer, or administrator for mutations."""
     if current_user.role not in {"admin", "municipality", "reviewer"}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Municipality access required")
+    return current_user
+
+
+def require_admin_user(current_user: UserDB = Depends(get_current_user)) -> UserDB:
+    """Require an administrator for administrative mutations."""
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access required to perform this action.",
+        )
     return current_user
 
 
@@ -1095,15 +1124,27 @@ def initialize_firebase_admin():
     return firebase_app
 
 
-def send_push_notification(fcm_token: Optional[str], title: str, body: str):
+def send_push_notification(fcm_token: Optional[str], title: str, body: str, data: Optional[dict] = None):
     """Sends a real push notification to a device via Firebase Cloud
-    Messaging. Silently does nothing if Firebase isn't configured or the
-    user has no token (e.g. hasn't logged in on this device yet)."""
+    Messaging with AndroidConfig for custom sound 'stay_interstellar' and channel
+    'civicfix_custom_alerts_v1'. Silently does nothing if Firebase isn't configured
+    or the user has no token."""
     if not firebase_app or not fcm_token:
         return
     try:
+        android_config = messaging.AndroidConfig(
+            priority="high",
+            notification=messaging.AndroidNotification(
+                channel_id="civicfix_custom_alerts_v1",
+                sound="stay_interstellar",
+                default_sound=False,
+            ),
+        )
+        str_data = {str(k): str(v) for k, v in (data or {}).items()} if data else {}
         message = messaging.Message(
             notification=messaging.Notification(title=title, body=body),
+            android=android_config,
+            data=str_data,
             token=fcm_token,
         )
         messaging.send(message)
@@ -1349,6 +1390,7 @@ class DepartmentOut(BaseModel):
 
 class OfficerCreate(BaseModel):
     name: str
+    email: Optional[str] = None
     phone: Optional[str] = None
     department_id: str
     user_id: Optional[str] = None
@@ -1359,6 +1401,7 @@ class OfficerCreate(BaseModel):
 class OfficerOut(BaseModel):
     id: str
     name: str
+    email: Optional[str] = None
     phone: Optional[str] = None
     department_id: str
     department_name: str
@@ -1483,6 +1526,147 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+# ---------------- Smart Route Schemas ----------------
+class SmartRouteRequest(BaseModel):
+    origin: List[float]  # [latitude, longitude]
+    destination: List[float]  # [latitude, longitude]
+    max_alternatives: Optional[int] = 3
+    waypoints: Optional[List[List[float]]] = None  # Intermediate stops: [[lat, lon], ...]
+    mode: Optional[str] = "driving"  # "driving" | "walking"
+
+
+class RouteStepManeuver(BaseModel):
+    type: str = ""
+    modifier: Optional[str] = None
+    location: List[float] = []
+
+
+class RouteStep(BaseModel):
+    instruction: str = ""
+    name: str = ""
+    distance_meters: float
+    duration_seconds: float
+    maneuver: Optional[Dict[str, Any]] = None
+
+
+class RouteGeometry(BaseModel):
+    type: str = "LineString"
+    coordinates: List[List[float]]  # GeoJSON: [[lon, lat], ...]
+
+
+class RouteCivicScoring(BaseModel):
+    risk_score: float = 0.0
+    risk_level: str = "Low"
+    nearby_complaints_count: int = 0
+    category_breakdown: Dict[str, int] = {}
+    scoring_factors: List[str] = []
+    nearby_complaint_ids: List[str] = []
+    disclaimer: str = ""
+
+
+class RouteWaterloggingIntelligence(BaseModel):
+    waterlogging_complaints_count: int = 0
+    waterlogging_risk_level: str = "None"
+    waterlogging_factors: List[str] = []
+    waterlogging_assessment: str = ""
+    nearby_waterlogging_complaint_ids: List[str] = []
+    weather_context: Dict[str, Any] = {}
+    disclaimer: str = ""
+
+
+class RouteOption(BaseModel):
+    id: str
+    name: str
+    distance_meters: float
+    duration_seconds: float
+    geometry: RouteGeometry
+    steps: List[RouteStep] = []
+    is_fastest: bool = False
+    is_shortest: bool = False
+    is_civic_smart: bool = False
+    civic_score_status: str = "scored"
+    civic_scoring: Optional[RouteCivicScoring] = None
+    recommendation_reason: Optional[str] = None
+    waterlogging_intelligence: Optional[RouteWaterloggingIntelligence] = None
+
+
+class CivicNearbyComplaint(BaseModel):
+    id: str
+    category: str
+    severity: str
+    status: str
+    location: str
+    latitude: float
+    longitude: float
+    road_damage_score: int = 0
+    reported_at: Optional[str] = None
+    distance_to_route_meters: Optional[float] = None
+
+
+class SmartRouteResponse(BaseModel):
+    code: str = "Ok"
+    provider: str = "OSRM (OpenStreetMap)"
+    routes: List[RouteOption]
+    waypoints: List[Dict[str, Any]] = []
+    metadata: Dict[str, Any] = {}
+    nearby_complaints: List[CivicNearbyComplaint] = []
+
+
+class DestinationSearchResult(BaseModel):
+    title: str
+    subtitle: str
+    latitude: float
+    longitude: float
+    distance_meters: Optional[float] = None
+    phone: Optional[str] = None
+    place_type: Optional[str] = None
+
+
+class DestinationSearchResponse(BaseModel):
+    results: List[DestinationSearchResult]
+
+
+class EmergencyPlaceItem(BaseModel):
+    name: str
+    place_type: str  # "hospital" or "police"
+    address: str
+    latitude: float
+    longitude: float
+    distance_meters: Optional[float] = None
+    phone: Optional[str] = None
+    source: str = "Geoapify Places"
+
+
+class NearbyEmergencyPlacesResponse(BaseModel):
+    code: str = "Ok"
+    place_type: str
+    results: List[EmergencyPlaceItem]
+    emergency_helpline: str = "112"
+    disclaimer: str
+
+
+class CityPlaceItem(BaseModel):
+    id: str
+    name: str
+    category: str
+    category_label: str
+    address: str
+    latitude: float
+    longitude: float
+    distance_meters: float
+    phone: Optional[str] = None
+    website: Optional[str] = None
+    opening_hours: Optional[str] = None
+    source: str = "Geoapify Places"
+
+
+class NearbyCityPlacesResponse(BaseModel):
+    code: str = "Ok"
+    category: str
+    results: List[CityPlaceItem]
+    disclaimer: str
 
 
 def to_response(
@@ -2313,8 +2497,670 @@ def validate_road_location(
             f"{distance:.0f} m from "
             f"{road_name or 'nearby road'}."
         ),
-
     }
+
+
+# ---------------- Smart Route Configuration & Helpers ----------------
+OSRM_BASE_ROUTING_URL = os.getenv(
+    "OSRM_ROUTING_URL", "https://router.project-osrm.org"
+).rstrip("/")
+ROUTING_REQUEST_TIMEOUT_SECONDS = int(os.getenv("ROUTING_TIMEOUT_SECONDS", "8"))
+_smart_route_cache: Dict[tuple, tuple[float, dict]] = {}
+_smart_route_cache_lock = threading.Lock()
+_SMART_ROUTE_CACHE_TTL_SECONDS = 300
+
+
+def format_maneuver_instruction(maneuver: Optional[dict], name: str) -> str:
+    """Constructs a clean, human-readable turn instruction from OSRM step maneuver."""
+    if not maneuver:
+        return f"Follow {name}" if name else "Continue on current road"
+    m_type = (maneuver.get("type") or "").strip().lower()
+    modifier = (maneuver.get("modifier") or "").strip().lower()
+    road_label = f"onto {name}" if name else ""
+
+    if m_type == "depart":
+        return f"Head out on {name}" if name else "Depart"
+    elif m_type == "arrive":
+        return "Arrive at destination"
+    elif m_type == "turn":
+        if modifier:
+            return f"Turn {modifier} {road_label}".strip()
+        return f"Turn {road_label}".strip()
+    elif m_type in ("new name", "continue"):
+        if modifier:
+            return f"Continue {modifier} {road_label}".strip()
+        return f"Continue {road_label}".strip()
+    elif m_type == "roundabout":
+        exit_num = maneuver.get("exit")
+        if exit_num:
+            return f"At the roundabout, take exit {exit_num} {road_label}".strip()
+        return f"Enter roundabout {road_label}".strip()
+    elif m_type == "merge":
+        return f"Merge {modifier} {road_label}".strip()
+    elif m_type in ("on ramp", "off ramp", "fork"):
+        return f"Take the ramp {modifier} {road_label}".strip()
+    elif modifier:
+        return f"{m_type.capitalize()} {modifier} {road_label}".strip()
+    return f"{m_type.capitalize()} {road_label}".strip()
+
+
+@app.post("/routes/smart-route", response_model=SmartRouteResponse)
+def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
+    """
+    Calculate real driving routes between origin and destination using OSRM.
+    Returns GeoJSON geometry, distance, duration, turn steps, and comparison tags.
+    Phase 2: Civic Intelligence — evaluates real unresolved complaints from database,
+    calculates deterministic point-to-polyline civic hazard risk scores, and recommends
+    the optimal Civic-Smart route when alternatives exist.
+    """
+    if len(req.origin) != 2 or len(req.destination) != 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Origin and destination must both be [latitude, longitude] pairs.",
+        )
+    origin_lat, origin_lon = req.origin
+    dest_lat, dest_lon = req.destination
+
+    if not (-90.0 <= origin_lat <= 90.0 and -180.0 <= origin_lon <= 180.0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid origin coordinates: [{origin_lat}, {origin_lon}]. Latitude must be in [-90, 90], longitude in [-180, 180].",
+        )
+    if not (-90.0 <= dest_lat <= 90.0 and -180.0 <= dest_lon <= 180.0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid destination coordinates: [{dest_lat}, {dest_lon}]. Latitude must be in [-90, 90], longitude in [-180, 180].",
+        )
+
+    travel_mode = (req.mode or "driving").strip().lower()
+    if travel_mode not in ("driving", "walking"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid travel mode '{req.mode}'. Supported modes are 'driving' and 'walking'.",
+        )
+
+    waypoints = req.waypoints or []
+    if len(waypoints) > 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A maximum of 10 intermediate waypoints is supported.",
+        )
+    for wp_idx, wp in enumerate(waypoints):
+        if not isinstance(wp, (list, tuple)) or len(wp) != 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Waypoint {wp_idx + 1} must be a [latitude, longitude] pair.",
+            )
+        try:
+            wp_lat, wp_lon = float(wp[0]), float(wp[1])
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid waypoint {wp_idx + 1} coordinates: {wp}.",
+            )
+        if not (-90.0 <= wp_lat <= 90.0 and -180.0 <= wp_lon <= 180.0):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid waypoint {wp_idx + 1} coordinates: [{wp_lat}, {wp_lon}]. Latitude must be in [-90, 90], longitude in [-180, 180].",
+            )
+
+    max_alt = max(0, min(req.max_alternatives or 3, 3))
+    waypoints_tuple = tuple((round(float(w[0]), 5), round(float(w[1]), 5)) for w in waypoints)
+
+    # Check in-memory cache
+    cache_key = (
+        round(origin_lat, 5),
+        round(origin_lon, 5),
+        round(dest_lat, 5),
+        round(dest_lon, 5),
+        max_alt,
+        waypoints_tuple,
+        travel_mode,
+    )
+    now = time.time()
+    with _smart_route_cache_lock:
+        if cache_key in _smart_route_cache:
+            ts, cached_resp = _smart_route_cache[cache_key]
+            if now - ts < _SMART_ROUTE_CACHE_TTL_SECONDS:
+                resp_copy = dict(cached_resp)
+                resp_copy["metadata"] = dict(resp_copy.get("metadata", {}))
+                resp_copy["metadata"]["cached"] = True
+                return resp_copy
+
+    # Multi-point routing coordinate path (origin -> waypoints... -> destination)
+    coord_parts = [f"{origin_lon},{origin_lat}"]
+    for wp in waypoints:
+        coord_parts.append(f"{wp[1]},{wp[0]}")
+    coord_parts.append(f"{dest_lon},{dest_lat}")
+    coords_path = ";".join(coord_parts)
+
+    osrm_profile = "foot" if travel_mode == "walking" else "driving"
+    has_waypoints = len(waypoints) > 0
+    # OSRM only supports alternatives for 2-point routing
+    alt_param = "false" if has_waypoints else ("true" if max_alt >= 2 else "false")
+    osrm_url = (
+        f"{OSRM_BASE_ROUTING_URL}/route/v1/{osrm_profile}/"
+        f"{coords_path}"
+    )
+    params = {
+        "overview": "full",
+        "geometries": "geojson",
+        "steps": "true",
+        "alternatives": alt_param,
+    }
+    headers = {"User-Agent": "CivicFix/1.0 (civic-route-service)"}
+
+    try:
+        upstream_resp = requests.get(
+            osrm_url,
+            params=params,
+            headers=headers,
+            timeout=ROUTING_REQUEST_TIMEOUT_SECONDS,
+        )
+    except requests.Timeout:
+        logger.warning("OSRM route request timed out after %ds", ROUTING_REQUEST_TIMEOUT_SECONDS)
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Upstream routing provider timed out. Please try again.",
+        )
+    except requests.RequestException as exc:
+        logger.warning("OSRM route request failed: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Upstream routing service unavailable.",
+        )
+
+    if upstream_resp.status_code == 429:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Routing service is currently busy. Please retry shortly.",
+        )
+
+    try:
+        data = upstream_resp.json()
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Malformed response received from routing provider.",
+        )
+
+    code = data.get("code")
+    if code == "NoRoute":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No drivable route found between the specified origin and destination.",
+        )
+    if upstream_resp.status_code != 200 or code != "Ok":
+        err_msg = data.get("message", "Failed to calculate route")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Routing provider error: {err_msg}",
+        )
+
+    raw_routes = data.get("routes") or []
+    if not raw_routes:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No driving routes returned by the routing engine.",
+        )
+
+    durations = [r.get("duration", float("inf")) for r in raw_routes]
+    distances = [r.get("distance", float("inf")) for r in raw_routes]
+    min_duration = min(durations) if durations else 0
+    min_distance = min(distances) if distances else 0
+
+    parsed_routes = []
+    for idx, r in enumerate(raw_routes):
+        r_dist = float(r.get("distance", 0.0))
+        r_dur = float(r.get("duration", 0.0))
+        is_fastest = (r_dur == min_duration) and (len(raw_routes) > 1 or True)
+        is_shortest = (r_dist == min_distance) and (len(raw_routes) > 1 or True)
+
+        if has_waypoints:
+            stop_count = len(waypoints)
+            stop_str = f" ({stop_count} stop{'s' if stop_count > 1 else ''})"
+            if travel_mode == "walking":
+                name = f"Walking Multi-Stop Route{stop_str}"
+            else:
+                name = f"Multi-Stop Route{stop_str}"
+        elif travel_mode == "walking":
+            name = "Walking Route" if len(raw_routes) == 1 else f"Walking Route {idx + 1}"
+        elif len(raw_routes) == 1:
+            name = "Standard Route"
+        elif is_fastest and is_shortest:
+            name = "Fastest & Shortest Route"
+        elif is_fastest:
+            name = "Fastest Route"
+        elif is_shortest:
+            name = "Shortest Route"
+        else:
+            name = f"Alternative Route {idx}"
+
+        coords = r.get("geometry", {}).get("coordinates", [])
+        geometry = {"type": "LineString", "coordinates": coords}
+
+        steps = []
+        legs = r.get("legs", [])
+        for leg in legs:
+            for s in leg.get("steps", []):
+                s_name = s.get("name", "")
+                s_dist = float(s.get("distance", 0.0))
+                s_dur = float(s.get("duration", 0.0))
+                s_maneuver = s.get("maneuver")
+                s_instr = format_maneuver_instruction(s_maneuver, s_name)
+                steps.append(
+                    {
+                        "instruction": s_instr,
+                        "name": s_name,
+                        "distance_meters": round(s_dist, 1),
+                        "duration_seconds": round(s_dur, 1),
+                        "maneuver": s_maneuver,
+                    }
+                )
+
+        parsed_routes.append(
+            {
+                "id": f"route_{idx}",
+                "name": name,
+                "distance_meters": round(r_dist, 1),
+                "duration_seconds": round(r_dur, 1),
+                "geometry": geometry,
+                "steps": steps,
+                "is_fastest": is_fastest,
+                "is_shortest": is_shortest,
+                "is_civic_smart": False,
+                "civic_score_status": "scored",
+            }
+        )
+
+    # Retrieve eligible unresolved complaints from database
+    complaints_query = (
+        db.query(ComplaintDB)
+        .filter(ComplaintDB.status.notin_(["Resolved", "Rejected"]))
+        .all()
+    )
+
+    eligible_complaints = []
+    for c in complaints_query:
+        if not is_eligible_complaint_status(c.status):
+            continue
+        if not is_valid_coordinate(c.latitude, c.longitude):
+            continue
+        eligible_complaints.append(
+            {
+                "id": str(c.id),
+                "category": c.category,
+                "severity": c.severity or "Medium",
+                "status": c.status,
+                "location": c.location or "",
+                "latitude": float(c.latitude),
+                "longitude": float(c.longitude),
+                "road_damage_score": int(c.road_damage_score or 0),
+                "reported_at": c.reported_at.isoformat() if c.reported_at else None,
+            }
+        )
+
+    # Deterministic civic risk scoring and recommendation evaluation
+    scored_routes, nearby_complaints, civic_summary = evaluate_route_recommendations(
+        parsed_routes, eligible_complaints
+    )
+
+    # Phase 4: Weather intelligence (cached, safe fallback)
+    weather_payload = fetch_weather_forecast(origin_lat, origin_lon)
+    weather_context: Dict[str, Any] = {}
+    if weather_payload.get("is_available") and weather_payload.get("current"):
+        cur = weather_payload["current"]
+        summ = weather_payload.get("summary") or {}
+        weather_context = {
+            "temperature_c": cur.get("temperature_c"),
+            "condition": cur.get("condition"),
+            "icon": cur.get("icon"),
+            "precipitation_mm": cur.get("precipitation_mm", 0.0),
+            "rain_mm": cur.get("rain_mm", 0.0),
+            "is_raining": cur.get("is_raining", False),
+            "rain_probability_pct": summ.get("max_rain_probability_pct", 0),
+            "is_stale": weather_payload.get("is_stale", False),
+            "provider": "Open-Meteo",
+        }
+
+    # Phase 4: Evaluate route-wise waterlogging intelligence
+    for r in scored_routes:
+        coords = r.get("geometry", {}).get("coordinates", [])
+        r["waterlogging_intelligence"] = extract_route_waterlogging_intelligence(
+            coords, eligible_complaints, weather_context
+        )
+
+    corridor_waterlogging = extract_corridor_waterlogging_insights(
+        scored_routes, eligible_complaints, weather_context
+    )
+
+    response_payload = {
+        "code": "Ok",
+        "provider": "OSRM (OpenStreetMap)",
+        "routes": scored_routes,
+        "waypoints": data.get("waypoints", []),
+        "metadata": {
+            "origin": [origin_lat, origin_lon],
+            "destination": [dest_lat, dest_lon],
+            "travel_mode": travel_mode,
+            "waypoints": waypoints,
+            "waypoints_count": len(waypoints),
+            "routes_count": len(scored_routes),
+            "cached": False,
+            "traffic_mode": "pedestrian_network" if travel_mode == "walking" else "static_road_network",
+            "civic_scoring": "phase_2_active",
+            "eligible_complaints_analyzed": len(eligible_complaints),
+            "civic_summary": civic_summary,
+            "night_safety": extract_night_safety_insights(scored_routes),
+            "weather": weather_payload,
+            "waterlogging": corridor_waterlogging,
+        },
+        "nearby_complaints": nearby_complaints,
+    }
+
+    with _smart_route_cache_lock:
+        if len(_smart_route_cache) > 500:
+            _smart_route_cache.clear()
+        _smart_route_cache[cache_key] = (now, response_payload)
+
+    return response_payload
+
+
+@app.get("/routes/search-destinations", response_model=DestinationSearchResponse)
+def search_destinations(
+    q: str,
+    proximity_lat: Optional[float] = None,
+    proximity_lon: Optional[float] = None,
+    limit: int = 5,
+):
+    """
+    Search for destinations by name or address using Geoapify Geocoding.
+    Applies spatial proximity bias if origin GPS is provided.
+    Never exposes provider API keys to Flutter client.
+    """
+    query_text = (q or "").strip()
+    if len(query_text) < 2:
+        return {"results": []}
+
+    api_key = os.getenv("GEOAPIFY_API_KEY")
+    results = []
+
+    if api_key:
+        geoapify_url = "https://api.geoapify.com/v1/geocode/search"
+        params = {
+            "text": query_text,
+            "apiKey": api_key,
+            "limit": min(max(1, limit), 10),
+        }
+        if proximity_lat is not None and proximity_lon is not None:
+            params["bias"] = f"proximity:{proximity_lon},{proximity_lat}"
+
+        try:
+            resp = requests.get(geoapify_url, params=params, timeout=5)
+            if resp.status_code == 200:
+                data = resp.json()
+                for feat in data.get("features", []):
+                    props = feat.get("properties", {})
+                    lat = props.get("lat")
+                    lon = props.get("lon")
+                    if lat is not None and lon is not None:
+                        title = props.get("name") or props.get("street") or props.get("formatted", "").split(",")[0]
+                        subtitle = props.get("formatted", "")
+                        dist = None
+                        if proximity_lat is not None and proximity_lon is not None:
+                            dist = round(haversine_distance_meters(proximity_lat, proximity_lon, lat, lon), 1)
+                        results.append(
+                            {
+                                "title": title,
+                                "subtitle": subtitle,
+                                "latitude": float(lat),
+                                "longitude": float(lon),
+                                "distance_meters": dist,
+                            }
+                        )
+        except Exception as exc:
+            logger.warning("Geoapify destination search exception: %s", exc)
+
+    return {"results": results}
+
+
+# ---------------- Phase 3: Emergency Mode & Nearby Places ----------------
+EMERGENCY_PLACES_DISCLAIMER = (
+    "Emergency facility locations and contact details are provided for informational "
+    "navigation assistance. CivicFix does not verify live bed, doctor, ambulance, or "
+    "response availability. In critical situations, immediately dial 112."
+)
+
+
+@app.get("/routes/nearby-emergency-places", response_model=NearbyEmergencyPlacesResponse)
+def get_nearby_emergency_places(
+    lat: float,
+    lon: float,
+    place_type: str = "hospital",
+    radius_meters: int = 8000,
+    limit: int = 10,
+):
+    """
+    Search for verified nearby emergency facilities (hospitals or police stations)
+    using Geoapify Places API v2 with graceful fallback to OpenStreetMap Nominatim.
+    Never exposes provider API keys to mobile clients.
+    Does NOT fabricate emergency facilities, beds, doctors, or phone numbers.
+    """
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid coordinates: [{lat}, {lon}]. Latitude must be in [-90, 90], longitude in [-180, 180].",
+        )
+
+    norm_type = (place_type or "").strip().lower()
+    if norm_type not in ("hospital", "police"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid place_type: '{place_type}'. Must be either 'hospital' or 'police'.",
+        )
+
+    clamped_radius = max(500, min(radius_meters, 25000))
+    clamped_limit = max(1, min(limit, 20))
+
+    api_key = os.getenv("GEOAPIFY_API_KEY")
+    places = []
+
+    if api_key:
+        geoapify_category = "healthcare.hospital" if norm_type == "hospital" else "service.police"
+        geoapify_url = "https://api.geoapify.com/v2/places"
+        params = {
+            "categories": geoapify_category,
+            "filter": f"circle:{lon},{lat},{clamped_radius}",
+            "bias": f"proximity:{lon},{lat}",
+            "limit": clamped_limit,
+            "apiKey": api_key,
+        }
+        try:
+            resp = requests.get(
+                geoapify_url,
+                params=params,
+                timeout=GEOAPIFY_TIMEOUT_SECONDS,
+                headers={"User-Agent": "CivicFix/1.0 (civic-emergency-service)"},
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                for feat in data.get("features", []):
+                    props = feat.get("properties", {})
+                    p_name = props.get("name") or props.get("address_line1")
+                    if not p_name:
+                        p_name = "Hospital" if norm_type == "hospital" else "Police Station"
+
+                    p_lat = props.get("lat")
+                    p_lon = props.get("lon")
+                    if p_lat is None or p_lon is None:
+                        geom = feat.get("geometry", {})
+                        c_coords = geom.get("coordinates")
+                        if c_coords and len(c_coords) >= 2:
+                            p_lon, p_lat = c_coords[0], c_coords[1]
+
+                    if p_lat is None or p_lon is None:
+                        continue
+
+                    try:
+                        p_lat_f = float(p_lat)
+                        p_lon_f = float(p_lon)
+                    except (ValueError, TypeError):
+                        continue
+
+                    p_dist = props.get("distance")
+                    if p_dist is None:
+                        p_dist = haversine_distance_meters(lat, lon, p_lat_f, p_lon_f)
+                    p_dist_f = round(float(p_dist), 1)
+
+                    p_address = props.get("formatted") or f"{props.get('address_line1', '')}, {props.get('city', '')}".strip(", ")
+                    if not p_address:
+                        p_address = f"Near {round(p_lat_f, 4)}, {round(p_lon_f, 4)}"
+
+                    # Phone number only when provided by trustworthy source
+                    contact_dict = props.get("contact") or {}
+                    p_phone = contact_dict.get("phone") or props.get("phone") or None
+                    if p_phone:
+                        p_phone = str(p_phone).strip()
+                        if not p_phone:
+                            p_phone = None
+
+                    places.append({
+                        "name": p_name.strip(),
+                        "place_type": norm_type,
+                        "address": p_address.strip(),
+                        "latitude": p_lat_f,
+                        "longitude": p_lon_f,
+                        "distance_meters": p_dist_f,
+                        "phone": p_phone,
+                        "source": "Geoapify Places",
+                    })
+        except Exception as exc:
+            logger.warning("Geoapify emergency places search exception: %s", exc)
+
+    # Fallback to OSM Nominatim if Geoapify is unavailable or returned 0 results
+    if not places:
+        try:
+            osm_query = "hospital" if norm_type == "hospital" else "police"
+            deg_offset = clamped_radius / 111000.0
+            viewbox = f"{lon - deg_offset},{lat + deg_offset},{lon + deg_offset},{lat - deg_offset}"
+            osm_url = "https://nominatim.openstreetmap.org/search"
+            osm_params = {
+                "q": osm_query,
+                "format": "json",
+                "limit": clamped_limit,
+                "viewbox": viewbox,
+                "bounded": 1,
+            }
+            osm_headers = {"User-Agent": "CivicFix/1.0 (civic-emergency-service)"}
+            resp = requests.get(osm_url, params=osm_params, headers=osm_headers, timeout=5)
+            if resp.status_code == 200:
+                osm_data = resp.json()
+                if isinstance(osm_data, list):
+                    for item in osm_data:
+                        if not isinstance(item, dict):
+                            continue
+                        item_lat = float(item.get("lat", 0.0))
+                        item_lon = float(item.get("lon", 0.0))
+                        if not is_valid_coordinate(item_lat, item_lon):
+                            continue
+                        display_name = item.get("display_name", "")
+                        name = display_name.split(",")[0].strip() or ("Hospital" if norm_type == "hospital" else "Police Station")
+                        dist = round(haversine_distance_meters(lat, lon, item_lat, item_lon), 1)
+
+                        places.append({
+                            "name": name,
+                            "place_type": norm_type,
+                            "address": display_name.strip(),
+                            "latitude": item_lat,
+                            "longitude": item_lon,
+                            "distance_meters": dist,
+                            "phone": None,  # Nominatim basic search does not guarantee trustworthy phone tags
+                            "source": "OpenStreetMap",
+                        })
+        except Exception as exc:
+            logger.warning("OSM emergency places fallback exception: %s", exc)
+
+    places.sort(key=lambda x: x.get("distance_meters") or float("inf"))
+
+    return {
+        "code": "Ok",
+        "place_type": norm_type,
+        "results": places[:clamped_limit],
+        "emergency_helpline": "112",
+        "disclaimer": EMERGENCY_PLACES_DISCLAIMER,
+    }
+
+
+# ---------------- Phase 4: Weather Intelligence API ----------------
+@app.get("/routes/weather")
+def get_route_weather(
+    lat: float,
+    lon: float,
+    location_name: Optional[str] = None,
+    force_refresh: bool = False,
+):
+    """
+    Phase 4: Weather & Waterlogging Intelligence.
+    Retrieves current weather conditions, rain measurements, and short-term forecast
+    for the specified GPS coordinates using Open-Meteo API (CC BY 4.0 open access).
+    Validates coordinates, caches results (15-min TTL), and returns structured fallbacks
+    without raising unhandled errors if upstream is down.
+    """
+    if not is_valid_coordinate(lat, lon):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid coordinates: [{lat}, {lon}]. Latitude must be in [-90, 90], longitude in [-180, 180].",
+        )
+    return fetch_weather_forecast(
+        lat=lat,
+        lon=lon,
+        location_name=location_name,
+        force_refresh=force_refresh,
+    )
+
+
+# ---------------- Phase 5: City Assist & Essential Places API ----------------
+@app.get("/routes/nearby-city-places", response_model=NearbyCityPlacesResponse)
+def get_nearby_city_places(
+    lat: float,
+    lon: float,
+    category: str,
+    radius_meters: int = 5000,
+    limit: int = 10,
+    query: Optional[str] = None,
+):
+    """
+    Phase 5: City Assist & Essential Places
+    Discovers provider-backed essential services, food discovery, and exploration destinations.
+    Categories:
+      - Essential Stops: fuel, ev_charging, pharmacy, atm, toilet, parking
+      - Hungry Mode: restaurant, cafe
+      - Walk & Explore: park, attraction
+    """
+    if not is_valid_place_coordinate(lat, lon):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid coordinates: [{lat}, {lon}]. Latitude must be in [-90, 90], longitude in [-180, 180].",
+        )
+    norm_cat = (category or "").strip().lower()
+    if norm_cat not in CITY_PLACE_CATEGORIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid category '{category}'. Supported categories: {list(CITY_PLACE_CATEGORIES.keys())}",
+        )
+
+    res = fetch_nearby_city_places(
+        lat=lat,
+        lon=lon,
+        category=norm_cat,
+        radius_meters=radius_meters,
+        limit=limit,
+        query=query,
+    )
+    return res
+
+
+
 
 @app.post("/complaints/check-duplicate")
 async def check_complaint_duplicate(
@@ -2703,6 +3549,17 @@ async def check_and_create_complaint(
             raise RuntimeError("Failed to create review ticket for pending complaint.")
         db.commit()
         db.refresh(new_complaint)
+
+        if new_complaint.reporter_user_id:
+            try:
+                create_notification(
+                    db,
+                    user_id=new_complaint.reporter_user_id,
+                    complaint_id=new_complaint.id,
+                    message=f"Your complaint #{new_complaint.id} ({new_complaint.category}) has been submitted successfully.",
+                )
+            except Exception as notif_err:
+                logger.warning("Failed to create submission notification: %s", notif_err)
     except Exception as exc:
         db.rollback()
         logger.exception(
@@ -2848,6 +3705,7 @@ def list_officers(db: Session = Depends(get_db), _: UserDB = Depends(require_mun
         result.append(OfficerOut(
             id=o.id,
             name=o.name,
+            email=linked_user.email if linked_user else None,
             phone=o.phone,
             department_id=o.department_id,
             department_name=dept.name if dept else "Unknown",
@@ -2859,23 +3717,101 @@ def list_officers(db: Session = Depends(get_db), _: UserDB = Depends(require_mun
     return result
 
 
-@app.post("/admin/officers", response_model=OfficerOut)
+@app.post("/admin/officers", response_model=OfficerOut, status_code=status.HTTP_201_CREATED)
 def create_officer(
     payload: OfficerCreate,
     db: Session = Depends(get_db),
-    current_user: UserDB = Depends(require_municipality_user),
+    current_user: UserDB = Depends(require_admin_user),
 ):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Officer full name is required.",
+        )
+
     dept = db.query(DepartmentDB).filter(DepartmentDB.id == payload.department_id).first()
     if not dept:
-        raise HTTPException(status_code=404, detail="Department not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Department not found.",
+        )
 
-    assigned_cats_json = json.dumps(payload.assigned_categories) if payload.assigned_categories else None
+    email = (payload.email or "").strip().lower()
+    user_id = payload.user_id
+    linked_user = None
+
+    if email:
+        email_pattern = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+        if not re.match(email_pattern, email):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A valid email address is required.",
+            )
+
+        existing_user = db.query(UserDB).filter(UserDB.email == email).first()
+        if existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="An account with this email is already registered.",
+            )
+
+        temp_secret = secrets.token_urlsafe(24)
+        linked_user = UserDB(
+            id=str(uuid.uuid4()),
+            name=name,
+            email=email,
+            hashed_password=hash_password(temp_secret),
+            role="municipality",
+            department_id=dept.id,
+            is_verified=True,
+            is_active=True if payload.is_active is None else payload.is_active,
+            created_at=datetime.utcnow(),
+        )
+        db.add(linked_user)
+        db.flush()
+        user_id = linked_user.id
+    elif user_id:
+        linked_user = db.query(UserDB).filter(UserDB.id == user_id).first()
+        if not linked_user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Specified user not found.",
+            )
+        if linked_user.role not in {"admin", "municipality"}:
+            linked_user.role = "municipality"
+        if not linked_user.department_id:
+            linked_user.department_id = dept.id
+        email = linked_user.email
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Officer email address is required.",
+        )
+
+    if user_id:
+        existing_officer = db.query(OfficerDB).filter(OfficerDB.user_id == user_id).first()
+        if existing_officer:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="An officer record is already linked to this user account.",
+            )
+
+    valid_categories = []
+    if payload.assigned_categories:
+        for cat in payload.assigned_categories:
+            if isinstance(cat, str) and cat.strip():
+                normalized = normalize_app_category(cat)
+                if normalized not in valid_categories:
+                    valid_categories.append(normalized)
+
+    assigned_cats_json = json.dumps(valid_categories) if valid_categories else None
     officer = OfficerDB(
         id=str(uuid.uuid4()),
-        name=payload.name,
-        phone=payload.phone,
-        department_id=payload.department_id,
-        user_id=payload.user_id,
+        name=name,
+        phone=payload.phone.strip() if payload.phone and payload.phone.strip() else None,
+        department_id=dept.id,
+        user_id=user_id,
         assigned_categories=assigned_cats_json,
         is_active=True if payload.is_active is None else payload.is_active,
     )
@@ -2887,20 +3823,29 @@ def create_officer(
         actor_email=current_user.email,
         target_id=officer.id,
         target_type="OFFICER",
-        details={"name": officer.name, "department_id": officer.department_id, "categories": payload.assigned_categories},
+        details={
+            "name": officer.name,
+            "email": email,
+            "phone": officer.phone,
+            "department_id": officer.department_id,
+            "department_name": dept.name,
+            "categories": valid_categories,
+            "is_active": officer.is_active,
+        },
     )
     db.commit()
     db.refresh(officer)
     return OfficerOut(
         id=officer.id,
         name=officer.name,
+        email=email,
         phone=officer.phone,
         department_id=officer.department_id,
         department_name=dept.name,
         user_id=officer.user_id,
         role="municipality",
         is_active=bool(officer.is_active is not False),
-        assigned_categories=payload.assigned_categories or [],
+        assigned_categories=valid_categories,
     )
 
 
@@ -3238,6 +4183,14 @@ def assign_complaint(
                 message=f"Your complaint {c.id} ({c.category}) is now 'In Progress'.",
             )
 
+    if officer and officer.user_id:
+        create_notification(
+            db,
+            user_id=officer.user_id,
+            complaint_id=c.id,
+            message=f"New assignment: Complaint #{c.id} ({c.category}) at {c.location} has been assigned to you.",
+        )
+
     return to_response(c, db)
 
 
@@ -3561,6 +4514,8 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
         selected_category=selected_category,
     )
 
+    is_road_defect = val_result.normalized_selected_category == "Pothole / Road Damage"
+
     if val_result.decision == ValidationDecisionState.VALID:
         conf = round(val_result.confidence, 3)
         score = int(min(100, max(20, round(val_result.confidence * 100))))
@@ -3573,7 +4528,7 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
             "can_submit": True,
             "validation_status": "MATCH",
             "severity": sev,
-            "road_damage_score": score,
+            "road_damage_score": score if is_road_defect else None,
         }
     elif val_result.decision == ValidationDecisionState.CATEGORY_MISMATCH:
         detected = (
@@ -3603,7 +4558,7 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
             "can_submit": True,
             "validation_status": "MATCH",
             "severity": "Not analyzed",
-            "road_damage_score": 0,
+            "road_damage_score": None,
         }
     elif val_result.decision == ValidationDecisionState.NEEDS_REVIEW:
         conf = round(val_result.confidence, 3) if val_result.confidence else 0.0
@@ -3616,7 +4571,7 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
             "can_submit": True,
             "validation_status": "NEEDS_REVIEW",
             "severity": "Low",
-            "road_damage_score": score,
+            "road_damage_score": score if is_road_defect else None,
         }
     elif val_result.decision == ValidationDecisionState.LOW_CONFIDENCE:
         conf = round(val_result.confidence, 3) if val_result.confidence else 0.0
@@ -3639,7 +4594,7 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
                 "can_submit": True,
                 "validation_status": "NEEDS_REVIEW",
                 "severity": "Low",
-                "road_damage_score": score,
+                "road_damage_score": score if is_road_defect else None,
             }
         else:
             return {
@@ -3667,7 +4622,7 @@ def validate_category_local(image_bytes: bytes, selected_category: str) -> dict:
             "can_submit": True,
             "validation_status": "NEEDS_REVIEW",
             "severity": "Low",
-            "road_damage_score": 20,
+            "road_damage_score": 20 if is_road_defect else None,
         }
     else:
         # INVALID_IMAGE, ERROR
