@@ -525,13 +525,15 @@ void main() {
 
       await tester.tap(find.byKey(const Key('add_waypoint_button_ev_stop')));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(seconds: 3)); // dismiss SnackBar
 
       expect(find.byKey(const Key('waypoint_item_0')), findsOneWidget);
 
       // Now remove stop
       final removeBtn = find.byKey(const Key('remove_waypoint_0'));
       expect(removeBtn, findsOneWidget);
+      await tester.ensureVisible(removeBtn);
+      await tester.pumpAndSettle();
 
       await tester.tap(removeBtn);
       await tester.pump();

@@ -1133,7 +1133,7 @@ def initialize_firebase_admin():
 def send_push_notification(fcm_token: Optional[str], title: str, body: str, data: Optional[dict] = None):
     """Sends a real push notification to a device via Firebase Cloud
     Messaging with AndroidConfig for custom sound 'stay_interstellar' and channel
-    'civicfix_custom_alerts_v2'. Silently does nothing if Firebase isn't configured
+    'civicfix_custom_alerts_v3'. Silently does nothing if Firebase isn't configured
     or the user has no token."""
     if not firebase_app or not fcm_token:
         return
@@ -1141,7 +1141,7 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str, data
         android_config = messaging.AndroidConfig(
             priority="high",
             notification=messaging.AndroidNotification(
-                channel_id="civicfix_custom_alerts_v2",
+                channel_id="civicfix_custom_alerts_v3",
                 sound="stay_interstellar",
                 default_sound=False,
             ),
@@ -1149,7 +1149,7 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str, data
         str_data = {
             "title": str(title),
             "body": str(body),
-            "channel_id": "civicfix_custom_alerts_v2",
+            "channel_id": "civicfix_custom_alerts_v3",
             "sound": "stay_interstellar",
             **({str(k): str(v) for k, v in data.items()} if data else {}),
         }
@@ -1163,7 +1163,7 @@ def send_push_notification(fcm_token: Optional[str], title: str, body: str, data
         logger.info(
             "FCM push notification sent successfully: message_id=%s, channel=%s, sound=%s, token_prefix=%s...",
             response,
-            "civicfix_custom_alerts_v2",
+            "civicfix_custom_alerts_v3",
             "stay_interstellar",
             fcm_token[:8] if len(fcm_token) >= 8 else "short",
         )
@@ -2596,6 +2596,12 @@ def validate_road_location(
 OSRM_BASE_ROUTING_URL = os.getenv(
     "OSRM_ROUTING_URL", "https://router.project-osrm.org"
 ).rstrip("/")
+OSRM_FOOT_ROUTING_URL = os.getenv(
+    "OSRM_FOOT_ROUTING_URL", "https://routing.openstreetmap.de/routed-foot"
+).rstrip("/")
+OSRM_CAR_FALLBACK_URL = os.getenv(
+    "OSRM_CAR_FALLBACK_URL", "https://routing.openstreetmap.de/routed-car"
+).rstrip("/")
 ROUTING_REQUEST_TIMEOUT_SECONDS = int(os.getenv("ROUTING_TIMEOUT_SECONDS", "8"))
 _smart_route_cache: Dict[tuple, tuple[float, dict]] = {}
 _smart_route_cache_lock = threading.Lock()
@@ -2730,14 +2736,19 @@ def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
     coord_parts.append(f"{dest_lon},{dest_lat}")
     coords_path = ";".join(coord_parts)
 
-    osrm_profile = "foot" if travel_mode == "walking" else "driving"
     has_waypoints = len(waypoints) > 0
     # OSRM only supports alternatives for 2-point routing
     alt_param = "false" if has_waypoints else ("true" if max_alt >= 2 else "false")
-    osrm_url = (
-        f"{OSRM_BASE_ROUTING_URL}/route/v1/{osrm_profile}/"
-        f"{coords_path}"
-    )
+    
+    if travel_mode == "walking":
+        osrm_url = f"{OSRM_FOOT_ROUTING_URL}/route/v1/foot/{coords_path}"
+        active_provider_name = "OpenStreetMap routed-foot"
+        mode_label = "walkable"
+    else:
+        osrm_url = f"{OSRM_BASE_ROUTING_URL}/route/v1/driving/{coords_path}"
+        active_provider_name = "OSRM driving"
+        mode_label = "drivable"
+
     params = {
         "overview": "full",
         "geometries": "geojson",
@@ -2754,17 +2765,34 @@ def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
             timeout=ROUTING_REQUEST_TIMEOUT_SECONDS,
         )
     except requests.Timeout:
-        logger.warning("OSRM route request timed out after %ds", ROUTING_REQUEST_TIMEOUT_SECONDS)
+        logger.warning("%s route request timed out after %ds", active_provider_name, ROUTING_REQUEST_TIMEOUT_SECONDS)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Upstream routing provider timed out. Please try again.",
+            detail=f"Upstream {travel_mode} routing provider timed out. Please try again.",
         )
     except requests.RequestException as exc:
-        logger.warning("OSRM route request failed: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Upstream routing service unavailable.",
-        )
+        logger.warning("%s route request failed: %s", active_provider_name, exc)
+        if travel_mode == "driving" and OSRM_CAR_FALLBACK_URL:
+            # Resilient fallback to secondary OSM car routing
+            try:
+                fallback_url = f"{OSRM_CAR_FALLBACK_URL}/route/v1/driving/{coords_path}"
+                upstream_resp = requests.get(
+                    fallback_url,
+                    params=params,
+                    headers=headers,
+                    timeout=ROUTING_REQUEST_TIMEOUT_SECONDS,
+                )
+                active_provider_name = "OpenStreetMap routed-car (fallback)"
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Upstream {travel_mode} routing service unavailable.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Upstream {travel_mode} routing service unavailable.",
+            )
 
     if upstream_resp.status_code == 429:
         raise HTTPException(
@@ -2784,7 +2812,7 @@ def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
     if code == "NoRoute":
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No drivable route found between the specified origin and destination.",
+            detail=f"No {mode_label} route found between the specified origin and destination.",
         )
     if upstream_resp.status_code != 200 or code != "Ok":
         err_msg = data.get("message", "Failed to calculate route")
@@ -2797,7 +2825,7 @@ def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
     if not raw_routes:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="No driving routes returned by the routing engine.",
+            detail=f"No {mode_label} routes returned by the routing engine.",
         )
 
     durations = [r.get("duration", float("inf")) for r in raw_routes]
@@ -2943,6 +2971,7 @@ def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
             "origin": [origin_lat, origin_lon],
             "destination": [dest_lat, dest_lon],
             "travel_mode": travel_mode,
+            "routing_provider": active_provider_name,
             "waypoints": waypoints,
             "waypoints_count": len(waypoints),
             "routes_count": len(scored_routes),

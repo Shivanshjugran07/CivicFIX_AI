@@ -548,6 +548,8 @@ class LiveNavigationController extends ChangeNotifier {
     // 4. Check for Destination Arrival
     if (progress.remainingDistanceMeters <= arrivalDistanceMeters) {
       _status = NavigationSessionStatus.arrived;
+      _positionSubscription?.cancel();
+      _positionSubscription = null;
       if (!_announcedStepKeys.contains('arrival') && !_isVoiceMuted) {
         _announcedStepKeys.add('arrival');
         VoiceGuidanceService.speak('You have arrived at your destination.');
@@ -783,6 +785,21 @@ class LiveNavigationController extends ChangeNotifier {
     );
     notifyListeners();
     return false;
+  }
+
+  /// Safely changes travel mode during active navigation and triggers dynamic recalculation.
+  Future<bool> changeTravelMode(String newMode) async {
+    if (newMode == _travelMode || _destinationPoint == null) return false;
+    _travelMode = newMode;
+    final currentLat = _state.currentLat != 0.0 ? _state.currentLat : _destinationPoint!.latitude;
+    final currentLon = _state.currentLon != 0.0 ? _state.currentLon : _destinationPoint!.longitude;
+
+    if (!_isVoiceMuted) {
+      final modeName = newMode == 'walking' ? 'Walking' : 'Driving';
+      VoiceGuidanceService.speak('Switched to $modeName mode. Calculating new route.');
+    }
+
+    return triggerReroute(currentLat, currentLon);
   }
 
   /// Toggles voice guidance mute state.

@@ -109,6 +109,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
   late final LiveNavigationController _navController;
   bool _ownsNavController = false;
   bool _autoCenterCamera = true;
+  bool _isStartingNavigation = false;
 
   @override
   void initState() {
@@ -644,54 +645,75 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
   }
 
   Future<void> _startNavigation() async {
+    if (_isStartingNavigation || _navController.isNavigating) {
+      return;
+    }
     if (_routes.isEmpty || _selectedRouteIndex >= _routes.length || _destinationPoint == null) {
       return;
     }
-    _hasTriggeredArrivalDialog = false;
-    _isOverviewMode = false;
+    _isStartingNavigation = true;
+    try {
+      _hasTriggeredArrivalDialog = false;
+      _isOverviewMode = false;
 
-    // Explicitly verify GPS & location permissions before starting tracking
-    // If a test position stream handler is configured, bypass hardware GPS check
-    if (ApiService.positionStreamHandler == null) {
-      final status = await SmartPermissionManager.checkLocationStatus();
-      if (status != CivicPermissionStatus.granted) {
-        final requested = await SmartPermissionManager.requestLocationPermission();
-        if (requested != CivicPermissionStatus.granted) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                requested == CivicPermissionStatus.serviceDisabled
-                    ? 'Location services are disabled. Please enable GPS to navigate.'
-                    : 'Location permission is required for live navigation.',
+      // Explicitly verify GPS & location permissions before starting tracking
+      // If a test position stream handler is configured, bypass hardware GPS check
+      if (ApiService.positionStreamHandler == null) {
+        final status = await SmartPermissionManager.checkLocationStatus();
+        if (status != CivicPermissionStatus.granted) {
+          final requested = await SmartPermissionManager.requestLocationPermission();
+          if (requested != CivicPermissionStatus.granted) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  requested == CivicPermissionStatus.serviceDisabled
+                      ? 'Location services are disabled. Please enable GPS to navigate.'
+                      : 'Location permission is required for live navigation. Please allow access.',
+                ),
+                backgroundColor: const Color(0xFFEF4444),
+                action: SnackBarAction(
+                  label: 'Settings',
+                  textColor: Colors.white,
+                  onPressed: () => SmartPermissionManager.openAppSettings(),
+                ),
               ),
-              backgroundColor: const Color(0xFFEF4444),
-            ),
-          );
-          return;
+            );
+            return;
+          }
         }
       }
-    }
 
-    final selectedRoute = _routes[_selectedRouteIndex];
-    _autoCenterCamera = true;
+      final selectedRoute = _routes[_selectedRouteIndex];
+      _autoCenterCamera = true;
 
-    final started = await _navController.startNavigation(
-      route: selectedRoute,
-      travelMode: _travelMode,
-      destination: _destinationPoint!,
-      destinationName: _destinationName ?? 'Destination',
-      waypoints: _waypoints,
-      complaints: _civicComplaints,
-      weatherInfo: _weatherInfo,
-      initialLat: _userLat,
-      initialLon: _userLon,
-    );
-
-    if (started && mounted) {
-      if (_userLat != null && _userLon != null) {
-        _mapController.move(LatLng(_userLat!, _userLon!), 17);
+      if (_userLat == null || _userLon == null) {
+        try {
+          final loc = await ApiService.getCurrentLocation();
+          _userLat = loc.latitude;
+          _userLon = loc.longitude;
+        } catch (_) {}
       }
+
+      final started = await _navController.startNavigation(
+        route: selectedRoute,
+        travelMode: _travelMode,
+        destination: _destinationPoint!,
+        destinationName: _destinationName ?? 'Destination',
+        waypoints: _waypoints,
+        complaints: _civicComplaints,
+        weatherInfo: _weatherInfo,
+        initialLat: _userLat,
+        initialLon: _userLon,
+      );
+
+      if (started && mounted) {
+        if (_userLat != null && _userLon != null) {
+          _mapController.move(LatLng(_userLat!, _userLon!), 17);
+        }
+      }
+    } finally {
+      _isStartingNavigation = false;
     }
   }
 
@@ -806,6 +828,11 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
               minZoom: 4,
               maxZoom: 19,
               onTap: _handleMapTap,
+              onPositionChanged: (position, hasGesture) {
+                if (hasGesture && _autoCenterCamera) {
+                  setState(() => _autoCenterCamera = false);
+                }
+              },
             ),
             children: [
               TileLayer(
@@ -1958,63 +1985,83 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     );
   }
 
+  String _getFormattedWeatherTime() {
+    if (_weatherInfo?.fetchedAt != null) {
+      try {
+        final dt = DateTime.parse(_weatherInfo!.fetchedAt!).toLocal();
+        final h = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
+        final m = dt.minute.toString().padLeft(2, '0');
+        final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+        return '$h:$m $ampm';
+      } catch (_) {}
+    }
+    return 'Just now';
+  }
+
   Widget _buildWeatherCompactPill(bool isDark) {
-    final temp = _weatherInfo?.current != null
+    final hasCurrent = _weatherInfo?.current != null;
+    final temp = hasCurrent
         ? '${_weatherInfo!.current!.temperatureC.round()}°C'
         : 'Weather';
-    final cond = _weatherInfo?.current?.condition ?? 'Open-Meteo';
 
-    return GestureDetector(
-      key: const Key('weather_pill_button'),
-      onTap: () => setState(() => _showWeatherCard = true),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.15),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
+    return Tooltip(
+      message: 'View Weather & Rain Intelligence',
+      child: GestureDetector(
+        key: const Key('weather_pill_button'),
+        onTap: () {
+          setState(() => _showWeatherCard = true);
+          if (_weatherInfo == null && !_loadingWeather) {
+            _fetchWeather();
+          }
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: (isDark ? const Color(0xFF1E293B) : Colors.white).withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.15),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
+            border: Border.all(
+              color: const Color(0xFF0284C7).withValues(alpha: 0.4),
             ),
-          ],
-          border: Border.all(
-            color: const Color(0xFF0284C7).withValues(alpha: 0.4),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              _getWeatherIcon(_weatherInfo?.current?.icon),
-              size: 15,
-              color: const Color(0xFF0284C7),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              temp,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: isDark ? Colors.white : const Color(0xFF0F172A),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                _getWeatherIcon(_weatherInfo?.current?.icon),
+                size: 15,
+                color: const Color(0xFF0284C7),
               ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              cond,
-              style: TextStyle(
-                fontSize: 10,
-                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+              const SizedBox(width: 5),
+              Text(
+                temp,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildWeatherSummaryCard(bool isDark) {
+    final double rainMm = _weatherInfo?.current?.precipitationMm ?? 0.0;
+    final int rainProb = _weatherInfo?.maxRainProbabilityPct ?? 0;
+    final bool hasHighRain = rainMm >= 5.0 || rainProb >= 60;
+    final bool hasCivicWaterlogging = _civicComplaints.any((c) =>
+        c.category.toLowerCase().contains('water') ||
+        c.category.toLowerCase().contains('flood'));
+
     return Container(
       key: const Key('weather_summary_card'),
       padding: const EdgeInsets.all(12),
@@ -2069,7 +2116,9 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                       ),
                     ),
                     Text(
-                      _weatherInfo?.forecastPeriod ?? 'Current & Short Forecast',
+                      _weatherInfo != null
+                          ? '${_weatherInfo!.forecastPeriod} • Updated: ${_getFormattedWeatherTime()}'
+                          : 'Live Open-Meteo Forecast',
                       style: TextStyle(
                         fontSize: 10,
                         color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
@@ -2194,7 +2243,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: const Text(
-                      'Cached',
+                      'Cached • Stale',
                       style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFFD97706)),
                     ),
                   ),
@@ -2227,6 +2276,41 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                 ),
               ],
             ),
+
+            // Truthful Waterlogging Advisory (Only when supported by actual rain or complaints)
+            if (hasHighRain || hasCivicWaterlogging) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7).withValues(alpha: isDark ? 0.2 : 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: const Color(0xFF0284C7).withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.water_rounded, size: 14, color: Color(0xFF0284C7)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        hasCivicWaterlogging && hasHighRain
+                            ? 'Waterlogging Advisory: Active complaints & rain detected. Low-clearance vehicles advise caution.'
+                            : (hasHighRain
+                                ? 'Rain Advisory: Heavy rain forecasted (${rainMm.toStringAsFixed(1)} mm, $rainProb%). Risk of localized puddling.'
+                                : 'Civic Advisory: Citizen waterlogging reports active in this area. Navigate with care.'),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
 
             // Hourly Forecast strip
             if (_weatherInfo!.forecastHourly.isNotEmpty) ...[
@@ -2901,6 +2985,64 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     );
   }
 
+  Widget _buildTravelModePill({
+    required String label,
+    required IconData icon,
+    required bool isActive,
+    required Color activeColor,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(
+              color: isActive
+                  ? activeColor.withValues(alpha: isDark ? 0.25 : 0.12)
+                  : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9)),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isActive
+                    ? activeColor
+                    : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+                width: isActive ? 1.5 : 1.0,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: isActive
+                      ? activeColor
+                      : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isActive ? FontWeight.bold : FontWeight.w600,
+                    color: isActive
+                        ? (isDark ? Colors.white : activeColor)
+                        : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // ---------------- Major Change 4: Google Maps-Style Route Preview ----------------
   Widget _buildRoutePreviewSheet(
     SmartRoute selectedRoute,
@@ -2912,8 +3054,8 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     return Container(
       constraints: BoxConstraints(
         maxHeight: math.min(
-          520.0,
-          MediaQuery.of(context).size.height * (_nightSafetyMode ? 0.78 : 0.72),
+          560.0,
+          MediaQuery.of(context).size.height * (_nightSafetyMode ? 0.88 : 0.85),
         ),
       ),
       decoration: BoxDecoration(
@@ -2934,7 +3076,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
           GestureDetector(
             onTap: () => setState(() => _isSheetCollapsed = true),
             child: Container(
-              margin: const EdgeInsets.only(top: 10, bottom: 6),
+              margin: const EdgeInsets.only(top: 8, bottom: 4),
               width: 38,
               height: 4,
               decoration: BoxDecoration(
@@ -3049,6 +3191,42 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
             ),
           ),
 
+          // Mode Selection Segment Pills (Drive / Walk)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(
+              children: [
+                _buildTravelModePill(
+                  label: 'Drive',
+                  icon: Icons.directions_car_rounded,
+                  isActive: _travelMode == 'driving',
+                  activeColor: const Color(0xFF2563EB),
+                  isDark: isDark,
+                  onTap: () {
+                    if (_travelMode != 'driving') {
+                      setState(() => _travelMode = 'driving');
+                      _fetchRoutes();
+                    }
+                  },
+                ),
+                const SizedBox(width: 8),
+                _buildTravelModePill(
+                  label: 'Walk',
+                  icon: Icons.directions_walk_rounded,
+                  isActive: _travelMode == 'walking',
+                  activeColor: const Color(0xFF0D9488),
+                  isDark: isDark,
+                  onTap: () {
+                    if (_travelMode != 'walking') {
+                      setState(() => _travelMode = 'walking');
+                      _fetchRoutes();
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+
           // Route Details / Available Routes subheader
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -3069,9 +3247,9 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
             ),
           ),
 
-          // Horizontal Route Cards Carousel (146px height)
+          // Horizontal Route Cards Carousel (132px height)
           SizedBox(
-            height: 146,
+            height: 132,
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               scrollDirection: Axis.horizontal,
@@ -3087,8 +3265,8 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                   },
                   child: Container(
                     width: 180,
-                    margin: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     decoration: BoxDecoration(
                       color: isSelected
                           ? const Color(0xFF0D9488).withValues(alpha: isDark ? 0.2 : 0.1)
@@ -3231,6 +3409,38 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
               ),
             ),
 
+          // Prominent Primary Start Navigation Button (Always visible on all screen sizes)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton.icon(
+                key: const Key('start_navigation_button'),
+                onPressed: _startNavigation,
+                icon: const Icon(Icons.navigation_rounded, size: 20, color: Colors.white),
+                label: const Text(
+                  'Start Navigation',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                  elevation: 2,
+                  shadowColor: const Color(0xFF0D9488).withValues(alpha: 0.4),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+          ),
+
           // Action Area Buttons (Google Maps-Style Action Chips - Major Change 3)
           _buildRouteActionArea(selectedRoute, isDark),
 
@@ -3330,43 +3540,25 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
             ),
           ),
 
-          // Bottom Bar (Clear + Start Navigation)
+          // Bottom Bar (Clear Route)
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-              child: Row(
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _clearRoute,
-                    icon: const Icon(Icons.close_rounded, size: 18),
-                    label: const Text('Clear'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: isDark ? Colors.white : const Color(0xFF475569),
-                      side: BorderSide(
-                        color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Center(
+                child: OutlinedButton.icon(
+                  onPressed: _clearRoute,
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  label: const Text('Clear Route', style: TextStyle(fontSize: 12)),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isDark ? Colors.white70 : const Color(0xFF475569),
+                    side: BorderSide(
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
                     ),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      key: const Key('start_navigation_button'),
-                      onPressed: _startNavigation,
-                      icon: const Icon(Icons.navigation_rounded, size: 18),
-                      label: const Text('Start Navigation'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0D9488),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        elevation: 0,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -3913,6 +4105,15 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
           ],
         ),
         actions: [
+          TextButton(
+            key: const Key('arrival_new_route_button'),
+            onPressed: () {
+              Navigator.of(dlgContext).pop();
+              _stopNavigation();
+              _clearRoute();
+            },
+            child: const Text('Start New Route'),
+          ),
           ElevatedButton(
             key: const Key('arrival_done_button'),
             onPressed: () {
@@ -4634,6 +4835,55 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                       ),
                     ),
                   ),
+                  InkWell(
+                    key: const Key('nav_travel_mode_switch'),
+                    onTap: () {
+                      final newMode = _navController.travelMode == 'driving' ? 'walking' : 'driving';
+                      setState(() => _travelMode = newMode);
+                      _navController.changeTravelMode(newMode);
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: _navController.travelMode == 'walking'
+                            ? const Color(0xFF0D9488).withValues(alpha: 0.15)
+                            : const Color(0xFF3B82F6).withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: _navController.travelMode == 'walking'
+                              ? const Color(0xFF0D9488).withValues(alpha: 0.3)
+                              : const Color(0xFF3B82F6).withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _navController.travelMode == 'walking'
+                                ? Icons.directions_walk_rounded
+                                : Icons.directions_car_rounded,
+                            size: 12,
+                            color: _navController.travelMode == 'walking'
+                                ? const Color(0xFF0D9488)
+                                : const Color(0xFF2563EB),
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            _navController.travelMode == 'walking' ? 'Walk' : 'Drive',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: _navController.travelMode == 'walking'
+                                  ? const Color(0xFF0D9488)
+                                  : const Color(0xFF2563EB),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Text(
                     navState.statusMessage,
                     style: TextStyle(

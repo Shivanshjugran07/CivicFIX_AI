@@ -8,7 +8,7 @@ import '../../api_service.dart';
 
 /// Service managing custom CivicFix notification sound and FCM notification channels.
 class NotificationSoundService {
-  static const String channelId = 'civicfix_custom_alerts_v2';
+  static const String channelId = 'civicfix_custom_alerts_v3';
   static const String channelName = 'CivicFix AI Alerts';
   static const String soundResourceName = 'stay_interstellar';
   static const String soundAssetPath = 'sounds/stay_interstellar.wav';

@@ -52,7 +52,7 @@ void main() {
 
       final file = File('${outDir.path}/$filename');
       file.writeAsBytesSync(pngBytes);
-      print('Captured screenshot: ${file.path} (${pngBytes.length} bytes)');
+      debugPrint('Captured screenshot: ${file.path} (${pngBytes.length} bytes)');
     });
 
     await tester.pumpWidget(const SizedBox());

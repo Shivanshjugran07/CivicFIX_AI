@@ -20,7 +20,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     companion object {
         const val TAG = "CivicFixAlerts"
-        const val CHANNEL_ID = "civicfix_custom_alerts_v2"
+        const val CHANNEL_ID = "civicfix_custom_alerts_v3"
         const val CHANNEL_NAME = "CivicFix AI Alerts"
         const val METHOD_CHANNEL = "com.example.civicfix_app/notifications"
         const val EMERGENCY_CHANNEL = "com.example.civicfix_app/emergency_safety"
@@ -240,6 +240,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             try {
                 if (notificationManager.getNotificationChannel("civicfix_custom_alerts_v1") != null) {
                     notificationManager.deleteNotificationChannel("civicfix_custom_alerts_v1")
+                }
+                if (notificationManager.getNotificationChannel("civicfix_custom_alerts_v2") != null) {
+                    notificationManager.deleteNotificationChannel("civicfix_custom_alerts_v2")
                 }
                 if (notificationManager.getNotificationChannel("civicfix_alerts_channel") != null) {
                     notificationManager.deleteNotificationChannel("civicfix_alerts_channel")

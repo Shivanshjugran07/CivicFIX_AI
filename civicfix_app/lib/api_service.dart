@@ -51,18 +51,16 @@ class ComplaintImageException implements Exception {
 
 class ComplaintImageNotFoundException extends ComplaintImageException {
   final String? diagnostic;
-  ComplaintImageNotFoundException(String message, {this.diagnostic})
-      : super(message, statusCode: 404, isNotFound: true);
+  ComplaintImageNotFoundException(super.message, {this.diagnostic})
+      : super(statusCode: 404, isNotFound: true);
 }
 
 class ComplaintImageAuthException extends ComplaintImageException {
-  ComplaintImageAuthException(String message, {int statusCode = 401})
-      : super(message, statusCode: statusCode);
+  ComplaintImageAuthException(super.message, {super.statusCode = 401});
 }
 
 class ComplaintImageNetworkException extends ComplaintImageException {
-  ComplaintImageNetworkException(String message)
-      : super(message);
+  ComplaintImageNetworkException(super.message);
 }
 
 const String _kProductionBaseUrl = 'https://civicfix-ai-weos.onrender.com';
@@ -2852,10 +2850,10 @@ class ApiService {
     };
     final payload = <String, dynamic>{
       'is_valid': isValid,
-      if (finalCategory != null) 'final_category': finalCategory,
-      if (finalSeverity != null) 'final_severity': finalSeverity,
-      if (finalPriority != null) 'final_priority': finalPriority,
-      if (humanReviewRequired != null) 'human_review_required': humanReviewRequired,
+      'final_category': ?finalCategory,
+      'final_severity': ?finalSeverity,
+      'final_priority': ?finalPriority,
+      'human_review_required': ?humanReviewRequired,
       if (notes != null && notes.isNotEmpty) 'notes': notes,
       if (reason != null && reason.isNotEmpty) 'reason': reason,
       if (outcome != null && outcome.isNotEmpty) 'outcome': outcome,
@@ -3166,7 +3164,7 @@ class ApiService {
       'email': email.trim().toLowerCase(),
       'department_id': departmentId,
       if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
-      if (assignedCategories case final cats?) 'assigned_categories': cats,
+      'assigned_categories': ?assignedCategories,
       'is_active': isActive,
     };
     try {
@@ -3480,7 +3478,7 @@ class ApiService {
     final queryParams = {
       'lat': lat.toString(),
       'lon': lon.toString(),
-      if (locationName != null) 'location_name': locationName,
+      'location_name': ?locationName,
       if (forceRefresh) 'force_refresh': 'true',
     };
     final uri = Uri.parse('$baseUrl/routes/weather').replace(queryParameters: queryParams);
@@ -3601,10 +3599,10 @@ class ApiService {
             .map((item) => CityPlace.fromJson(item as Map<String, dynamic>))
             .toList();
       } else {
-        throw Exception('Failed to load places (status ' + response.statusCode.toString() + ')');
+        throw Exception('Failed to load places (status ${response.statusCode})');
       }
     } catch (e) {
-      debugPrint('[ApiService][getNearbyCityPlaces] ' + e.toString());
+      debugPrint('[ApiService][getNearbyCityPlaces] $e');
       rethrow;
     }
   }
