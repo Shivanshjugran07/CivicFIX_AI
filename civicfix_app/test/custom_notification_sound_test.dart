@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:civicfix_app/core/services/notification_sound_service.dart';
 import 'package:civicfix_app/api_service.dart';
+import 'package:civicfix_app/main.dart';
+import 'package:civicfix_app/core/theme/app_theme.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -196,90 +199,325 @@ void main() {
       NotificationSoundService.clearProcessedMessageIds();
     });
 
-    test('11. Dynamic Dashboard Notification Lifecycle: Seeding, Genuinely New Arrival, Rebuild, and Bursts', () async {
+    test('11. Requirement A: Zero unread notifications -> No startup sound', () async {
       NotificationSoundService.clearProcessedMessageIds();
 
-      // SCENARIO A: Dashboard initially loads historical notifications (e.g. 2 unread records)
-      final historicalList = [
+      final emptyList = <AppNotification>[];
+      final played = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: emptyList,
+        unreadCount: 0,
+      );
+
+      expect(played, isFalse, reason: 'Zero unread notifications must not trigger startup sound');
+      expect(NotificationSoundService.startupPlaybackCount, equals(0));
+      expect(NotificationSoundService.playbackCount, equals(0));
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('12. Requirement B: One unread notification -> Exactly one startup playback', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      final listWithOne = [
         AppNotification(
-          id: 'notif_hist_001',
-          complaintId: 'CFX-001',
-          message: 'Street Light In Progress',
+          id: 'notif_single_1',
+          complaintId: 'CFX-101',
+          message: 'Water pipeline maintenance scheduled',
           isRead: false,
-          createdAt: '2026-10-26T10:00:00Z',
-        ),
-        AppNotification(
-          id: 'notif_hist_002',
-          complaintId: 'CFX-001',
-          message: 'Street Light Resolved',
-          isRead: false,
-          createdAt: '2026-10-27T10:00:00Z',
+          createdAt: '2026-10-28T10:00:00Z',
         ),
       ];
 
-      // Initial load: seeds records without playing sound
-      final newCountInitial = await NotificationSoundService.syncNewNotifications(historicalList);
-      expect(newCountInitial, equals(0), reason: 'Historical notifications must not trigger sound');
-      expect(NotificationSoundService.knownNotificationIds.length, equals(2));
+      final played = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: listWithOne,
+        unreadCount: 1,
+      );
 
-      // SCENARIO C & D: Dashboard rebuilds / unread count polling returns same records
-      final rebuildCount = await NotificationSoundService.syncNewNotifications(historicalList);
-      expect(rebuildCount, equals(0), reason: 'Rebuilds or polling existing records must not trigger sound');
+      expect(played, isTrue);
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
 
-      // SCENARIO B: A genuinely NEW notification arrives while dashboard is visible
-      final updatedListWithOneNew = [
-        ...historicalList,
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('13. Requirement C: Three unread notifications -> Exactly one startup playback', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      final listWithThree = [
         AppNotification(
-          id: 'notif_new_003',
-          complaintId: 'CFX-002',
-          message: 'Pothole Assigned to Roads Dept',
+          id: 'notif_three_1',
+          complaintId: 'CFX-201',
+          message: 'Pothole inspection completed',
           isRead: false,
-          createdAt: '2026-10-27T12:00:00Z',
+          createdAt: '2026-10-28T09:00:00Z',
+        ),
+        AppNotification(
+          id: 'notif_three_2',
+          complaintId: 'CFX-202',
+          message: 'Drainage clearing ongoing',
+          isRead: false,
+          createdAt: '2026-10-28T09:15:00Z',
+        ),
+        AppNotification(
+          id: 'notif_three_3',
+          complaintId: 'CFX-203',
+          message: 'Streetlight repair scheduled',
+          isRead: false,
+          createdAt: '2026-10-28T09:30:00Z',
         ),
       ];
 
-      final newCountArrival = await NotificationSoundService.syncNewNotifications(updatedListWithOneNew);
-      expect(newCountArrival, equals(1), reason: 'Genuinely new notification must trigger exactly one sound');
-      expect(NotificationSoundService.knownNotificationIds.contains('notif_new_003'), isTrue);
-
-      // SCENARIO F: Same notification ID delivered twice
-      final repeatedDelivery = await NotificationSoundService.processGenuinelyNewNotification(
-        id: 'notif_new_003',
-        title: 'CivicFix AI Update',
+      final played = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: listWithThree,
+        unreadCount: 3,
       );
-      expect(repeatedDelivery, isFalse, reason: 'Duplicate notification ID must be suppressed');
 
-      // SCENARIO G: Distinct new notification arrives via FCM
-      final distinctNewFCM = await NotificationSoundService.processGenuinelyNewNotification(
-        id: 'notif_new_004',
-        title: 'Traffic Signal Fixed',
-      );
-      expect(distinctNewFCM, isTrue, reason: 'Distinct new notification must trigger sound');
+      expect(played, isTrue);
+      expect(NotificationSoundService.startupPlaybackCount, equals(1),
+          reason: 'Startup sound must play exactly once for 3 unread notifications');
+      expect(NotificationSoundService.playbackCount, equals(1));
 
-      // SCENARIO H: Burst of 5 distinct new notifications arrives
-      final burstList = List.generate(
-        5,
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('14. Requirement D: Ten and one hundred unread notifications -> Exactly one startup playback', () async {
+      // 10 unread notifications
+      NotificationSoundService.clearProcessedMessageIds();
+      final listTen = List.generate(
+        10,
         (i) => AppNotification(
-          id: 'notif_burst_${i + 1}',
-          complaintId: 'CFX-BURST-${i + 1}',
-          message: 'Burst alert #${i + 1}',
+          id: 'notif_ten_$i',
+          complaintId: 'CFX-TEN-$i',
+          message: 'Alert #$i',
           isRead: false,
-          createdAt: '2026-10-27T14:00:00Z',
+          createdAt: '2026-10-28T08:00:00Z',
         ),
       );
 
-      final burstDiscovered = await NotificationSoundService.syncNewNotifications([
-        ...updatedListWithOneNew,
-        ...burstList,
-      ]);
-      expect(burstDiscovered, equals(5), reason: 'All 5 distinct burst notifications must be detected and processed');
+      final playedTen = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: listTen,
+        unreadCount: 10,
+      );
+      expect(playedTen, isTrue);
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
 
-      // Immediately repeated sync of burst list
-      final burstRecheck = await NotificationSoundService.syncNewNotifications([
-        ...updatedListWithOneNew,
-        ...burstList,
-      ]);
-      expect(burstRecheck, equals(0), reason: 'Subsequent sync of burst notifications must not replay sound');
+      // 100 unread notifications
+      NotificationSoundService.clearProcessedMessageIds();
+      final listHundred = List.generate(
+        100,
+        (i) => AppNotification(
+          id: 'notif_hundred_$i',
+          complaintId: 'CFX-HUNDRED-$i',
+          message: 'Alert #$i',
+          isRead: false,
+          createdAt: '2026-10-28T08:00:00Z',
+        ),
+      );
+
+      final playedHundred = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: listHundred,
+        unreadCount: 100,
+      );
+      expect(playedHundred, isTrue);
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('15. Requirement E, F, G: Dashboard refresh, widget rebuild, and tab switching -> No additional startup playback', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      final initialList = [
+        AppNotification(
+          id: 'notif_init_1',
+          complaintId: 'CFX-301',
+          message: 'Assigned to Sanitation Dept',
+          isRead: false,
+          createdAt: '2026-10-28T07:00:00Z',
+        ),
+      ];
+
+      // App Open: Startup check
+      final startupPlayed = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: initialList,
+        unreadCount: 1,
+      );
+      expect(startupPlayed, isTrue);
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      // E. Dashboard Refresh: pull-to-refresh or force reload
+      final refreshPlayed = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: initialList,
+        unreadCount: 1,
+      );
+      expect(refreshPlayed, isFalse, reason: 'Dashboard refresh must not trigger additional startup playback');
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      // F. Widget Rebuild: repeated sync with same records
+      final syncAfterRebuild = await NotificationSoundService.syncNewNotifications(initialList);
+      expect(syncAfterRebuild, equals(0), reason: 'Rebuild sync must find 0 new notifications');
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      // G. Tab Switching / Reopening Dashboard in same app session
+      final tabSwitchPlayed = await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: initialList,
+        unreadCount: 1,
+      );
+      expect(tabSwitchPlayed, isFalse, reason: 'Tab switching in same session must not replay sound');
+      expect(NotificationSoundService.startupPlaybackCount, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('16. Requirement H: Duplicate FCM and REST notification -> No duplicate playback', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      // Seed historical state (no unread at startup)
+      await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: [],
+        unreadCount: 0,
+      );
+      expect(NotificationSoundService.playbackCount, equals(0));
+
+      const testNotifId = 'notif_cross_channel_99';
+      final restNotif = AppNotification(
+        id: testNotifId,
+        complaintId: 'CFX-999',
+        message: 'Hazard marked resolved',
+        isRead: false,
+        createdAt: '2026-10-28T10:30:00Z',
+      );
+
+      // Event arrives via FCM first
+      final fcmMessage = RemoteMessage(
+        messageId: 'fcm_msg_99',
+        data: {'notification_id': testNotifId, 'title': 'Hazard Update'},
+        notification: const RemoteNotification(title: 'Hazard Update', body: 'Hazard marked resolved'),
+      );
+      final fcmHandled = await NotificationSoundService.handleIncomingForegroundMessage(fcmMessage);
+      expect(fcmHandled, isTrue);
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      // Same event subsequently polled via REST API: must be suppressed
+      final restCount = await NotificationSoundService.syncNewNotifications([restNotif]);
+      expect(restCount, equals(0), reason: 'REST sync must deduplicate against previously received FCM notification');
+      expect(NotificationSoundService.playbackCount, equals(1), reason: 'Playback count must remain 1');
+
+      // Duplicate FCM delivery: also suppressed
+      final fcmDuplicate = await NotificationSoundService.handleIncomingForegroundMessage(fcmMessage);
+      expect(fcmDuplicate, isFalse);
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('17. Requirement I: Genuinely new notification while app is open -> One playback for that notification event', () async {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      // Startup with 0 unread
+      await NotificationSoundService.checkStartupPendingNotifications(
+        notifications: [],
+        unreadCount: 0,
+      );
+      expect(NotificationSoundService.playbackCount, equals(0));
+
+      // Genuinely new notification arrives while app is open
+      final newNotif = AppNotification(
+        id: 'notif_open_arrival_1',
+        complaintId: 'CFX-401',
+        message: 'Officer dispatched to your location',
+        isRead: false,
+        createdAt: '2026-10-28T10:45:00Z',
+      );
+
+      final countArrival = await NotificationSoundService.syncNewNotifications([newNotif]);
+      expect(countArrival, equals(1));
+      expect(NotificationSoundService.playbackCount, equals(1), reason: 'Exactly one playback for new notification event');
+
+      // Second sync of same list: 0 additional playback
+      final countSubsequent = await NotificationSoundService.syncNewNotifications([newNotif]);
+      expect(countSubsequent, equals(0));
+      expect(NotificationSoundService.playbackCount, equals(1));
+
+      // Burst of 2 distinct new notifications arrives simultaneously
+      final burstNotifications = [
+        newNotif,
+        AppNotification(
+          id: 'notif_burst_a',
+          complaintId: 'CFX-402',
+          message: 'Burst Alert A',
+          isRead: false,
+          createdAt: '2026-10-28T10:46:00Z',
+        ),
+        AppNotification(
+          id: 'notif_burst_b',
+          complaintId: 'CFX-403',
+          message: 'Burst Alert B',
+          isRead: false,
+          createdAt: '2026-10-28T10:46:01Z',
+        ),
+      ];
+
+      final burstDiscovered = await NotificationSoundService.syncNewNotifications(burstNotifications);
+      expect(burstDiscovered, equals(2));
+      // Audio playback must be triggered once for the arrival batch (preventing queued loops)
+      expect(NotificationSoundService.playbackCount, equals(2));
+
+      NotificationSoundService.clearProcessedMessageIds();
+    });
+
+    test('18. Requirement J: Sound message "Check Your Notification Sound" is defined and causes no extra playback', () {
+      NotificationSoundService.clearProcessedMessageIds();
+
+      // Verify constant definition
+      expect(NotificationSoundService.soundMessage, equals('Check Your Notification Sound'));
+
+      // Displaying or querying the constant does not increment playback count
+      final message = NotificationSoundService.soundMessage;
+      expect(message, contains('Check Your Notification Sound'));
+      expect(NotificationSoundService.playbackCount, equals(0));
+      expect(NotificationSoundService.startupPlaybackCount, equals(0));
+    });
+
+    testWidgets('19. Requirement J (Widget UI): "Check Your Notification Sound" banner renders without audio playback', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      NotificationSoundService.clearProcessedMessageIds();
+      final initialPlayback = NotificationSoundService.playbackCount;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: NotificationsScreen(
+            customLoader: () async => [
+              AppNotification(
+                id: 'notif_ui_1',
+                complaintId: 'CFX-UI-1',
+                message: 'Road maintenance completed',
+                isRead: false,
+                createdAt: DateTime.now().toIso8601String(),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Check Your Notification Sound'), findsOneWidget);
+      expect(find.text('stay_interstellar.wav active for civic alerts'), findsOneWidget);
+      expect(NotificationSoundService.playbackCount, equals(initialPlayback),
+          reason: 'Displaying "Check Your Notification Sound" message must not cause additional sound playback');
 
       NotificationSoundService.clearProcessedMessageIds();
     });

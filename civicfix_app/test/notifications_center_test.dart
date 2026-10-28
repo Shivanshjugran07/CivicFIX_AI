@@ -72,6 +72,7 @@ void main() {
       expect(find.text('Stay updated on your civic reports.'), findsOneWidget);
       expect(find.text('2 unread updates'), findsOneWidget);
       expect(find.text('Mark all read'), findsOneWidget);
+      expect(find.text('Check Your Notification Sound'), findsOneWidget);
     });
 
     testWidgets('Displays You are all caught up when zero unread notifications exist',

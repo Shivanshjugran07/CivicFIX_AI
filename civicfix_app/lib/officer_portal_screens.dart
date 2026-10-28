@@ -1072,7 +1072,7 @@ class OfficerDashboardScreen extends StatefulWidget {
 }
 
 class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late TabController _tabController;
   final TextEditingController _searchController = TextEditingController();
 
@@ -1121,6 +1121,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     NotificationSoundService.registerTokenIfLoggedIn();
     _tabController = TabController(length: 4, vsync: this);
     _loadDashboardData();
@@ -1132,35 +1133,59 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
       _loadUnreadNotifications(syncSound: false);
     });
 
-    _notifSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      if (mounted && ApiService.isLoggedIn) {
-        _loadUnreadNotifications(syncSound: true);
-      }
-    });
+    _startNotifSync();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notifSub?.cancel();
-    _notifSyncTimer?.cancel();
+    _stopNotifSync();
     _tabController.dispose();
     _searchController.dispose();
     _userSearchController.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _stopNotifSync();
+    } else if (state == AppLifecycleState.resumed) {
+      _startNotifSync();
+      if (mounted && ApiService.isLoggedIn) {
+        _loadUnreadNotifications(syncSound: true);
+      }
+    }
+  }
+
+  void _startNotifSync() {
+    _notifSyncTimer?.cancel();
+    _notifSyncTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (mounted && ApiService.isLoggedIn) {
+        _loadUnreadNotifications(syncSound: true);
+      }
+    });
+  }
+
+  void _stopNotifSync() {
+    _notifSyncTimer?.cancel();
+    _notifSyncTimer = null;
+  }
+
   Future<void> _loadUnreadNotifications({bool initialSeed = false, bool syncSound = false}) async {
     if (!ApiService.isLoggedIn) return;
     try {
-      final results = await Future.wait([
-        ApiService.getUnreadNotificationCount(),
-        ApiService.getNotifications().catchError((_) => <AppNotification>[]),
-      ]);
-      final count = results[0] as int;
-      final notifs = results[1] as List<AppNotification>;
+      final notifs = await ApiService.getNotifications().catchError((_) => <AppNotification>[]);
+      final count = notifs.where((n) => !n.isRead).length;
 
       if (initialSeed) {
-        NotificationSoundService.seedHistoricalNotificationIds(notifs.map((n) => n.id));
+        await NotificationSoundService.checkStartupPendingNotifications(
+          notifications: notifs,
+          unreadCount: count,
+        );
       } else if (syncSound) {
         await NotificationSoundService.syncNewNotifications(notifs);
       }
@@ -1260,6 +1285,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
             onPressed: () {
               Navigator.of(ctx).pop();
               ApiService.logout();
+              NotificationSoundService.resetStartupState();
               Navigator.of(context).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),
                 (route) => false,
@@ -1542,6 +1568,45 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen>
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         children: [
+          ValueListenableBuilder<bool>(
+            valueListenable: ApiService.isFeedStaleNotifier,
+            builder: (context, isStale, _) {
+              if (!isStale) return const SizedBox.shrink();
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF9C3),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: const Color(0xFFFACC15),
+                      width: 1,
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.cloud_off_rounded,
+                        size: 14,
+                        color: Color(0xFF854D0E),
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Offline • Showing cached data',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF854D0E),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
           // 1. INTERACTIVE DIGITAL TERRAIN MAP VIEWPORT
           InteractiveOperationalMap(
             complaints: _complaintsList,

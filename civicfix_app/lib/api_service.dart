@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb, kDebugMode, ValueNotifier;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,6 +10,7 @@ import 'package:geocoding/geocoding.dart';
 import 'package:image/image.dart' as img;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
+import 'core/services/notification_sound_service.dart';
 
 
 class DetectException implements Exception {
@@ -857,6 +858,16 @@ class ApiService {
     _activeBaseUrl = url;
   }
 
+  static http.Client _httpClient = http.Client();
+  static http.Client get httpClient => _httpClient;
+
+  static void resetHttpClient() {
+    try {
+      _httpClient.close();
+    } catch (_) {}
+    _httpClient = http.Client();
+  }
+
   /// Predictable Base URL Management:
   /// Disables silent background switching to preserve environment predictability.
   /// If the user wishes to target production, they provide --dart-define=API_URL=production
@@ -1411,63 +1422,178 @@ class ApiService {
     authToken = null;
     currentUser = null;
     invalidateCache();
+    clearLocalCache();
+    resetHttpClient();
+    NotificationSoundService.clearProcessedMessageIds();
+    NotificationSoundService.resetStartupState();
   }
 
-  // --- In-Memory Caching for High Performance Dashboard Rendering ---
+  // --- Persistent & In-Memory Stale-While-Revalidate (SWR) Caching ---
   static List<Complaint>? _cachedComplaints;
   static DateTime? _complaintsCacheTime;
-  static const Duration _cacheTtl = Duration(seconds: 30);
+  static bool _isComplaintsStale = false;
 
   static Map<String, dynamic>? _cachedStats;
   static DateTime? _statsCacheTime;
+  static bool _isStatsStale = false;
+
+  static const Duration cacheFreshTtl = Duration(seconds: 60);
+  static const Duration cacheMaxStale = Duration(hours: 24);
 
   static List<Complaint>? get cachedComplaints => _cachedComplaints;
   static Map<String, dynamic>? get cachedStats => _cachedStats;
+  static bool get isComplaintsStale => _isComplaintsStale;
+  static bool get isStatsStale => _isStatsStale;
+
+  /// Reactive notifier for UI dashboard components to observe stale/cached data status.
+  static final ValueNotifier<bool> isFeedStaleNotifier = ValueNotifier<bool>(false);
+
+  static void _updateStaleNotifier() {
+    isFeedStaleNotifier.value = _isComplaintsStale || _isStatsStale;
+  }
+
+  static String get _cacheDirPath => '${Directory.systemTemp.path}/civicfix_cache';
+
+  static Future<void> saveLocalCache(String key, String jsonData) async {
+    try {
+      final dir = Directory(_cacheDirPath);
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
+      final file = File('${dir.path}/$key.json');
+      await file.writeAsString(jsonData);
+    } catch (e) {
+      debugPrint('[ApiService][saveLocalCache] $e');
+    }
+  }
+
+  static Future<String?> readLocalCache(String key) async {
+    try {
+      final file = File('$_cacheDirPath/$key.json');
+      if (file.existsSync()) {
+        return await file.readAsString();
+      }
+    } catch (e) {
+      debugPrint('[ApiService][readLocalCache] $e');
+    }
+    return null;
+  }
+
+  static Future<void> clearLocalCache() async {
+    try {
+      final dir = Directory(_cacheDirPath);
+      if (dir.existsSync()) {
+        dir.deleteSync(recursive: true);
+      }
+    } catch (e) {
+      debugPrint('[ApiService][clearLocalCache] $e');
+    }
+  }
 
   static void invalidateCache() {
     _cachedComplaints = null;
     _complaintsCacheTime = null;
+    _isComplaintsStale = false;
     _cachedStats = null;
     _statsCacheTime = null;
+    _isStatsStale = false;
+    _updateStaleNotifier();
   }
 
   static Future<List<Complaint>> getComplaints({bool forceRefresh = false}) async {
+    final now = DateTime.now();
+
+    // 1. Fresh in-memory cache hit (< 60s)
     if (!forceRefresh &&
         _cachedComplaints != null &&
         _complaintsCacheTime != null &&
-        DateTime.now().difference(_complaintsCacheTime!) < _cacheTtl) {
+        now.difference(_complaintsCacheTime!) < cacheFreshTtl) {
+      _isComplaintsStale = false;
+      _updateStaleNotifier();
       return _cachedComplaints!;
     }
 
+    // 2. Stale-While-Revalidate: Return cached complaints immediately (< 24h old) and refresh in background
+    if (!forceRefresh &&
+        _cachedComplaints != null &&
+        _complaintsCacheTime != null &&
+        now.difference(_complaintsCacheTime!) < cacheMaxStale) {
+      _isComplaintsStale = true;
+      _updateStaleNotifier();
+      unawaited(_fetchFreshComplaintsSilently());
+      return _cachedComplaints!;
+    }
+
+    // 3. Try reading from persistent local cache if memory cache is null (e.g. cold launch)
+    if (!forceRefresh && _cachedComplaints == null) {
+      try {
+        final cachedJson = await readLocalCache('complaints_public');
+        if (cachedJson != null) {
+          final List data = jsonDecode(cachedJson);
+          _cachedComplaints = data.map((j) => Complaint.fromJson(j)).toList();
+          _complaintsCacheTime = DateTime.now();
+          _isComplaintsStale = true;
+          _updateStaleNotifier();
+          unawaited(_fetchFreshComplaintsSilently());
+          return _cachedComplaints!;
+        }
+      } catch (_) {}
+    }
+
+    // 4. Fresh network fetch
+    return await _fetchFreshComplaints();
+  }
+
+  static Future<List<Complaint>> _fetchFreshComplaints() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/complaints')).timeout(defaultTimeout);
+      final response = await _httpClient.get(Uri.parse('$baseUrl/complaints')).timeout(defaultTimeout);
       if (response.statusCode == 200) {
         final List data = jsonDecode(response.body);
         final list = data.map((json) => Complaint.fromJson(json)).toList();
         _cachedComplaints = list;
         _complaintsCacheTime = DateTime.now();
+        _isComplaintsStale = false;
+        _updateStaleNotifier();
+        unawaited(saveLocalCache('complaints_public', response.body));
         return list;
       } else {
         throw Exception('Failed to load complaints');
       }
     } catch (e) {
-      if (_shouldFallbackToProduction(e)) {
-        fallbackToProduction();
-        return await getComplaints(forceRefresh: forceRefresh);
+      if (_cachedComplaints != null) {
+        _isComplaintsStale = true;
+        _updateStaleNotifier();
+        return _cachedComplaints!;
       }
       debugPrint('[ApiService][getComplaints] $e');
       throw Exception(sanitizeErrorMessage(e, 'Failed to load complaints. Please check your connection.'));
     }
   }
 
+  static Future<void> _fetchFreshComplaintsSilently() async {
+    try {
+      final response = await _httpClient.get(Uri.parse('$baseUrl/complaints')).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final List data = jsonDecode(response.body);
+        final list = data.map((json) => Complaint.fromJson(json)).toList();
+        _cachedComplaints = list;
+        _complaintsCacheTime = DateTime.now();
+        _isComplaintsStale = false;
+        _updateStaleNotifier();
+        unawaited(saveLocalCache('complaints_public', response.body));
+      }
+    } catch (_) {
+      _isComplaintsStale = true;
+      _updateStaleNotifier();
+    }
+  }
+
   // NEW: Fetches a single complaint by id (for the Timeline screen).
-  // Falls back to searching the full complaints list if your backend
-  // doesn't expose GET /complaints/{id} yet, so this won't break the UI
-  // either way — just flag it if you'd like a dedicated endpoint added.
+  // Falls back to searching the full complaints list if backend doesn't expose GET /complaints/{id}.
   static Future<Complaint> getComplaintById(String id) async {
     try {
       try {
-        final response = await http.get(Uri.parse('$baseUrl/complaints/$id')).timeout(defaultTimeout);
+        final response = await _httpClient.get(Uri.parse('$baseUrl/complaints/$id')).timeout(defaultTimeout);
         if (response.statusCode == 200) {
           return Complaint.fromJson(jsonDecode(response.body));
         }
@@ -1486,26 +1612,88 @@ class ApiService {
   }
 
   static Future<Map<String, dynamic>> getStats({bool forceRefresh = false}) async {
+    final now = DateTime.now();
+
+    // 1. Fresh in-memory cache hit (< 60s)
     if (!forceRefresh &&
         _cachedStats != null &&
         _statsCacheTime != null &&
-        DateTime.now().difference(_statsCacheTime!) < _cacheTtl) {
+        now.difference(_statsCacheTime!) < cacheFreshTtl) {
+      _isStatsStale = false;
+      _updateStaleNotifier();
       return _cachedStats!;
     }
 
+    // 2. Stale-While-Revalidate: Return cached stats immediately (< 24h old) and refresh in background
+    if (!forceRefresh &&
+        _cachedStats != null &&
+        _statsCacheTime != null &&
+        now.difference(_statsCacheTime!) < cacheMaxStale) {
+      _isStatsStale = true;
+      _updateStaleNotifier();
+      unawaited(_fetchFreshStatsSilently());
+      return _cachedStats!;
+    }
+
+    // 3. Try reading from persistent local cache if memory cache is null
+    if (!forceRefresh && _cachedStats == null) {
+      try {
+        final cachedJson = await readLocalCache('stats_public');
+        if (cachedJson != null) {
+          final stats = jsonDecode(cachedJson) as Map<String, dynamic>;
+          _cachedStats = stats;
+          _statsCacheTime = DateTime.now();
+          _isStatsStale = true;
+          _updateStaleNotifier();
+          unawaited(_fetchFreshStatsSilently());
+          return _cachedStats!;
+        }
+      } catch (_) {}
+    }
+
+    // 4. Fresh network fetch
+    return await _fetchFreshStats();
+  }
+
+  static Future<Map<String, dynamic>> _fetchFreshStats() async {
     try {
-      final response = await http.get(Uri.parse('$baseUrl/stats')).timeout(defaultTimeout);
+      final response = await _httpClient.get(Uri.parse('$baseUrl/stats')).timeout(defaultTimeout);
       if (response.statusCode == 200) {
         final stats = jsonDecode(response.body) as Map<String, dynamic>;
         _cachedStats = stats;
         _statsCacheTime = DateTime.now();
+        _isStatsStale = false;
+        _updateStaleNotifier();
+        unawaited(saveLocalCache('stats_public', response.body));
         return stats;
       } else {
         throw Exception('Failed to load stats');
       }
     } catch (e) {
+      if (_cachedStats != null) {
+        _isStatsStale = true;
+        _updateStaleNotifier();
+        return _cachedStats!;
+      }
       debugPrint('[ApiService][getStats] $e');
       throw Exception(sanitizeErrorMessage(e, 'Failed to load statistics.'));
+    }
+  }
+
+  static Future<void> _fetchFreshStatsSilently() async {
+    try {
+      final response = await _httpClient.get(Uri.parse('$baseUrl/stats')).timeout(defaultTimeout);
+      if (response.statusCode == 200) {
+        final stats = jsonDecode(response.body) as Map<String, dynamic>;
+        _cachedStats = stats;
+        _statsCacheTime = DateTime.now();
+        _isStatsStale = false;
+        _updateStaleNotifier();
+        unawaited(saveLocalCache('stats_public', response.body));
+      }
+    } catch (_) {
+      _isStatsStale = true;
+      _updateStaleNotifier();
     }
   }
 
@@ -1978,6 +2166,10 @@ class ApiService {
     if (authToken != null) {
       request.headers['Authorization'] = 'Bearer $authToken';
     }
+    // Attach Idempotency-Key and X-Request-ID to prevent duplicate submissions on retry/timeout
+    final idempotencyToken = 'cfx_${DateTime.now().millisecondsSinceEpoch}_${imageFile.name.hashCode.abs()}';
+    request.headers['Idempotency-Key'] = idempotencyToken;
+    request.headers['X-Request-ID'] = idempotencyToken;
     final bytes = preOptimizedBytes ?? await optimizeImageBytes(imageFile);
     request.files.add(
       http.MultipartFile.fromBytes('file', bytes, filename: imageFile.name),
@@ -2104,7 +2296,7 @@ class ApiService {
 
   static Future<List<AppNotification>> getNotifications() async {
     try {
-      final response = await http.get(
+      final response = await _httpClient.get(
         Uri.parse('$baseUrl/notifications'),
         headers: {'Authorization': 'Bearer $authToken'},
       ).timeout(defaultTimeout);
@@ -2123,7 +2315,7 @@ class ApiService {
   static Future<int> getUnreadNotificationCount() async {
     if (authToken == null) return 0;
     try {
-      final response = await http.get(
+      final response = await _httpClient.get(
         Uri.parse('$baseUrl/notifications/unread-count'),
         headers: {'Authorization': 'Bearer $authToken'},
       ).timeout(quickTimeout);

@@ -47,6 +47,16 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
   // Destination State
   LatLng? _destinationPoint;
   String? _destinationName;
+  String? _destinationAddress;
+  String? _destinationPhone;
+  bool _isRouteSaved = false;
+  bool _isOverviewMode = false;
+  bool _hasTriggeredArrivalDialog = false;
+
+  bool get _isSearchActive =>
+      _searchFocusNode.hasFocus ||
+      (_showSearchResults && _searchResults.isNotEmpty) ||
+      _isSearching;
 
   // Search State
   Timer? _debounceTimer;
@@ -112,6 +122,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       _ownsNavController = true;
     }
     _navController.addListener(_onNavigationStateChanged);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
 
     _weatherInfo = ApiService.lastWeatherInfo;
 
@@ -140,6 +151,16 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     }
   }
 
+  void _onSearchFocusChanged() {
+    if (mounted) {
+      setState(() {
+        if (_searchFocusNode.hasFocus) {
+          _showWeatherCard = false;
+        }
+      });
+    }
+  }
+
   void _onNavigationStateChanged() {
     if (!mounted) return;
     setState(() {
@@ -155,15 +176,20 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
           _selectedRouteIndex = 0;
         }
 
-        if (_autoCenterCamera && _userLat != null && _userLon != null) {
+        if (_autoCenterCamera && !_isOverviewMode && _userLat != null && _userLon != null) {
           _mapController.move(LatLng(_userLat!, _userLon!), 17);
         }
+      } else if (_navController.state.status == NavigationSessionStatus.arrived &&
+          !_hasTriggeredArrivalDialog) {
+        _hasTriggeredArrivalDialog = true;
+        _showArrivalDialog();
       }
     });
   }
 
   @override
   void dispose() {
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
     _navController.removeListener(_onNavigationStateChanged);
     if (_ownsNavController) {
       _navController.dispose();
@@ -384,6 +410,11 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     setState(() {
       _destinationPoint = LatLng(place.latitude, place.longitude);
       _destinationName = place.title;
+      _destinationAddress = place.subtitle;
+      _destinationPhone = null;
+      _isRouteSaved = false;
+      _isOverviewMode = false;
+      _hasTriggeredArrivalDialog = false;
       _searchController.text = place.title;
       _showSearchResults = false;
       _searchResults = [];
@@ -401,10 +432,41 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       });
       return;
     }
+
+    // Alternative route selection via map tap (Major Change 4)
+    if (_routes.length > 1) {
+      int tappedRouteIndex = -1;
+      double minDistance = 45.0; // 45m proximity threshold
+      for (int i = 0; i < _routes.length; i++) {
+        final dist = NavigationGeoUtils.pointToPolylineDistanceMeters(
+          point.latitude,
+          point.longitude,
+          _routes[i].coordinates,
+        );
+        if (dist < minDistance) {
+          minDistance = dist;
+          tappedRouteIndex = i;
+        }
+      }
+      if (tappedRouteIndex != -1 && tappedRouteIndex != _selectedRouteIndex) {
+        setState(() {
+          _selectedRouteIndex = tappedRouteIndex;
+          _fitCameraToSelectedRoute();
+        });
+        return;
+      }
+    }
+
     setState(() {
       _destinationPoint = point;
       _destinationName =
           '${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)}';
+      _destinationAddress =
+          '${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)}';
+      _destinationPhone = null;
+      _isRouteSaved = false;
+      _isOverviewMode = false;
+      _hasTriggeredArrivalDialog = false;
       _searchController.text = _destinationName!;
       _showSearchResults = false;
       _selectedComplaint = null;
@@ -419,6 +481,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       if (name != null && mounted) {
         setState(() {
           _destinationName = name;
+          _destinationAddress = name;
           _searchController.text = name;
         });
       }
@@ -538,15 +601,16 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       LatLng(maxLat, maxLon),
     );
 
+    final bottomPad = _isSheetCollapsed ? 120.0 : 600.0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       try {
         _mapController.fitCamera(
           CameraFit.bounds(
             bounds: bounds,
-            padding: const EdgeInsets.only(
-              top: 130,
-              bottom: 720,
+            padding: EdgeInsets.only(
+              top: 120,
+              bottom: bottomPad,
               left: 45,
               right: 45,
             ),
@@ -561,6 +625,11 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     setState(() {
       _destinationPoint = null;
       _destinationName = null;
+      _destinationAddress = null;
+      _destinationPhone = null;
+      _isRouteSaved = false;
+      _isOverviewMode = false;
+      _hasTriggeredArrivalDialog = false;
       _searchController.clear();
       _routes = [];
       _routeError = null;
@@ -578,6 +647,8 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     if (_routes.isEmpty || _selectedRouteIndex >= _routes.length || _destinationPoint == null) {
       return;
     }
+    _hasTriggeredArrivalDialog = false;
+    _isOverviewMode = false;
 
     // Explicitly verify GPS & location permissions before starting tracking
     // If a test position stream handler is configured, bypass hardware GPS check
@@ -742,30 +813,26 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                 userAgentPackageName: 'com.civicfix.civicfix_app',
               ),
 
-              // Polyline Layer for Routes
+              // Polyline Layer for Routes (Major Change 4: Hierarchy & Contrast)
               if (_routes.isNotEmpty)
                 PolylineLayer(
                   polylines: [
-                    // Render non-selected routes first (underneath)
+                    // Render non-selected alternative routes first (subtle Slate/Grey)
                     for (int i = 0; i < _routes.length; i++)
                       if (i != _selectedRouteIndex)
                         Polyline(
                           points: _routes[i].coordinates,
-                          strokeWidth: 4.5,
-                          color: isDark
-                              ? const Color(0xFF64748B)
-                              : const Color(0xFF94A3B8),
+                          strokeWidth: 4.0,
+                          color: const Color(0xFF64748B),
                         ),
-                    // Render selected route prominently on top
+                    // Render selected route prominently on top (Teal #0D9488 with Dark Teal casing #042F2E)
                     if (_selectedRouteIndex < _routes.length)
                       Polyline(
                         points: _routes[_selectedRouteIndex].coordinates,
-                        strokeWidth: 6.5,
-                        color: _routes[_selectedRouteIndex].isCivicSmart
-                            ? const Color(0xFF0D9488) // CivicFix Brand Teal
-                            : const Color(0xFF3B82F6), // Blue
-                        borderColor: Colors.white,
-                        borderStrokeWidth: 1.5,
+                        strokeWidth: 6.0,
+                        color: const Color(0xFF0D9488),
+                        borderColor: const Color(0xFF042F2E),
+                        borderStrokeWidth: 2.0,
                       ),
                   ],
                 ),
@@ -1039,13 +1106,23 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                   if (_showSearchResults && _searchResults.isNotEmpty)
                     Container(
                       margin: const EdgeInsets.only(top: 8),
-                      constraints: const BoxConstraints(maxHeight: 250),
+                      constraints: BoxConstraints(
+                        maxHeight: math.max(
+                          120.0,
+                          math.min(
+                            280.0,
+                            MediaQuery.of(context).size.height -
+                                MediaQuery.of(context).viewInsets.bottom -
+                                140.0,
+                          ),
+                        ),
+                      ),
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF1E293B) : Colors.white,
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.15),
+                            color: Colors.black.withValues(alpha: 0.18),
                             blurRadius: 18,
                             offset: const Offset(0, 6),
                           ),
@@ -1054,67 +1131,70 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                           color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
                         ),
                       ),
-                      child: ListView.separated(
-                        key: const Key('search_results_list'),
-                        padding: EdgeInsets.zero,
-                        shrinkWrap: true,
-                        itemCount: _searchResults.length,
-                        separatorBuilder: (_, _) => Divider(
-                          height: 1,
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: ListView.separated(
+                          key: const Key('search_results_list'),
+                          padding: EdgeInsets.zero,
+                          shrinkWrap: true,
+                          itemCount: _searchResults.length,
+                          separatorBuilder: (_, _) => Divider(
+                            height: 1,
+                            color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                          ),
+                          itemBuilder: (context, index) {
+                            final place = _searchResults[index];
+                            return Material(
+                              color: Colors.transparent,
+                              child: ListTile(
+                                leading: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    Icons.place_outlined,
+                                    color: Color(0xFF0D9488),
+                                    size: 20,
+                                  ),
+                                ),
+                                title: Text(
+                                  place.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  place.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                  ),
+                                ),
+                                trailing: place.distanceMeters != null
+                                    ? Text(
+                                        place.distanceMeters! >= 1000
+                                            ? '${(place.distanceMeters! / 1000).toStringAsFixed(1)} km'
+                                            : '${place.distanceMeters!.round()} m',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF0D9488),
+                                        ),
+                                      )
+                                    : null,
+                                onTap: () => _selectDestination(place),
+                              ),
+                            );
+                          },
                         ),
-                        itemBuilder: (context, index) {
-                          final place = _searchResults[index];
-                          return Material(
-                            color: Colors.transparent,
-                            child: ListTile(
-                              leading: Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF0D9488).withValues(alpha: 0.12),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.place_outlined,
-                                  color: Color(0xFF0D9488),
-                                  size: 20,
-                                ),
-                              ),
-                              title: Text(
-                                place.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                ),
-                              ),
-                              subtitle: Text(
-                                place.subtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                                ),
-                              ),
-                              trailing: place.distanceMeters != null
-                                  ? Text(
-                                      place.distanceMeters! >= 1000
-                                          ? '${(place.distanceMeters! / 1000).toStringAsFixed(1)} km'
-                                          : '${place.distanceMeters!.round()} m',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w500,
-                                        color: Color(0xFF0D9488),
-                                      ),
-                                    )
-                                  : null,
-                              onTap: () => _selectDestination(place),
-                            ),
-                          );
-                        },
                       ),
                     ),
 
@@ -1269,19 +1349,20 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
           ),
 
           // 3. Compact Complaint Detail Card OR Weather Summary Card
-          if (!_navController.isNavigating) ...[
+          // Major Change 1: Automatically suppressed when search is active or navigation is running
+          if (!_navController.isNavigating && !_isSearchActive) ...[
             if (_selectedComplaint != null)
               Positioned(
                 top: 130,
                 left: 16,
-                right: 64, // Keep room for floating action buttons
+                right: 72, // Keep room for floating action buttons
                 child: _buildComplaintDetailCard(isDark),
               )
             else if (_showWeatherCard)
               Positioned(
                 top: 130,
                 left: 16,
-                right: 64, // Keep room for floating action buttons
+                right: 72, // Keep room for floating action buttons
                 child: _buildWeatherSummaryCard(isDark),
               )
             else
@@ -1292,205 +1373,250 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
               ),
           ],
 
-          // 4. Floating Action Controls (Right Side)
-          PositionBar(
-            top: 130,
-            right: 16,
-            bottom: 220,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // 1. Emergency SOS Button
-                  _buildMapActionButton(
-                    key: const Key('emergency_sos_button'),
-                    icon: Icons.emergency_rounded,
-                    tooltip: 'Emergency & Safety Hub',
-                    backgroundColor: const Color(0xFFDC2626),
-                    iconColor: Colors.white,
-                    onTap: _openEmergencySafetyHub,
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // 2. Night Safety Mode Toggle Button
-                  _buildMapActionButton(
-                    key: const Key('night_safety_toggle_button'),
-                    icon: _nightSafetyMode ? Icons.nightlight_round : Icons.wb_sunny_outlined,
-                    tooltip: _nightSafetyMode ? 'Night Safety: Active' : 'Night Safety: Inactive',
-                    backgroundColor: _nightSafetyMode ? const Color(0xFF4338CA) : null,
-                    iconColor: _nightSafetyMode ? const Color(0xFFFDE68A) : null,
-                    onTap: () {
-                      setState(() => _nightSafetyMode = !_nightSafetyMode);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            _nightSafetyMode
-                                ? 'Night Safety Mode enabled. Highlighting streetlight defect reports.'
-                                : 'Night Safety Mode disabled.',
-                          ),
-                          duration: const Duration(seconds: 2),
-                        ),
-                      );
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // 3. Consent-Based Trip Sharing Button
-                  _buildMapActionButton(
-                    key: const Key('share_trip_button'),
-                    icon: _isTripSharingActive ? Icons.share_location_rounded : Icons.share_rounded,
-                    tooltip: _isTripSharingActive ? 'Trip Sharing Active' : 'Share Trip Progress',
-                    backgroundColor: _isTripSharingActive ? const Color(0xFF065F46) : null,
-                    iconColor: _isTripSharingActive ? const Color(0xFF6EE7B7) : null,
-                    onTap: _openShareTripDialog,
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // 4. Weather & Rain Intelligence Toggle Button
-                  _buildMapActionButton(
-                    key: const Key('weather_toggle_button'),
-                    icon: _showWeatherCard ? Icons.cloud_rounded : Icons.cloud_outlined,
-                    tooltip: _showWeatherCard ? 'Hide Weather & Rain' : 'Show Weather & Rain',
-                    backgroundColor: _showWeatherCard ? const Color(0xFF0284C7) : null,
-                    iconColor: _showWeatherCard ? Colors.white : const Color(0xFF0284C7),
-                    onTap: () {
-                      setState(() => _showWeatherCard = !_showWeatherCard);
-                      if (_showWeatherCard && _weatherInfo == null && !_loadingWeather) {
-                        _fetchWeather();
-                      }
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // 5. Travel Mode (Drive / Walk) Toggle Button
-                  _buildMapActionButton(
-                    key: const Key('travel_mode_toggle_button'),
-                    icon: _travelMode == 'walking'
-                        ? Icons.directions_walk_rounded
-                        : Icons.directions_car_rounded,
-                    tooltip: _travelMode == 'walking'
-                        ? 'Pedestrian Mode (Active)'
-                        : 'Driving Mode (Active)',
-                    backgroundColor: _travelMode == 'walking' ? const Color(0xFF0D9488) : null,
-                    iconColor: _travelMode == 'walking' ? Colors.white : const Color(0xFF0D9488),
-                    onTap: () {
-                      setState(() {
-                        _travelMode = _travelMode == 'walking' ? 'driving' : 'walking';
-                      });
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            _travelMode == 'walking'
-                                ? 'Switched to Walking Mode (OSRM Pedestrian Routing).'
-                                : 'Switched to Driving Mode.',
-                          ),
-                          duration: const Duration(seconds: 2),
-                        ),
-                      );
-                      if (_destinationPoint != null && _userLat != null && _userLon != null) {
-                        _fetchRoutes();
-                      }
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // 6. City Assist & Essential Places Button
-                  _buildMapActionButton(
-                    key: const Key('city_assist_button'),
-                    icon: Icons.explore_rounded,
-                    tooltip: 'City Assist & Essential Places',
-                    backgroundColor: const Color(0xFF4F46E5),
-                    iconColor: Colors.white,
-                    onTap: _openCityAssistSheet,
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  // 5. Recenter GPS Button
-                  _buildMapActionButton(
-                    icon: Icons.my_location_rounded,
-                    tooltip: 'Recenter GPS',
-                    loading: _loadingLocation,
-                    onTap: () {
-                      if (_userLat != null && _userLon != null) {
-                        _mapController.move(LatLng(_userLat!, _userLon!), 15);
-                      } else {
-                        _initUserLocation();
-                      }
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  if (_routes.isNotEmpty) ...[
-                    _buildMapActionButton(
-                      icon: Icons.zoom_out_map_rounded,
-                      tooltip: 'Fit Route',
-                      onTap: _fitCameraToSelectedRoute,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-
-                  _buildMapActionButton(
-                    icon: _showCivicHazards ? Icons.shield_rounded : Icons.shield_outlined,
-                    tooltip: _showCivicHazards ? 'Hide Civic Hazards' : 'Show Civic Hazards',
-                    onTap: () {
-                      setState(() {
-                        _showCivicHazards = !_showCivicHazards;
-                      });
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  _buildMapActionButton(
-                    icon: Icons.refresh_rounded,
-                    tooltip: 'Refresh Civic Data',
-                    loading: _loadingComplaints,
-                    onTap: () async {
-                      await _fetchCivicComplaints(forceRefresh: true);
-                      if (_destinationPoint != null && _userLat != null) {
-                        _fetchRoutes();
-                      }
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  _buildMapActionButton(
-                    icon: Icons.add_rounded,
-                    tooltip: 'Zoom In',
-                    onTap: () {
-                      _mapController.move(
-                        _mapController.camera.center,
-                        _mapController.camera.zoom + 1,
-                      );
-                    },
-                    isDark: isDark,
-                  ),
-                  const SizedBox(height: 10),
-
-                  _buildMapActionButton(
-                    icon: Icons.remove_rounded,
-                    tooltip: 'Zoom Out',
-                    onTap: () {
-                      _mapController.move(
-                        _mapController.camera.center,
-                        _mapController.camera.zoom - 1,
-                      );
-                    },
-                    isDark: isDark,
-                  ),
-                ],
+          // 4. Compact Floating Action Cluster (Right Side)
+          if (!_navController.isNavigating) ...[
+            // Distinct Emergency SOS Button (Top Right)
+            Positioned(
+              top: 130,
+              right: 16,
+              child: _buildMapActionButton(
+                key: const Key('emergency_sos_button'),
+                icon: Icons.emergency_rounded,
+                tooltip: 'Emergency & Safety Hub',
+                backgroundColor: const Color(0xFFDC2626),
+                iconColor: Colors.white,
+                onTap: _openEmergencySafetyHub,
+                isDark: isDark,
               ),
             ),
-          ),
+
+            // Compact Tools Capsule (Weather, Night Safety, Mode, City Assist, Share Trip, Hazards, Refresh)
+            Positioned(
+              top: 184,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                decoration: BoxDecoration(
+                  color: (isDark ? const Color(0xFF1E293B) : Colors.white)
+                      .withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 12,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                  border: Border.all(
+                    color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Weather & Rain Intelligence Toggle Button
+                    _buildCompactClusterButton(
+                      key: const Key('weather_toggle_button'),
+                      icon: _showWeatherCard ? Icons.cloud_rounded : Icons.cloud_outlined,
+                      tooltip: _showWeatherCard ? 'Hide Weather & Rain' : 'Show Weather & Rain',
+                      iconColor: const Color(0xFF0284C7),
+                      onTap: () {
+                        setState(() => _showWeatherCard = !_showWeatherCard);
+                        if (_showWeatherCard && _weatherInfo == null && !_loadingWeather) {
+                          _fetchWeather();
+                        }
+                      },
+                      isDark: isDark,
+                    ),
+                    // Night Safety Mode Toggle Button
+                    _buildCompactClusterButton(
+                      key: const Key('night_safety_toggle_button'),
+                      icon: _nightSafetyMode ? Icons.nightlight_round : Icons.wb_sunny_outlined,
+                      tooltip: _nightSafetyMode ? 'Night Safety: Active' : 'Night Safety: Inactive',
+                      iconColor: _nightSafetyMode ? const Color(0xFFF59E0B) : null,
+                      onTap: () {
+                        setState(() => _nightSafetyMode = !_nightSafetyMode);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              _nightSafetyMode
+                                  ? 'Night Safety Mode enabled. Highlighting streetlight defect reports.'
+                                  : 'Night Safety Mode disabled.',
+                            ),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      isDark: isDark,
+                    ),
+                    // Travel Mode (Drive / Walk) Toggle Button
+                    _buildCompactClusterButton(
+                      key: const Key('travel_mode_toggle_button'),
+                      icon: _travelMode == 'walking'
+                          ? Icons.directions_walk_rounded
+                          : Icons.directions_car_rounded,
+                      tooltip: _travelMode == 'walking'
+                          ? 'Pedestrian Mode (Active)'
+                          : 'Driving Mode (Active)',
+                      iconColor: _travelMode == 'walking' ? const Color(0xFF0D9488) : null,
+                      onTap: () {
+                        setState(() {
+                          _travelMode = _travelMode == 'walking' ? 'driving' : 'walking';
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              _travelMode == 'walking'
+                                  ? 'Switched to Walking Mode (OSRM Pedestrian Routing).'
+                                  : 'Switched to Driving Mode.',
+                            ),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
+                        if (_destinationPoint != null && _userLat != null && _userLon != null) {
+                          _fetchRoutes();
+                        }
+                      },
+                      isDark: isDark,
+                    ),
+                    // City Assist & Essential Places Button
+                    _buildCompactClusterButton(
+                      key: const Key('city_assist_button'),
+                      icon: Icons.explore_rounded,
+                      tooltip: 'City Assist & Essential Places',
+                      iconColor: const Color(0xFF4F46E5),
+                      onTap: _openCityAssistSheet,
+                      isDark: isDark,
+                    ),
+                    // Consent-Based Trip Sharing Button
+                    _buildCompactClusterButton(
+                      key: const Key('share_trip_button'),
+                      icon: _isTripSharingActive ? Icons.share_location_rounded : Icons.share_rounded,
+                      tooltip: _isTripSharingActive ? 'Trip Sharing Active' : 'Share Trip Progress',
+                      iconColor: _isTripSharingActive ? const Color(0xFF059669) : null,
+                      onTap: _openShareTripDialog,
+                      isDark: isDark,
+                    ),
+                    // Civic Hazards Toggle Button
+                    _buildCompactClusterButton(
+                      icon: _showCivicHazards ? Icons.shield_rounded : Icons.shield_outlined,
+                      tooltip: _showCivicHazards ? 'Hide Civic Hazards' : 'Show Civic Hazards',
+                      iconColor: _showCivicHazards ? const Color(0xFF0D9488) : null,
+                      onTap: () {
+                        setState(() {
+                          _showCivicHazards = !_showCivicHazards;
+                        });
+                      },
+                      isDark: isDark,
+                    ),
+                    // Refresh Civic Data Button
+                    _buildCompactClusterButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: 'Refresh Civic Data',
+                      loading: _loadingComplaints,
+                      onTap: () async {
+                        await _fetchCivicComplaints(forceRefresh: true);
+                        if (_destinationPoint != null && _userLat != null) {
+                          _fetchRoutes();
+                        }
+                      },
+                      isDark: isDark,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Bottom Recenter & Zoom Pill (Positioned neatly above bottom sheet)
+            Positioned(
+              bottom: _routes.isNotEmpty ? (_isSheetCollapsed ? 90.0 : 260.0) : 32.0,
+              right: 16,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: (isDark ? const Color(0xFF1E293B) : Colors.white)
+                      .withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                  border: Border.all(
+                    color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: _loadingLocation
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFF0D9488),
+                              ),
+                            )
+                          : const Icon(Icons.my_location_rounded),
+                      tooltip: 'Recenter GPS',
+                      iconSize: 20,
+                      color: const Color(0xFF0D9488),
+                      onPressed: _loadingLocation
+                          ? null
+                          : () {
+                              if (_userLat != null && _userLon != null) {
+                                _mapController.move(LatLng(_userLat!, _userLon!), 15);
+                              } else {
+                                _initUserLocation();
+                              }
+                            },
+                    ),
+                    if (_routes.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(Icons.zoom_out_map_rounded),
+                        tooltip: 'Fit Route',
+                        iconSize: 20,
+                        color: isDark ? Colors.white70 : const Color(0xFF475569),
+                        onPressed: _fitCameraToSelectedRoute,
+                      ),
+                    Divider(
+                      height: 1,
+                      indent: 6,
+                      endIndent: 6,
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.add_rounded),
+                      tooltip: 'Zoom In',
+                      iconSize: 20,
+                      color: isDark ? Colors.white70 : const Color(0xFF475569),
+                      onPressed: () {
+                        _mapController.move(
+                          _mapController.camera.center,
+                          _mapController.camera.zoom + 1,
+                        );
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.remove_rounded),
+                      tooltip: 'Zoom Out',
+                      iconSize: 20,
+                      color: isDark ? Colors.white70 : const Color(0xFF475569),
+                      onPressed: () {
+                        _mapController.move(
+                          _mapController.camera.center,
+                          _mapController.camera.zoom - 1,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
 
           // 5. Calculating Routes Loading Indicator
           if (_calculatingRoutes)
@@ -2223,6 +2349,44 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     );
   }
 
+  // ---------------- Compact Cluster Button Helper ----------------
+  Widget _buildCompactClusterButton({
+    Key? key,
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    required bool isDark,
+    bool loading = false,
+    Color? iconColor,
+  }) {
+    final defaultColor = isDark ? Colors.white70 : const Color(0xFF334155);
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        key: key,
+        onTap: loading ? null : onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: loading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFF0D9488),
+                  ),
+                )
+              : Icon(
+                  icon,
+                  size: 20,
+                  color: iconColor ?? defaultColor,
+                ),
+        ),
+      ),
+    );
+  }
+
   // ---------------- Route Comparison & Civic-Smart Bottom Sheet ----------------
   Widget _buildRouteComparisonSheet(bool isDark) {
     final selectedRoute = _routes[_selectedRouteIndex];
@@ -2232,105 +2396,525 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     );
 
     if (_isSheetCollapsed) {
-      return Container(
-        key: const Key('collapsed_route_bar'),
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.16),
-              blurRadius: 16,
-              offset: const Offset(0, -2),
+      return _buildCollapsedRouteBar(selectedRoute, isDark);
+    }
+
+    if (_showSteps) {
+      return _buildStepsView(selectedRoute, isDark);
+    }
+
+    return _buildRoutePreviewSheet(selectedRoute, recommendedRoute, isDark);
+  }
+
+  Widget _buildCollapsedRouteBar(SmartRoute selectedRoute, bool isDark) {
+    return Container(
+      key: const Key('collapsed_route_bar'),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 16,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                onTap: () => setState(() => _isSheetCollapsed = false),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          selectedRoute.formattedDuration,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '(${selectedRoute.formattedDistance})',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.shield_outlined,
+                          size: 13,
+                          color: _getRiskLevelColor(selectedRoute.civicRiskLevel),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          selectedRoute.nearbyComplaintsCount == 0
+                              ? 'Safe corridor • Tap to expand'
+                              : '${selectedRoute.nearbyComplaintsCount} hazard(s) • Tap to expand',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.expand_less_rounded),
+              tooltip: 'Expand route details',
+              onPressed: () => setState(() => _isSheetCollapsed = false),
+            ),
+            const SizedBox(width: 4),
+            ElevatedButton.icon(
+              key: const Key('start_navigation_button_collapsed'),
+              onPressed: _startNavigation,
+              icon: const Icon(Icons.navigation_rounded, size: 16),
+              label: const Text('Start'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0D9488),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
             ),
           ],
         ),
-        child: SafeArea(
-          top: false,
-          child: Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _isSheetCollapsed = false),
+      ),
+    );
+  }
+
+  // ---------------- Major Change 2: Dedicated Steps View ----------------
+  Widget _buildStepsView(SmartRoute selectedRoute, bool isDark) {
+    return Container(
+      key: const Key('steps_view_sheet'),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.80,
+      ),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.18),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Drag handle (tap to hide steps)
+          GestureDetector(
+            onTap: () => setState(() => _showSteps = false),
+            child: Container(
+              margin: const EdgeInsets.only(top: 10, bottom: 6),
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+
+          // Steps Header
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                  tooltip: 'Back to Route Overview',
+                  onPressed: () => setState(() => _showSteps = false),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
                   child: Column(
-                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Text(
-                            selectedRoute.formattedDuration,
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : const Color(0xFF0F172A),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '(${selectedRoute.formattedDistance})',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        'Turn-by-turn Directions',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
                       ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.shield_outlined,
-                            size: 13,
-                            color: _getRiskLevelColor(selectedRoute.civicRiskLevel),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            selectedRoute.nearbyComplaintsCount == 0
-                                ? 'Safe corridor • Tap to expand'
-                                : '${selectedRoute.nearbyComplaintsCount} hazard(s) • Tap to expand',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        '${selectedRoute.formattedDuration} • ${selectedRoute.formattedDistance}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ),
-              IconButton(
-                icon: const Icon(Icons.expand_less_rounded),
-                tooltip: 'Expand route details',
-                onPressed: () => setState(() => _isSheetCollapsed = false),
-              ),
-              const SizedBox(width: 4),
-              ElevatedButton.icon(
-                key: const Key('start_navigation_button_collapsed'),
-                onPressed: _startNavigation,
-                icon: const Icon(Icons.navigation_rounded, size: 16),
-                label: const Text('Start'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  elevation: 0,
+                TextButton.icon(
+                  key: const Key('view_steps_button'),
+                  onPressed: () => setState(() => _showSteps = false),
+                  icon: const Icon(Icons.expand_less_rounded, size: 18, color: Color(0xFF0D9488)),
+                  label: const Text(
+                    'Hide Steps',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF0D9488),
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+
+          // Route Switcher Pills Bar (if multiple routes)
+          if (_routes.length > 1)
+            Container(
+              height: 38,
+              margin: const EdgeInsets.only(bottom: 6),
+              child: ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                scrollDirection: Axis.horizontal,
+                itemCount: _routes.length,
+                itemBuilder: (context, idx) {
+                  final r = _routes[idx];
+                  final isSelected = idx == _selectedRouteIndex;
+                  String label;
+                  if (r.isCivicSmart) {
+                    label = 'Civic-Smart';
+                  } else if (r.isFastest) {
+                    label = 'Fastest';
+                  } else if (r.isShortest) {
+                    label = 'Shortest';
+                  } else {
+                    label = 'Route ${idx + 1}';
+                  }
+
+                  return GestureDetector(
+                    key: Key('steps_route_pill_$idx'),
+                    onTap: () {
+                      setState(() => _selectedRouteIndex = idx);
+                      _fitCameraToSelectedRoute();
+                    },
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? const Color(0xFF0D9488)
+                            : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9)),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: isSelected
+                              ? const Color(0xFF0D9488)
+                              : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: isSelected
+                                  ? Colors.white
+                                  : (isDark ? Colors.white70 : const Color(0xFF334155)),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            r.formattedDuration,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isSelected
+                                  ? Colors.white.withValues(alpha: 0.85)
+                                  : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+
+          const Divider(height: 1),
+
+          // Maneuvers List (Dedicated, vertically scrollable)
+          Expanded(
+            child: selectedRoute.steps.isEmpty
+                ? _buildEmptyStepsState(isDark)
+                : ListView.separated(
+                    key: const Key('route_steps_list'),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    itemCount: selectedRoute.steps.length,
+                    separatorBuilder: (_, _) => Divider(
+                      height: 1,
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                    ),
+                    itemBuilder: (context, stepIndex) {
+                      final step = selectedRoute.steps[stepIndex];
+                      final isIntermediateStop =
+                          step.instruction.toLowerCase().contains('arrive at stop');
+                      final isFinalArrival =
+                          step.maneuverType == 'arrive' ||
+                          step.instruction.toLowerCase().contains('arrive at destination');
+
+                      if (isIntermediateStop) {
+                        return Container(
+                          margin: const EdgeInsets.symmetric(vertical: 6),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.place_rounded, color: Color(0xFFF59E0B), size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  step.instruction,
+                                  softWrap: true,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: Color(0xFFD97706),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      if (isFinalArrival) {
+                        return Container(
+                          margin: const EdgeInsets.symmetric(vertical: 6),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFF10B981).withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.flag_rounded, color: Color(0xFF10B981), size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  step.instruction,
+                                  softWrap: true,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                    color: Color(0xFF059669),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                _getManeuverIcon(step.maneuverType, step.maneuverModifier),
+                                size: 18,
+                                color: const Color(0xFF0D9488),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    step.instruction,
+                                    softWrap: true,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  if (step.name.isNotEmpty && step.name != step.instruction) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      step.name,
+                                      softWrap: true,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w500,
+                                        color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              step.distanceMeters >= 1000
+                                  ? '${(step.distanceMeters / 1000).toStringAsFixed(1)} km'
+                                  : '${step.distanceMeters.round()} m',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+
+          // Bottom Action Bar in Steps View
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+              child: Row(
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => setState(() => _showSteps = false),
+                    icon: const Icon(Icons.arrow_back_rounded, size: 16),
+                    label: const Text('Back'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: isDark ? Colors.white : const Color(0xFF475569),
+                      side: BorderSide(
+                        color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    icon: const Icon(Icons.share_rounded, size: 20),
+                    tooltip: 'Share Route',
+                    onPressed: _shareSelectedRoute,
+                    style: IconButton.styleFrom(
+                      backgroundColor: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                      padding: const EdgeInsets.all(12),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      key: const Key('start_navigation_button'),
+                      onPressed: _startNavigation,
+                      icon: const Icon(Icons.navigation_rounded, size: 18),
+                      label: const Text('Start Navigation'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        elevation: 0,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyStepsState(bool isDark) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.alt_route_rounded,
+              size: 44,
+              color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Turn-by-turn maneuvers not available from routing service for this segment.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white70 : const Color(0xFF475569),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Follow highlighted corridor on map.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+              ),
+            ),
+          ],
         ),
-      );
-    }
+      ),
+    );
+  }
+
+  // ---------------- Major Change 4: Google Maps-Style Route Preview ----------------
+  Widget _buildRoutePreviewSheet(
+    SmartRoute selectedRoute,
+    SmartRoute recommendedRoute,
+    bool isDark,
+  ) {
+    final etaStr = _formatEta(selectedRoute.durationSeconds);
 
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height *
-            (_showSteps ? 0.72 : (_nightSafetyMode ? 0.62 : 0.54)),
+        maxHeight: math.min(
+          520.0,
+          MediaQuery.of(context).size.height * (_nightSafetyMode ? 0.78 : 0.72),
+        ),
       ),
       decoration: BoxDecoration(
         color: isDark ? const Color(0xFF1E293B) : Colors.white,
@@ -2346,7 +2930,7 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Drag Handle (tap to minimize)
+          // Drag Handle
           GestureDetector(
             onTap: () => setState(() => _isSheetCollapsed = true),
             child: Container(
@@ -2360,521 +2944,132 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
             ),
           ),
 
-          // Route Comparison Header
+          // Destination Header (Google Maps-Style)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Expanded(
-                  child: Text(
-                    _routes.length > 1
-                        ? 'Available Routes (${_routes.length})'
-                        : 'Route Details',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white : const Color(0xFF0F172A),
-                    ),
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => setState(() => _showSteps = !_showSteps),
-                      icon: Icon(
-                        _showSteps ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                        size: 18,
-                        color: const Color(0xFF0D9488),
-                      ),
-                      label: Text(
-                        _showSteps ? 'Hide Steps' : 'View Steps',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0D9488),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
-                      tooltip: 'Minimize sheet',
-                      onPressed: () => setState(() => _isSheetCollapsed = true),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // Civic-Smart Recommendation & Intelligence Card / Banner
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Phase 5: Travel Mode & Stops Counter Badges
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                    child: Row(
-                      children: [
-                        Container(
-                          key: const Key('travel_mode_badge'),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: _travelMode == 'walking'
-                                ? const Color(0xFF0D9488).withValues(alpha: 0.15)
-                                : const Color(0xFF3B82F6).withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: _travelMode == 'walking'
-                                  ? const Color(0xFF0D9488).withValues(alpha: 0.3)
-                                  : const Color(0xFF3B82F6).withValues(alpha: 0.3),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _travelMode == 'walking'
-                                    ? Icons.directions_walk_rounded
-                                    : Icons.directions_car_rounded,
-                                size: 14,
-                                color: _travelMode == 'walking'
-                                    ? const Color(0xFF0D9488)
-                                    : const Color(0xFF2563EB),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                _travelMode == 'walking' ? 'Pedestrian Route' : 'Driving Route',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: _travelMode == 'walking'
-                                      ? const Color(0xFF0D9488)
-                                      : const Color(0xFF2563EB),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_waypoints.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            key: const Key('stops_count_badge'),
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: const Color(0xFFF59E0B).withValues(alpha: 0.3),
-                              ),
-                            ),
-                            child: Text(
-                              '${_waypoints.length} stop${_waypoints.length > 1 ? 's' : ''}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFFD97706),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                  // Phase 5: Along My Route Intermediate Stops List
-                  if (_waypoints.isNotEmpty)
-                    Container(
-                      key: const Key('along_my_route_section'),
-                      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.alt_route_rounded, size: 14, color: Color(0xFFF59E0B)),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    'Along My Route Stops',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: isDark ? Colors.white : const Color(0xFF1E293B),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Text(
-                                'Destination preserved',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          ..._waypoints.asMap().entries.map((entry) {
-                            final idx = entry.key;
-                            final wp = entry.value;
-                            return Container(
-                              key: Key('waypoint_item_$idx'),
-                              margin: const EdgeInsets.only(bottom: 3),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 9,
-                                    backgroundColor: const Color(0xFFF59E0B),
-                                    child: Text(
-                                      '${idx + 1}',
-                                      style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      wp.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: isDark ? Colors.white : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    key: Key('reorder_up_waypoint_$idx'),
-                                    icon: const Icon(Icons.arrow_upward_rounded, size: 14),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
-                                    onPressed: idx > 0 ? () => _moveWaypointUp(idx) : null,
-                                  ),
-                                  IconButton(
-                                    key: Key('reorder_down_waypoint_$idx'),
-                                    icon: const Icon(Icons.arrow_downward_rounded, size: 14),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
-                                    onPressed: idx < _waypoints.length - 1 ? () => _moveWaypointDown(idx) : null,
-                                  ),
-                                  IconButton(
-                                    key: Key('remove_waypoint_$idx'),
-                                    icon: const Icon(Icons.close_rounded, size: 14, color: Colors.red),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
-                                    onPressed: () => _removeWaypoint(idx),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
-                        ],
-                      ),
-                    ),
-
-                  Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF0F2F2D).withValues(alpha: 0.5)
-                      : const Color(0xFFF0FDF4),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: const Color(0xFF0D9488).withValues(alpha: 0.35),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.verified_user_rounded,
-                      size: 16,
-                      color: Color(0xFF0D9488),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Civic-Smart Recommendation',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: _getRiskLevelColor(selectedRoute.civicRiskLevel)
-                            .withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        'Risk: ${selectedRoute.civicRiskLevel} (${selectedRoute.civicRiskScore.toStringAsFixed(1)})',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: _getRiskLevelColor(selectedRoute.civicRiskLevel),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  recommendedRoute.recommendationReason ??
-                      'Civic risk score based on real unresolved citizen complaints along route corridor.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
-                  ),
-                ),
-                // Category breakdown chips if any hazards detected on active route
-                if (selectedRoute.categoryBreakdown.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 4,
-                    runSpacing: 4,
-                    children: selectedRoute.categoryBreakdown.entries.map((entry) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: _getCategoryColor(entry.key).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '${entry.value} ${entry.key}',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: _getCategoryColor(entry.key),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ],
-                // Comparison between fastest route and recommended civic route
-                if (_routes.length > 1) ...[
-                  Builder(
-                    builder: (context) {
-                      final fastestRoute = _routes.firstWhere(
-                        (r) => r.isFastest,
-                        orElse: () => _routes.first,
-                      );
-                      if (fastestRoute.id != recommendedRoute.id) {
-                        final diffMinutes = ((recommendedRoute.durationSeconds - fastestRoute.durationSeconds) / 60).round();
-                        final hazardsAvoided = fastestRoute.nearbyComplaintsCount - recommendedRoute.nearbyComplaintsCount;
-                        return Container(
-                          margin: const EdgeInsets.only(top: 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.compare_arrows_rounded, size: 14, color: Color(0xFF0D9488)),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  'Fastest vs Civic-Smart: Avoids $hazardsAvoided hazard(s) for +$diffMinutes min extra time.',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-                      return const SizedBox.shrink();
-                    },
-                  ),
-                ],
-
-                // Phase 3: Night Safety & Illumination Intelligence Card
-                if (_nightSafetyMode) ...[
-                  Container(
-                    key: const Key('night_safety_insights_card'),
-                    margin: const EdgeInsets.only(top: 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isDark ? const Color(0xFF1E1E38) : const Color(0xFFFEF3C7),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isDark ? const Color(0xFF6366F1) : const Color(0xFFF59E0B),
-                        width: 1.2,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.nightlight_round,
-                              size: 15,
-                              color: Color(0xFFD97706),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Night Safety & Streetlight Intelligence',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
-                                ),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFD97706).withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${selectedRoute.categoryBreakdown['Street Light'] ?? 0} streetlight report(s)',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFFD97706),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Streetlight alerts are citizen reports of non-working lights, not photometric illumination measurements. Route choice remains at your discretion.',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF78350F),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-
-                // Phase 4: Weather & Waterlogging Intelligence Section
-                Container(
-                  margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0284C7).withValues(alpha: isDark ? 0.15 : 0.08),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: const Color(0xFF0284C7).withValues(alpha: 0.25),
-                    ),
-                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.water_drop_rounded,
-                            size: 15,
-                            color: Color(0xFF0284C7),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Weather & Waterlogging Intelligence',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? const Color(0xFFBAE6FD) : const Color(0xFF0369A1),
-                              ),
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0284C7).withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '${selectedRoute.waterloggingComplaintsCount} waterlogging report(s)',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF0284C7),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
                       Text(
-                        selectedRoute.waterloggingIntelligence?.assessment.isNotEmpty == true
-                            ? selectedRoute.waterloggingIntelligence!.assessment
-                            : (selectedRoute.waterloggingComplaintsCount == 0
-                                ? 'No unresolved waterlogging complaints reported along this route corridor.'
-                                : '${selectedRoute.waterloggingComplaintsCount} waterlogging hazard(s) reported along route corridor.'),
+                        _destinationName ?? 'Route Destination',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 10,
-                          color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      if (_destinationAddress != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          _destinationAddress!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 2),
                       Text(
-                        'Waterlogging estimates are derived from citizen reports and Open-Meteo weather data, not certified flood sensors. Route choice remains at your discretion.',
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontStyle: FontStyle.italic,
-                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                        'Arrive by $etaStr • ${selectedRoute.formattedDuration} (${selectedRoute.formattedDistance})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF0D9488),
                         ),
                       ),
                     ],
                   ),
                 ),
+                // Travel Mode Quick Switcher in Header
+                InkWell(
+                  key: const Key('travel_mode_preview_toggle'),
+                  onTap: () {
+                    setState(() {
+                      _travelMode = _travelMode == 'walking' ? 'driving' : 'walking';
+                    });
+                    if (_destinationPoint != null && _userLat != null && _userLon != null) {
+                      _fetchRoutes();
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _travelMode == 'walking'
+                          ? const Color(0xFF0D9488).withValues(alpha: 0.15)
+                          : const Color(0xFF3B82F6).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: _travelMode == 'walking'
+                            ? const Color(0xFF0D9488).withValues(alpha: 0.4)
+                            : const Color(0xFF3B82F6).withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _travelMode == 'walking'
+                              ? Icons.directions_walk_rounded
+                              : Icons.directions_car_rounded,
+                          size: 16,
+                          color: _travelMode == 'walking'
+                              ? const Color(0xFF0D9488)
+                              : const Color(0xFF2563EB),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _travelMode == 'walking' ? 'Walk' : 'Drive',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _travelMode == 'walking'
+                                ? const Color(0xFF0D9488)
+                                : const Color(0xFF2563EB),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
+                  tooltip: 'Minimize sheet',
+                  onPressed: () => setState(() => _isSheetCollapsed = true),
+                ),
               ],
             ),
           ),
-                ],
-              ),
+
+          // Route Details / Available Routes subheader
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _routes.length > 1
+                      ? 'Available Routes (${_routes.length})'
+                      : 'Route Details',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white70 : const Color(0xFF475569),
+                  ),
+                ),
+              ],
             ),
           ),
 
-          // Route Cards Horizontal Selector
+          // Horizontal Route Cards Carousel (146px height)
           SizedBox(
             height: 146,
             child: ListView.builder(
@@ -2966,7 +3161,6 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                             ),
                           ],
                         ),
-                        // Risk indicator & Waterlogging row
                         Row(
                           children: [
                             Icon(
@@ -3037,84 +3231,110 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
               ),
             ),
 
-          // Expandable Turn-by-Turn Steps or Summary
-          if (_showSteps)
-            Expanded(
-              child: ListView.separated(
-                key: const Key('route_steps_list'),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                itemCount: selectedRoute.steps.length,
-                separatorBuilder: (_, _) => Divider(
-                  height: 1,
-                  color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
-                ),
-                itemBuilder: (context, stepIndex) {
-                  final step = selectedRoute.steps[stepIndex];
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+          // Action Area Buttons (Google Maps-Style Action Chips - Major Change 3)
+          _buildRouteActionArea(selectedRoute, isDark),
+
+          // Civic Recommendation & Intelligence Scrollable Area
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Travel Mode & Stops Counter Badges
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                     child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
-                          padding: const EdgeInsets.all(6),
+                          key: const Key('travel_mode_badge'),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF0D9488).withValues(alpha: 0.12),
-                            shape: BoxShape.circle,
+                            color: _travelMode == 'walking'
+                                ? const Color(0xFF0D9488).withValues(alpha: 0.15)
+                                : const Color(0xFF3B82F6).withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: _travelMode == 'walking'
+                                  ? const Color(0xFF0D9488).withValues(alpha: 0.3)
+                                  : const Color(0xFF3B82F6).withValues(alpha: 0.3),
+                            ),
                           ),
-                          child: Icon(
-                            _getManeuverIcon(step.maneuverType, step.maneuverModifier),
-                            size: 16,
-                            color: const Color(0xFF0D9488),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
+                              Icon(
+                                _travelMode == 'walking'
+                                    ? Icons.directions_walk_rounded
+                                    : Icons.directions_car_rounded,
+                                size: 14,
+                                color: _travelMode == 'walking'
+                                    ? const Color(0xFF0D9488)
+                                    : const Color(0xFF2563EB),
+                              ),
+                              const SizedBox(width: 4),
                               Text(
-                                step.instruction,
+                                _travelMode == 'walking' ? 'Pedestrian Route' : 'Driving Route',
                                 style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: _travelMode == 'walking'
+                                      ? const Color(0xFF0D9488)
+                                      : const Color(0xFF2563EB),
                                 ),
                               ),
-                              if (step.name.isNotEmpty && step.name != step.instruction)
-                                Text(
-                                  step.name,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                                  ),
-                                ),
                             ],
                           ),
                         ),
-                        Text(
-                          step.distanceMeters >= 1000
-                              ? '${(step.distanceMeters / 1000).toStringAsFixed(1)} km'
-                              : '${step.distanceMeters.round()} m',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                        if (_waypoints.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            key: const Key('stops_count_badge'),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B).withValues(alpha: 0.3),
+                              ),
+                            ),
+                            child: Text(
+                              '${_waypoints.length} stop${_waypoints.length > 1 ? 's' : ''}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFFD97706),
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
-                  );
-                },
-              ),
-            )
-          else
-            const SizedBox(height: 8),
+                  ),
 
-          // Bottom Action Row
+                  // Along My Route Intermediate Stops List
+                  if (_waypoints.isNotEmpty)
+                    _buildAlongMyRouteSection(isDark),
+
+                  // Civic-Smart Recommendation Card
+                  _buildCivicRecommendationCard(selectedRoute, recommendedRoute, isDark),
+
+                  // Night Safety Card
+                  if (_nightSafetyMode)
+                    _buildNightSafetyCard(selectedRoute, isDark),
+
+                  // Weather & Waterlogging Card
+                  _buildWaterloggingCard(selectedRoute, isDark),
+                ],
+              ),
+            ),
+          ),
+
+          // Bottom Bar (Clear + Start Navigation)
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
               child: Row(
                 children: [
                   OutlinedButton.icon(
@@ -3148,6 +3368,952 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------- Major Change 3: Action Area ----------------
+  Widget _buildRouteActionArea(SmartRoute selectedRoute, bool isDark) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            // 1. Directions / View Steps Button
+            _buildActionChip(
+              key: const Key('directions_action_button'),
+              icon: Icons.directions_rounded,
+              label: 'View Steps',
+              onTap: () => setState(() => _showSteps = true),
+              isDark: isDark,
+            ),
+            const SizedBox(width: 8),
+
+            // 2. Share Route Button
+            _buildActionChip(
+              key: const Key('share_route_action_button'),
+              icon: Icons.share_rounded,
+              label: 'Share',
+              onTap: _shareSelectedRoute,
+              isDark: isDark,
+            ),
+            const SizedBox(width: 8),
+
+            // 3. Destination Details Button
+            _buildActionChip(
+              key: const Key('destination_details_action_button'),
+              icon: Icons.info_outline_rounded,
+              label: 'Details',
+              onTap: () => _showDestinationDetailsDialog(selectedRoute),
+              isDark: isDark,
+            ),
+            const SizedBox(width: 8),
+
+            // 4. Conditional Call Button (Strictly only when destination phone is present)
+            if (_destinationPhone != null && _destinationPhone!.trim().isNotEmpty) ...[
+              _buildActionChip(
+                key: const Key('call_destination_action_button'),
+                icon: Icons.call_rounded,
+                label: 'Call',
+                color: const Color(0xFF10B981),
+                onTap: _callDestination,
+                isDark: isDark,
+              ),
+              const SizedBox(width: 8),
+            ],
+
+            // 5. Save / Bookmark Button
+            _buildActionChip(
+              key: const Key('save_route_action_button'),
+              icon: _isRouteSaved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+              label: _isRouteSaved ? 'Saved' : 'Save',
+              color: _isRouteSaved ? const Color(0xFF0D9488) : null,
+              onTap: _toggleSaveRoute,
+              isDark: isDark,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActionChip({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    required bool isDark,
+    Color? color,
+  }) {
+    final effectiveColor = color ?? const Color(0xFF0D9488);
+    return Material(
+      color: effectiveColor.withValues(alpha: isDark ? 0.18 : 0.1),
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: effectiveColor.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: effectiveColor),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white : effectiveColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _shareSelectedRoute() async {
+    if (_routes.isEmpty || _selectedRouteIndex >= _routes.length) return;
+    final route = _routes[_selectedRouteIndex];
+    final destName = _destinationName ?? 'Destination';
+    final destAddr = _destinationAddress ?? '';
+    final mode = _travelMode == 'walking' ? 'Walking' : 'Driving';
+    final avoided = route.nearbyComplaintsCount;
+    final destLat = _destinationPoint?.latitude ?? 0.0;
+    final destLon = _destinationPoint?.longitude ?? 0.0;
+    final gmapsUrl = 'https://www.google.com/maps/dir/?api=1&destination=$destLat,$destLon';
+
+    final buffer = StringBuffer();
+    buffer.writeln('CivicFix AI Smart Route: $destName');
+    if (destAddr.isNotEmpty) {
+      buffer.writeln('Address: $destAddr');
+    }
+    buffer.writeln('Mode: $mode');
+    buffer.writeln('Estimated Travel Time: ${route.formattedDuration}');
+    buffer.writeln('Distance: ${route.formattedDistance}');
+    buffer.writeln('Civic Hazards Along Corridor: $avoided active hazard(s)');
+    buffer.writeln('Google Maps: $gmapsUrl');
+    buffer.writeln('');
+    buffer.writeln('Generated by CivicFix AI Smart Route.');
+
+    final text = buffer.toString().trim();
+    await EmergencyPlatformService.shareTripProgress(
+      text: text,
+      subject: 'Route to $destName (CivicFix AI)',
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Opening share options...'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _callDestination() async {
+    if (_destinationPhone == null || _destinationPhone!.trim().isEmpty) return;
+    final phone = _destinationPhone!.trim();
+    final destName = _destinationName ?? 'Destination';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgContext) => AlertDialog(
+        title: Text('Call $destName?'),
+        content: Text(
+          'Do you want to dial $phone in your device dialer?\n\n'
+          'CivicFix never places calls automatically without your explicit confirmation.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dlgContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dlgContext).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9488),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Open Dialer'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await EmergencyPlatformService.dialPhoneNumber(phone);
+    }
+  }
+
+  void _toggleSaveRoute() {
+    setState(() {
+      _isRouteSaved = !_isRouteSaved;
+    });
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _isRouteSaved
+              ? 'Route saved for quick access.'
+              : 'Route removed from saved list.',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _showDestinationDetailsDialog(SmartRoute route) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.15),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.place_rounded, color: Color(0xFF0D9488), size: 22),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _destinationName ?? 'Destination Details',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            ),
+                          ),
+                          if (_destinationAddress != null)
+                            Text(
+                              _destinationAddress!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Divider(),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _buildMetricTile(
+                      title: 'Duration',
+                      value: route.formattedDuration,
+                      icon: Icons.timer_outlined,
+                      isDark: isDark,
+                    ),
+                    _buildMetricTile(
+                      title: 'Distance',
+                      value: route.formattedDistance,
+                      icon: Icons.straighten_rounded,
+                      isDark: isDark,
+                    ),
+                    _buildMetricTile(
+                      title: 'Risk Level',
+                      value: route.civicRiskLevel,
+                      icon: Icons.shield_outlined,
+                      color: _getRiskLevelColor(route.civicRiskLevel),
+                      isDark: isDark,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Active Civic Hazards Along Corridor',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (route.categoryBreakdown.isEmpty)
+                  Text(
+                    'No active unresolved civic complaints detected within route buffer.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: route.categoryBreakdown.entries.map((e) {
+                      final color = _getCategoryColor(e.key);
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: color.withValues(alpha: 0.3)),
+                        ),
+                        child: Text(
+                          '${e.value} ${e.key}',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                const SizedBox(height: 16),
+                Text(
+                  'Current Weather & Rain Forecast',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                if (_weatherInfo?.current != null)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0284C7).withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFF0284C7).withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(_getWeatherIcon(_weatherInfo!.current!.icon), color: const Color(0xFF0284C7), size: 28),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${_weatherInfo!.current!.condition} • ${_weatherInfo!.current!.temperatureC.round()}°C',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark ? Colors.white : const Color(0xFF0369A1),
+                                ),
+                              ),
+                              Text(
+                                'Wind: ${_weatherInfo!.current!.windSpeedKmh} km/h • Humidity: ${_weatherInfo!.current!.relativeHumidityPct}%',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Text(
+                    'Weather information currently unavailable.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                Text(
+                  'Corridor Waterlogging Assessment',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  route.waterloggingIntelligence?.assessment.isNotEmpty == true
+                      ? route.waterloggingIntelligence!.assessment
+                      : (route.waterloggingComplaintsCount == 0
+                          ? 'Zero unresolved waterlogging complaints detected along this corridor.'
+                          : '${route.waterloggingComplaintsCount} waterlogging complaints reported.'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMetricTile({
+    required String title,
+    required String value,
+    required IconData icon,
+    required bool isDark,
+    Color? color,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 20, color: color ?? const Color(0xFF0D9488)),
+        const SizedBox(height: 4),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: isDark ? Colors.white : const Color(0xFF0F172A),
+          ),
+        ),
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 11,
+            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _showArrivalDialog() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final selectedRoute = _routes.isNotEmpty && _selectedRouteIndex < _routes.length
+        ? _routes[_selectedRouteIndex]
+        : null;
+    final avoided = selectedRoute?.nearbyComplaintsCount ?? 0;
+    final dist = selectedRoute?.formattedDistance ?? '';
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dlgContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: const BoxDecoration(
+                color: Color(0xFF10B981),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.check_rounded, color: Colors.white, size: 24),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'You Have Arrived!',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Arrived at ${_destinationName ?? "your destination"}.',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                ),
+              ),
+              child: Column(
+                children: [
+                  if (dist.isNotEmpty)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Total Distance', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                        Text(dist, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Civic Hazards Avoided', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                      Text('$avoided', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0D9488))),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'GPS tracking and voice guidance have been stopped.',
+              style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF64748B)),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            key: const Key('arrival_done_button'),
+            onPressed: () {
+              Navigator.of(dlgContext).pop();
+              _stopNavigation();
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0D9488),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAlongMyRouteSection(bool isDark) {
+    return Container(
+      key: const Key('along_my_route_section'),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.alt_route_rounded, size: 14, color: Color(0xFFF59E0B)),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Along My Route Stops',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? Colors.white : const Color(0xFF1E293B),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                'Destination preserved',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ..._waypoints.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final wp = entry.value;
+            return Container(
+              key: Key('waypoint_item_$idx'),
+              margin: const EdgeInsets.only(bottom: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 9,
+                    backgroundColor: const Color(0xFFF59E0B),
+                    child: Text(
+                      '${idx + 1}',
+                      style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      wp.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: Key('reorder_up_waypoint_$idx'),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 14),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                    onPressed: idx > 0 ? () => _moveWaypointUp(idx) : null,
+                  ),
+                  IconButton(
+                    key: Key('reorder_down_waypoint_$idx'),
+                    icon: const Icon(Icons.arrow_downward_rounded, size: 14),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                    onPressed: idx < _waypoints.length - 1 ? () => _moveWaypointDown(idx) : null,
+                  ),
+                  IconButton(
+                    key: Key('remove_waypoint_$idx'),
+                    icon: const Icon(Icons.close_rounded, size: 14, color: Colors.red),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                    onPressed: () => _removeWaypoint(idx),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCivicRecommendationCard(
+    SmartRoute selectedRoute,
+    SmartRoute recommendedRoute,
+    bool isDark,
+  ) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF0F2F2D).withValues(alpha: 0.5)
+            : const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFF0D9488).withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.verified_user_rounded,
+                size: 16,
+                color: Color(0xFF0D9488),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Civic-Smart Recommendation',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _getRiskLevelColor(selectedRoute.civicRiskLevel)
+                      .withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  'Risk: ${selectedRoute.civicRiskLevel} (${selectedRoute.civicRiskScore.toStringAsFixed(1)})',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: _getRiskLevelColor(selectedRoute.civicRiskLevel),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            recommendedRoute.recommendationReason ??
+                'Civic risk score based on real unresolved citizen complaints along route corridor.',
+            style: TextStyle(
+              fontSize: 11,
+              color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+            ),
+          ),
+          // Category breakdown chips if any hazards detected on active route
+          if (selectedRoute.categoryBreakdown.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: selectedRoute.categoryBreakdown.entries.map((entry) {
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: _getCategoryColor(entry.key).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    '${entry.value} ${entry.key}',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: _getCategoryColor(entry.key),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+          // Comparison between fastest route and recommended civic route
+          if (_routes.length > 1) ...[
+            Builder(
+              builder: (context) {
+                final fastestRoute = _routes.firstWhere(
+                  (r) => r.isFastest,
+                  orElse: () => _routes.first,
+                );
+                if (fastestRoute.id != recommendedRoute.id) {
+                  final diffMinutes = ((recommendedRoute.durationSeconds - fastestRoute.durationSeconds) / 60).round();
+                  final hazardsAvoided = fastestRoute.nearbyComplaintsCount - recommendedRoute.nearbyComplaintsCount;
+                  return Container(
+                    margin: const EdgeInsets.only(top: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.compare_arrows_rounded, size: 14, color: Color(0xFF0D9488)),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Fastest vs Civic-Smart: Avoids $hazardsAvoided hazard(s) for +$diffMinutes min extra time.',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return const SizedBox.shrink();
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNightSafetyCard(SmartRoute selectedRoute, bool isDark) {
+    return Container(
+      key: const Key('night_safety_insights_card'),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1E1E38) : const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDark ? const Color(0xFF6366F1) : const Color(0xFFF59E0B),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.nightlight_round,
+                size: 15,
+                color: Color(0xFFD97706),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Night Safety & Streetlight Intelligence',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD97706).withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '${selectedRoute.categoryBreakdown['Street Light'] ?? 0} streetlight report(s)',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFFD97706),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Streetlight alerts are citizen reports of non-working lights, not photometric illumination measurements. Route choice remains at your discretion.',
+            style: TextStyle(
+              fontSize: 10,
+              color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF78350F),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWaterloggingCard(SmartRoute selectedRoute, bool isDark) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0284C7).withValues(alpha: isDark ? 0.15 : 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: const Color(0xFF0284C7).withValues(alpha: 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.water_drop_rounded,
+                size: 15,
+                color: Color(0xFF0284C7),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Weather & Waterlogging Intelligence',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: isDark ? const Color(0xFFBAE6FD) : const Color(0xFF0369A1),
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7).withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '${selectedRoute.waterloggingComplaintsCount} waterlogging report(s)',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0284C7),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            selectedRoute.waterloggingIntelligence?.assessment.isNotEmpty == true
+                ? selectedRoute.waterloggingIntelligence!.assessment
+                : (selectedRoute.waterloggingComplaintsCount == 0
+                    ? 'No unresolved waterlogging complaints reported along this route corridor.'
+                    : '${selectedRoute.waterloggingComplaintsCount} waterlogging hazard(s) reported along route corridor.'),
+            style: TextStyle(
+              fontSize: 10,
+              color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Waterlogging estimates are derived from citizen reports and Open-Meteo weather data, not certified flood sensors. Route choice remains at your discretion.',
+            style: TextStyle(
+              fontSize: 9,
+              fontStyle: FontStyle.italic,
+              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
             ),
           ),
         ],
@@ -3526,7 +4692,39 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                       icon: const Icon(Icons.my_location_rounded),
                       tooltip: 'Recenter on Position',
                       color: const Color(0xFF0D9488),
-                      onPressed: _recenterCamera,
+                      onPressed: () {
+                        setState(() {
+                          _isOverviewMode = false;
+                        });
+                        _recenterCamera();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+
+                  // Route Overview Button (Major Change 5)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF334155) : const Color(0xFFF1F5F9),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: IconButton(
+                      key: const Key('overview_navigation_button'),
+                      icon: Icon(
+                        _isOverviewMode ? Icons.navigation_rounded : Icons.map_outlined,
+                      ),
+                      tooltip: _isOverviewMode ? 'Follow Position' : 'Route Overview',
+                      color: _isOverviewMode ? const Color(0xFFF59E0B) : const Color(0xFF0D9488),
+                      onPressed: () {
+                        setState(() {
+                          _isOverviewMode = !_isOverviewMode;
+                          if (_isOverviewMode) {
+                            _fitCameraToSelectedRoute();
+                          } else {
+                            _recenterCamera();
+                          }
+                        });
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -4250,6 +5448,11 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
                                                   setState(() {
                                                     _destinationPoint = LatLng(place.latitude, place.longitude);
                                                     _destinationName = place.name;
+                                                    _destinationAddress = place.address;
+                                                    _destinationPhone = place.phone;
+                                                    _isRouteSaved = false;
+                                                    _isOverviewMode = false;
+                                                    _hasTriggeredArrivalDialog = false;
                                                     _searchController.text = place.name;
                                                   });
                                                   _mapController.move(_destinationPoint!, 15);
@@ -4861,6 +6064,11 @@ class _SmartRouteScreenState extends State<SmartRouteScreen> {
     setState(() {
       _destinationPoint = LatLng(place.latitude, place.longitude);
       _destinationName = place.name;
+      _destinationAddress = place.address;
+      _destinationPhone = place.phone;
+      _isRouteSaved = false;
+      _isOverviewMode = false;
+      _hasTriggeredArrivalDialog = false;
       _searchController.text = place.name;
       _showSearchResults = false;
       _selectedComplaint = null;

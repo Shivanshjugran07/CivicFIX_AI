@@ -26,6 +26,7 @@ import 'widgets/operational_portal_ui.dart';
 import 'widgets/citizen_dashboard_mascot.dart';
 import 'civic_hero_welcome_screen.dart';
 import 'core/services/notification_sound_service.dart';
+import 'widgets/in_app_notification_banner.dart';
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -3355,40 +3356,15 @@ class _HomeScreenState extends State<HomeScreen>
 
     _foregroundNotifSub = NotificationSoundService.onForegroundNotification.listen((message) {
       if (!mounted) return;
-      final isDark = Theme.of(context).brightness == Brightness.dark;
-      final title = message.notification?.title ?? 'CivicFix AI Update';
-      final body = message.notification?.body ?? 'New notification received.';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: isDark ? const Color(0xFF1E293B) : const Color(0xFF1B7A3E),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          content: Row(
-            children: [
-              const Icon(Icons.notifications_active_rounded, color: Colors.white, size: 20),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13)),
-                    const SizedBox(height: 2),
-                    Text(body, style: const TextStyle(color: Colors.white70, fontSize: 11.5), maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          action: SnackBarAction(
-            label: 'VIEW',
-            textColor: const Color(0xFFFACC15),
-            onPressed: () {
-              Navigator.of(context).push(slideFadeRoute(const NotificationsScreen()));
-            },
-          ),
-          duration: const Duration(seconds: 4),
-        ),
+      final title = message.notification?.title ?? message.data['title'] ?? 'CivicFix AI Update';
+      final body = message.notification?.body ?? message.data['body'] ?? 'New notification received.';
+      InAppNotificationOverlay.show(
+        context: context,
+        title: title,
+        body: body,
+        onView: () {
+          Navigator.of(context).push(slideFadeRoute(const NotificationsScreen()));
+        },
       );
     });
   }
@@ -3591,7 +3567,7 @@ class HomeDashboardTab extends StatefulWidget {
 }
 
 class _HomeDashboardTabState extends State<HomeDashboardTab>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _unreadCount = 0;
   Map<String, dynamic>? _stats;
   bool _statsLoading = true;
@@ -3605,6 +3581,7 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _entranceController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
@@ -3625,26 +3602,48 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
       _loadUnreadCount(syncSound: false);
     });
 
-    // 3. Periodic synchronization (every 20s) while dashboard remains visible
-    _periodicSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    // 3. Periodic synchronization (every 60s) while dashboard remains visible
+    _startPeriodicSync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _foregroundNotifSub?.cancel();
+    _stopPeriodicSync();
+    _entranceController.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _stopPeriodicSync();
+    } else if (state == AppLifecycleState.resumed) {
+      _startPeriodicSync();
+      if (mounted && ApiService.isLoggedIn) {
+        _loadUnreadCount(syncSound: true);
+      }
+    }
+  }
+
+  void _startPeriodicSync() {
+    _periodicSyncTimer?.cancel();
+    _periodicSyncTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       if (mounted && ApiService.isLoggedIn) {
         _loadUnreadCount(syncSound: true);
       }
     });
   }
 
-  @override
-  void dispose() {
-    _foregroundNotifSub?.cancel();
+  void _stopPeriodicSync() {
     _periodicSyncTimer?.cancel();
-    _entranceController.dispose();
-    super.dispose();
+    _periodicSyncTimer = null;
   }
 
   Future<void> _loadAllData({bool forceRefresh = false, bool initialSeed = false}) async {
-    final unreadFuture = ApiService.isLoggedIn
-        ? ApiService.getUnreadNotificationCount()
-        : Future.value(0);
     final notifsFuture = ApiService.isLoggedIn
         ? ApiService.getNotifications().catchError((_) => <AppNotification>[])
         : Future.value(<AppNotification>[]);
@@ -3655,7 +3654,6 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
 
     try {
       final results = await Future.wait([
-        unreadFuture.catchError((_) => _unreadCount),
         statsFuture.catchError((_) => _stats ?? <String, dynamic>{}),
         complaintsFuture.catchError((_) => _recentComplaints ?? <Complaint>[]),
         notifsFuture,
@@ -3663,13 +3661,45 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
 
       if (!mounted) return;
 
-      final count = results[0] as int;
-      final rawStats = results[1] as Map<String, dynamic>;
-      final rawComplaints = results[2] as List<Complaint>;
-      final notifs = results[3] as List<AppNotification>;
+      final rawStats = results[0] as Map<String, dynamic>;
+      final rawComplaints = results[1] as List<Complaint>;
+      final notifs = results[2] as List<AppNotification>;
+      final count = notifs.where((n) => !n.isRead).length;
 
       if (initialSeed) {
-        NotificationSoundService.seedHistoricalNotificationIds(notifs.map((n) => n.id));
+        final played = await NotificationSoundService.checkStartupPendingNotifications(
+          notifications: notifs,
+          unreadCount: count,
+        );
+        if (played && count > 0 && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xFF1E293B)
+                  : const Color(0xFF1B7A3E),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              duration: const Duration(seconds: 4),
+              content: Row(
+                children: [
+                  const Icon(Icons.volume_up_rounded, color: Colors.white, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '${NotificationSoundService.soundMessage} • $count unread',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+              action: SnackBarAction(
+                label: 'VIEW',
+                textColor: const Color(0xFFFACC15),
+                onPressed: _openNotifications,
+              ),
+            ),
+          );
+        }
       } else {
         await NotificationSoundService.syncNewNotifications(notifs);
       }
@@ -3698,12 +3728,8 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
     if (!ApiService.isLoggedIn) return;
     try {
       if (syncSound) {
-        final results = await Future.wait([
-          ApiService.getUnreadNotificationCount(),
-          ApiService.getNotifications().catchError((_) => <AppNotification>[]),
-        ]);
-        final count = results[0] as int;
-        final notifs = results[1] as List<AppNotification>;
+        final notifs = await ApiService.getNotifications().catchError((_) => <AppNotification>[]);
+        final count = notifs.where((n) => !n.isRead).length;
         await NotificationSoundService.syncNewNotifications(notifs);
         if (mounted) setState(() => _unreadCount = count);
       } else {
@@ -3979,6 +4005,46 @@ class _HomeDashboardTabState extends State<HomeDashboardTab>
                       ),
                     ],
                   ),
+                ),
+                // Subtle Stale-Data Indicator (SWR / Offline feedback)
+                ValueListenableBuilder<bool>(
+                  valueListenable: ApiService.isFeedStaleNotifier,
+                  builder: (context, isStale, _) {
+                    if (!isStale) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 10, bottom: 6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF332A15) : const Color(0xFFFEF9C3),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: isDark ? const Color(0xFF854D0E) : const Color(0xFFFACC15),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.cloud_off_rounded,
+                              size: 14,
+                              color: isDark ? const Color(0xFFFDE047) : const Color(0xFF854D0E),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Offline • Showing cached data',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: isDark ? const Color(0xFFFDE047) : const Color(0xFF854D0E),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 18),
 
@@ -5306,7 +5372,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           padding: const EdgeInsets.all(24),
           children: [
             const SizedBox(height: 80),
-            _buildZeroNotificationsEmptyState(isDark, titleColor, subColor),
+            _buildZeroNotificationsEmptyState(
+              isDark,
+              titleColor,
+              subColor,
+              surfaceColor: surfaceColor,
+              borderColor: borderColor,
+              brandPrimary: brandPrimary,
+            ),
           ],
         ),
       );
@@ -5331,9 +5404,20 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             brandPrimary: brandPrimary,
             unreadCount: unreadCount,
           ),
+          const SizedBox(height: 12),
+
+          // B. NOTIFICATION SOUND STATUS BANNER
+          _buildNotificationSoundStatusBanner(
+            isDark: isDark,
+            surfaceColor: surfaceColor,
+            borderColor: borderColor,
+            titleColor: titleColor,
+            subColor: subColor,
+            brandPrimary: brandPrimary,
+          ),
           const SizedBox(height: 14),
 
-          // B. FILTER CHIPS
+          // C. FILTER CHIPS
           _buildFilterChips(
             isDark: isDark,
             surfaceColor: surfaceColor,
@@ -5774,8 +5858,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget _buildZeroNotificationsEmptyState(
     bool isDark,
     Color titleColor,
-    Color subColor,
-  ) {
+    Color subColor, {
+    Color? surfaceColor,
+    Color? borderColor,
+    Color? brandPrimary,
+  }) {
+    final effectiveSurface = surfaceColor ?? (isDark ? AppDarkColors.surface : Colors.white);
+    final effectiveBorder = borderColor ?? (isDark ? AppDarkColors.border : AppColors.border);
+    final effectiveBrand = brandPrimary ?? (isDark ? AppDarkColors.primary : AppColors.primary);
+
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -5809,6 +5900,106 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             'Updates about your civic reports will appear here.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: subColor, height: 1.35),
+          ),
+          const SizedBox(height: 24),
+          _buildNotificationSoundStatusBanner(
+            isDark: isDark,
+            surfaceColor: effectiveSurface,
+            borderColor: effectiveBorder,
+            titleColor: titleColor,
+            subColor: subColor,
+            brandPrimary: effectiveBrand,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============================================================
+  // NOTIFICATION SOUND STATUS BANNER
+  // ============================================================
+  Widget _buildNotificationSoundStatusBanner({
+    required bool isDark,
+    required Color surfaceColor,
+    required Color borderColor,
+    required Color titleColor,
+    required Color subColor,
+    required Color brandPrimary,
+  }) {
+    return Container(
+      key: const Key('notification_sound_status_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor, width: 1.0),
+        boxShadow: isDark ? AppShadows.darkCard : AppShadows.subtle,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: brandPrimary.withValues(alpha: isDark ? 0.2 : 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.volume_up_rounded,
+              color: brandPrimary,
+              size: 17,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Check Your Notification Sound',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: titleColor,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'stay_interstellar.wav active for civic alerts',
+                  style: TextStyle(fontSize: 11, color: subColor),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+            decoration: BoxDecoration(
+              color: isDark ? AppDarkColors.successContainer : AppColors.successContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: isDark ? AppDarkColors.success : AppColors.success,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  'Active',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? AppDarkColors.success : AppColors.success,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

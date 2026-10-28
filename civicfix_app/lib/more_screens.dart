@@ -5,6 +5,7 @@ import 'main.dart';
 import 'report_flow.dart';
 import 'screens/civic_repair_experience_screen.dart';
 import 'core/services/permission_service.dart';
+import 'core/services/notification_sound_service.dart';
 import 'core/theme/theme_controller.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_text_styles.dart';
@@ -2792,6 +2793,7 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
     if (!mounted) return;
 
     ApiService.logout();
+    NotificationSoundService.resetStartupState();
     Navigator.of(this.context).pushAndRemoveUntil(
       slideFadeRoute(const LoginScreen()),
       (route) => false,
@@ -3136,14 +3138,14 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.tune_rounded, color: isDark ? AppDarkColors.textMuted : AppColors.textMuted, size: 20),
+                    Icon(Icons.volume_up_rounded, color: brandPrimary, size: 20),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Granular Preferences (Coming Soon)',
+                            'Check Your Notification Sound',
                             style: AppTextStyles.labelMedium.copyWith(
                               color: titleColor,
                               fontWeight: FontWeight.w600,
@@ -3151,7 +3153,7 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Custom category filters, digest frequencies, and alert sounds will be configurable in an upcoming update.',
+                            'stay_interstellar.wav plays for pending unread alerts and incoming civic updates.',
                             style: AppTextStyles.caption.copyWith(color: bodyColor),
                           ),
                         ],

@@ -12,12 +12,17 @@ class NotificationSoundService {
   static const String channelName = 'CivicFix AI Alerts';
   static const String soundResourceName = 'stay_interstellar';
   static const String soundAssetPath = 'sounds/stay_interstellar.wav';
+  static const String soundMessage = 'Check Your Notification Sound';
   static const MethodChannel _platformChannel =
       MethodChannel('com.example.civicfix_app/notifications');
 
   static final Set<String> _processedMessageIds = <String>{};
   static final Set<String> _knownNotificationIds = <String>{};
   static bool _hasSeededHistorical = false;
+  static bool _startupCheckCompleted = false;
+  static int _startupPlaybackCount = 0;
+  static int _playbackCount = 0;
+  static bool _isPlaying = false;
 
   static final StreamController<RemoteMessage> _foregroundStreamController =
       StreamController<RemoteMessage>.broadcast();
@@ -34,19 +39,85 @@ class NotificationSoundService {
   /// Visible for testing: inspects known notification IDs
   static Set<String> get knownNotificationIds => Set.unmodifiable(_knownNotificationIds);
 
-  /// Visible for testing: resets tracked message IDs and historical seed state
+  /// Visible for testing: inspects if historical IDs were seeded
+  static bool get hasSeededHistorical => _hasSeededHistorical;
+
+  /// Visible for testing: inspects if startup check completed
+  static bool get startupCheckCompleted => _startupCheckCompleted;
+
+  /// Visible for testing: inspects startup playback count
+  static int get startupPlaybackCount => _startupPlaybackCount;
+
+  /// Visible for testing: inspects total playback invocations
+  static int get playbackCount => _playbackCount;
+
+  /// Visible for testing: inspects if audio is currently playing
+  static bool get isPlaying => _isPlaying;
+
+  /// Visible for testing: resets tracked message IDs, historical seed state, and playback counts
   static void clearProcessedMessageIds() {
     _processedMessageIds.clear();
     _knownNotificationIds.clear();
     _hasSeededHistorical = false;
+    _startupCheckCompleted = false;
+    _startupPlaybackCount = 0;
+    _playbackCount = 0;
+    _isPlaying = false;
   }
 
-  /// Seeds existing historical notifications without playing sound.
+  /// Resets startup check and playback tracking (for tests or user logout)
+  static void resetStartupState() {
+    _startupCheckCompleted = false;
+    _startupPlaybackCount = 0;
+  }
+
+  /// Seeds existing historical notifications without playing sound (e.g. for silent sync).
   static void seedHistoricalNotificationIds(Iterable<String> ids) {
     _knownNotificationIds.addAll(ids);
     _processedMessageIds.addAll(ids);
     _hasSeededHistorical = true;
+    _startupCheckCompleted = true;
     debugPrint('[NotificationSoundService] Seeded ${_knownNotificationIds.length} historical notification IDs without sound.');
+  }
+
+  /// Checks pending unread notifications on app startup / initial authenticated dashboard load.
+  /// - If one or more unread notifications exist, plays stay_interstellar.wav exactly ONCE for that startup check.
+  /// - If zero unread notifications exist, does NOT play startup sound.
+  /// - The unread count (1, 3, 10, 100) never determines how many times the sound plays.
+  /// - Guaranteed to play at most once per session: subsequent dashboard refreshes, widget rebuilds,
+  ///   tab changes, and polling do not trigger additional startup playback.
+  /// - Returns true if startup sound was triggered, false otherwise.
+  static Future<bool> checkStartupPendingNotifications({
+    required List<AppNotification> notifications,
+    int? unreadCount,
+  }) async {
+    if (_startupCheckCompleted) {
+      debugPrint('[NotificationSoundService] Startup unread check already completed for this session. Suppressing duplicate startup playback.');
+      return false;
+    }
+    _startupCheckCompleted = true;
+
+    // Seed all existing notification IDs so future polling knows they are already known
+    for (final notif in notifications) {
+      _knownNotificationIds.add(notif.id);
+      _processedMessageIds.add(notif.id);
+    }
+    _hasSeededHistorical = true;
+
+    final effectiveUnread = unreadCount ?? notifications.where((n) => !n.isRead).length;
+
+    if (effectiveUnread > 0) {
+      debugPrint(
+        '[NotificationSoundService] Startup check: $effectiveUnread pending unread notification(s) found. '
+        'Playing $soundResourceName exactly ONCE for app launch.',
+      );
+      _startupPlaybackCount++;
+      await playCustomNotificationSound();
+      return true;
+    } else {
+      debugPrint('[NotificationSoundService] Startup check: zero pending unread notifications. No startup sound.');
+      return false;
+    }
   }
 
   /// Processes a genuinely new notification by unique ID, plays stay_interstellar.wav once, and deduplicates.
@@ -69,13 +140,22 @@ class NotificationSoundService {
   }
 
   /// Synchronizes incoming notifications list from polling/dashboard refresh:
-  /// - On first load: seeds all IDs without playing sound.
-  /// - On subsequent loads: identifies genuinely new unread notifications,
-  ///   plays sound once per new notification, and updates tracked sets.
+  /// - If startup check has not run yet, delegates to checkStartupPendingNotifications
+  ///   (ensuring exactly 1 playback if unread exist, 0 if zero unread).
+  /// - On subsequent loads: identifies genuinely new unread notifications that were not
+  ///   present during startup or previous polls.
+  /// - Deduplicates against both FCM and REST-tracked IDs.
+  /// - For any new arrival event (even if a burst of multiple new notifications arrives),
+  ///   plays stay_interstellar.wav once for the event and records all IDs, preventing
+  ///   simultaneous, overlapping, or queued sound loops.
   static Future<int> syncNewNotifications(List<AppNotification> notifications) async {
-    if (!_hasSeededHistorical) {
-      seedHistoricalNotificationIds(notifications.map((n) => n.id));
-      return 0;
+    if (!_startupCheckCompleted) {
+      final unread = notifications.where((n) => !n.isRead).length;
+      final played = await checkStartupPendingNotifications(
+        notifications: notifications,
+        unreadCount: unread,
+      );
+      return played ? 1 : 0;
     }
 
     final newUnread = notifications.where((n) {
@@ -88,15 +168,16 @@ class NotificationSoundService {
       return 0;
     }
 
-    debugPrint('[NotificationSoundService] Discovered ${newUnread.length} new unread notifications via sync.');
+    debugPrint('[NotificationSoundService] Discovered ${newUnread.length} new unread notification(s) via sync.');
 
     for (final notif in newUnread) {
-      await processGenuinelyNewNotification(
-        id: notif.id,
-        title: 'CivicFix AI Update',
-        body: notif.message,
-      );
+      _processedMessageIds.add(notif.id);
+      _knownNotificationIds.add(notif.id);
     }
+
+    // Play stay_interstellar.wav once for this new arrival event.
+    // Prevents queuing/overlapping audio playback if a burst arrived.
+    await playCustomNotificationSound();
 
     return newUnread.length;
   }
@@ -248,22 +329,31 @@ class NotificationSoundService {
 
   /// Plays the custom "stay_interstellar.wav" sound using sonification/notification audio attributes.
   /// Strictly respects Android silent/vibrate mode, DND, channel settings, and notification volume.
-  /// Fails safely without interrupting application operations.
+  /// Suppresses overlapping playback and fails safely without interrupting application operations.
   static Future<void> playCustomNotificationSound() async {
+    _playbackCount++;
     if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
       return;
     }
+    if (_isPlaying) {
+      debugPrint('[NotificationSoundService] Playback skipped: audio playback already in progress.');
+      return;
+    }
+    _isPlaying = true;
+
     try {
       // Respect Android system sound settings, Do Not Disturb, and ringer mode
       final allowed = await canPlayNotificationSound();
       if (!allowed) {
         debugPrint('[NotificationSoundService] Playback skipped due to system sound policy.');
+        _isPlaying = false;
         return;
       }
 
       debugPrint('[NotificationSoundService] Initiating audio playback of $soundAssetPath');
       _audioPlayer ??= AudioPlayer();
       try {
+        await _audioPlayer!.setReleaseMode(ReleaseMode.stop);
         await _audioPlayer!.setAudioContext(
           AudioContext(
             android: AudioContextAndroid(
@@ -282,14 +372,37 @@ class NotificationSoundService {
       } catch (ctxErr) {
         debugPrint('[NotificationSoundService] AudioContext notice: $ctxErr');
       }
+
       await _audioPlayer!.stop();
+
+      // Listen for playback completion to reset playing lock
+      _audioPlayer!.onPlayerComplete.first.then((_) {
+        _isPlaying = false;
+      }).catchError((_) {
+        _isPlaying = false;
+      });
+
       await _audioPlayer!.play(AssetSource(soundAssetPath)).then((_) {
         debugPrint('[NotificationSoundService] Audio playback started successfully.');
       }).catchError((e) {
+        _isPlaying = false;
         debugPrint('[NotificationSoundService] AudioPlayer play error: $e');
       });
     } catch (e) {
+      _isPlaying = false;
       debugPrint('[NotificationSoundService] Sound playback error: $e');
+    }
+  }
+
+  /// Disposes of any active audio player resources cleanly.
+  static Future<void> dispose() async {
+    try {
+      await _audioPlayer?.stop();
+      await _audioPlayer?.dispose();
+      _audioPlayer = null;
+      _isPlaying = false;
+    } catch (e) {
+      debugPrint('[NotificationSoundService] Dispose notice: $e');
     }
   }
 }

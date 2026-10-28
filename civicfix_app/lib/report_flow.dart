@@ -13,6 +13,9 @@ import 'core/theme/app_text_styles.dart';
 import 'core/theme/app_icons.dart';
 import 'core/services/permission_service.dart';
 import 'ml_verification_screen.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'core/services/notification_sound_service.dart';
+import 'widgets/in_app_notification_banner.dart';
 import 'widgets/civic_category_mascot.dart';
 import 'screens/civic_repair_experience_screen.dart';
 
@@ -5027,12 +5030,14 @@ class _ComplaintSuccessStepScreen extends StatefulWidget {
   final String complaintId;
   final bool duplicate;
   final String status;
+  final RemoteMessage? initialNotification;
 
   const _ComplaintSuccessStepScreen({
     required this.draft,
     required this.complaintId,
     required this.duplicate,
     this.status = 'Submitted',
+    this.initialNotification,
   });
 
   @override
@@ -5044,6 +5049,9 @@ class _ComplaintSuccessStepScreenState
     extends State<_ComplaintSuccessStepScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _animController;
+  StreamSubscription<RemoteMessage>? _notifSub;
+  RemoteMessage? _inAppNotification;
+  Timer? _notifDismissTimer;
 
   @override
   void initState() {
@@ -5052,10 +5060,44 @@ class _ComplaintSuccessStepScreenState
       vsync: this,
       duration: const Duration(milliseconds: 550),
     )..forward();
+
+    // Clear any lingering bottom snackbars immediately so Track Complaint is never covered
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).clearSnackBars();
+      }
+    });
+
+    if (widget.initialNotification != null) {
+      _inAppNotification = widget.initialNotification;
+      _startNotificationDismissTimer();
+    }
+
+    // Listen for foreground notifications on the success screen
+    _notifSub = NotificationSoundService.onForegroundNotification.listen((message) {
+      if (!mounted) return;
+      setState(() {
+        _inAppNotification = message;
+      });
+      _startNotificationDismissTimer();
+    });
+  }
+
+  void _startNotificationDismissTimer() {
+    _notifDismissTimer?.cancel();
+    _notifDismissTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) {
+        setState(() {
+          _inAppNotification = null;
+        });
+      }
+    });
   }
 
   @override
   void dispose() {
+    _notifDismissTimer?.cancel();
+    _notifSub?.cancel();
     _animController.dispose();
     super.dispose();
   }
@@ -5094,16 +5136,20 @@ class _ComplaintSuccessStepScreenState
         ),
       ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
-          child: Column(
-            children: [
-              Expanded(
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    children: [
-                      const SizedBox(height: 10),
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 10, 22, 20),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      child: Column(
+                        children: [
+                          if (_inAppNotification != null)
+                            const SizedBox(height: 62),
+                          const SizedBox(height: 10),
 
                       // Elastic Success / Corroboration Icon Animation
                       ScaleTransition(
@@ -5281,9 +5327,73 @@ class _ComplaintSuccessStepScreenState
             ],
           ),
         ),
-      ),
-    );
+        // Top In-App Notification Banner positioned near the top within SafeArea
+        if (_inAppNotification != null)
+          Positioned(
+            top: 6,
+            left: 16,
+            right: 16,
+            child: InAppNotificationBanner(
+              title: _inAppNotification!.notification?.title ??
+                  _inAppNotification!.data['title'] ??
+                  'CivicFix AI Update',
+              body: _inAppNotification!.notification?.body ??
+                  _inAppNotification!.data['body'] ??
+                  'Your complaint has been submitted successfully.',
+              isDark: isDark,
+              onView: () {
+                setState(() => _inAppNotification = null);
+                Navigator.of(context).push(
+                  slideFadeRoute(const NotificationsScreen()),
+                );
+              },
+              onDismiss: () {
+                setState(() => _inAppNotification = null);
+              },
+            ),
+          ),
+      ],
+    ),
+  ),
+);
   }
+}
+
+@visibleForTesting
+Widget createComplaintSuccessScreenForTesting({
+  required String complaintId,
+  CivicCategory? category,
+  String location = 'Rajpur Road, Dehradun',
+  String issueType = 'Pothole',
+  String details = 'Road pothole near main crossroad',
+  bool duplicate = false,
+  String status = 'Submitted',
+  RemoteMessage? initialNotification,
+}) {
+  final cat = category ?? kCivicCategories.first;
+  final draft = _ComplaintDraft(
+    category: cat,
+    imageFile: XFile(''),
+    latitude: 30.3165,
+    longitude: 78.0322,
+    location: location,
+    road: NearbyRoad(
+      name: 'Rajpur Road',
+      roadType: 'secondary',
+      distanceMeters: 5.0,
+      latitude: 30.3165,
+      longitude: 78.0322,
+    ),
+    issueType: issueType,
+    details: details,
+  );
+  return _ComplaintSuccessStepScreen(
+    draft: draft,
+    complaintId: complaintId,
+    duplicate: duplicate,
+    status: status,
+    initialNotification: initialNotification,
+  );
 }
 
 // ============================================================

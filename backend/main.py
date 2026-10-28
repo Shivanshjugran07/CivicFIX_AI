@@ -7,20 +7,22 @@ import secrets
 import math
 import logging
 import base64
+import hashlib
 import json
 import threading
 from contextlib import asynccontextmanager
 import asyncio
-import torch
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
 
-# Prevent CPU thread oversubscription on containerized cloud runners
-try:
-    torch.set_num_threads(1)
-    torch.set_num_interop_threads(1)
-except Exception:
-    pass
+def _configure_torch_runtime():
+    """Configures CPU thread limits safely on first import of torch."""
+    try:
+        import torch
+        torch.set_num_threads(1)
+        torch.set_num_interop_threads(1)
+    except Exception:
+        pass
 
 
 from collections import defaultdict
@@ -30,7 +32,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel
-from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, Text, create_engine, text
+from sqlalchemy import Column, String, Float, Integer, Boolean, DateTime, Text, create_engine, text, func
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from ai.category_mapping import normalize_app_category
 from civic_scoring import (
@@ -51,7 +53,6 @@ from city_places_service import (
     CITY_PLACE_CATEGORIES,
     CITY_PLACES_DISCLAIMER,
 )
-from ultralytics import YOLO
 from PIL import Image, ImageOps
 import imagehash
 import io
@@ -153,6 +154,7 @@ else:
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
+    pool_recycle=int(os.getenv("DB_POOL_RECYCLE", "300")),
     pool_size=int(os.getenv("DB_POOL_SIZE", "5")),
     max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "5")),
 )
@@ -175,7 +177,7 @@ class ComplaintDB(Base):
     id = Column(String, primary_key=True, index=True)
     category = Column(String, nullable=False)
     severity = Column(String, default="Medium")
-    status = Column(String, default="Submitted")
+    status = Column(String, default="Submitted", index=True)
     location = Column(String, nullable=False)
     latitude = Column(Float, nullable=False)
     longitude = Column(Float, nullable=False)
@@ -186,8 +188,8 @@ class ComplaintDB(Base):
     corroboration_count = Column(Integer, default=0, nullable=False)
     assigned_department_id = Column(String, nullable=True)
     assigned_officer_id = Column(String, nullable=True)
-    reporter_user_id = Column(String, nullable=True)
-    reported_at = Column(DateTime, default=datetime.utcnow)
+    reporter_user_id = Column(String, nullable=True, index=True)
+    reported_at = Column(DateTime, default=datetime.utcnow, index=True)
 
 
 class NotificationDB(Base):
@@ -1345,10 +1347,21 @@ class _LazyYOLO:
     def __init__(self, model_path: str):
         self.model_path = model_path
         self._model = None
+        self._lock = threading.Lock()
 
     def _ensure_loaded(self):
         if self._model is None:
-            self._model = YOLO(self.model_path)
+            with self._lock:
+                if self._model is None:
+                    _configure_torch_runtime()
+                    try:
+                        from ultralytics import YOLO
+                        if not os.path.exists(self.model_path):
+                            raise FileNotFoundError(f"Model file not found at {self.model_path}")
+                        self._model = YOLO(self.model_path)
+                    except Exception as exc:
+                        logger.error("Failed to load YOLO model from %s: %s", self.model_path, exc)
+                        raise
         return self._model
 
     def predict(self, *args, **kwargs):
@@ -1686,6 +1699,57 @@ class NearbyCityPlacesResponse(BaseModel):
     disclaimer: str
 
 
+_STATIC_CACHE_LOCK = threading.Lock()
+_DEPT_CACHE: Optional[Dict[str, str]] = None
+_DEPT_CACHE_TIME: float = 0.0
+_OFFICER_CACHE: Optional[Dict[str, str]] = None
+_OFFICER_CACHE_TIME: float = 0.0
+_STATIC_CACHE_TTL = 300.0  # 5 minutes in seconds
+
+
+def get_cached_department_map(db: Session) -> Dict[str, str]:
+    global _DEPT_CACHE, _DEPT_CACHE_TIME
+    now = time.time()
+    with _STATIC_CACHE_LOCK:
+        if _DEPT_CACHE is not None and (now - _DEPT_CACHE_TIME) < _STATIC_CACHE_TTL:
+            return dict(_DEPT_CACHE)
+    try:
+        departments = db.query(DepartmentDB).all()
+        dept_map = {d.id: d.name for d in departments}
+        with _STATIC_CACHE_LOCK:
+            _DEPT_CACHE = dept_map
+            _DEPT_CACHE_TIME = now
+        return dict(dept_map)
+    except Exception as exc:
+        logger.warning("Failed to refresh department cache: %s", exc)
+        return dict(_DEPT_CACHE or {})
+
+
+def get_cached_officer_map(db: Session) -> Dict[str, str]:
+    global _OFFICER_CACHE, _OFFICER_CACHE_TIME
+    now = time.time()
+    with _STATIC_CACHE_LOCK:
+        if _OFFICER_CACHE is not None and (now - _OFFICER_CACHE_TIME) < _STATIC_CACHE_TTL:
+            return dict(_OFFICER_CACHE)
+    try:
+        officers = db.query(OfficerDB).all()
+        officer_map = {o.id: o.name for o in officers}
+        with _STATIC_CACHE_LOCK:
+            _OFFICER_CACHE = officer_map
+            _OFFICER_CACHE_TIME = now
+        return dict(officer_map)
+    except Exception as exc:
+        logger.warning("Failed to refresh officer cache: %s", exc)
+        return dict(_OFFICER_CACHE or {})
+
+
+def invalidate_static_metadata_cache():
+    global _DEPT_CACHE, _OFFICER_CACHE
+    with _STATIC_CACHE_LOCK:
+        _DEPT_CACHE = None
+        _OFFICER_CACHE = None
+
+
 def to_response(
     c: ComplaintDB,
     db: Session = None,
@@ -1698,14 +1762,14 @@ def to_response(
     if dept_map is not None and c.assigned_department_id:
         department_name = dept_map.get(c.assigned_department_id)
     elif db is not None and c.assigned_department_id:
-        dept = db.query(DepartmentDB).filter(DepartmentDB.id == c.assigned_department_id).first()
-        department_name = dept.name if dept else None
+        cached_depts = get_cached_department_map(db)
+        department_name = cached_depts.get(c.assigned_department_id)
 
     if officer_map is not None and c.assigned_officer_id:
         officer_name = officer_map.get(c.assigned_officer_id)
     elif db is not None and c.assigned_officer_id:
-        officer = db.query(OfficerDB).filter(OfficerDB.id == c.assigned_officer_id).first()
-        officer_name = officer.name if officer else None
+        cached_officers = get_cached_officer_map(db)
+        officer_name = cached_officers.get(c.assigned_officer_id)
 
     image_url = None
     if c.image_storage_path and c.image_storage_path.startswith("http"):
@@ -1795,21 +1859,12 @@ def promote_initial_admin():
         db.close()
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    initialize_firebase_admin()
-    # Schema changes are intentionally applied before startup with
-    # `alembic upgrade head`, never with create_all() in an app worker.
-    with engine.connect() as connection:
-        connection.execute(text("SELECT 1"))
-    logger.info("[STARTUP] Database connection verified")
-    if SEED_DEMO_DATA:
-        seed_data()
-    promote_initial_admin()
-
-    # Pre-warm Candidate 1 YOLO model on container boot to prevent cold-start latency
-    logger.info("[STARTUP] Candidate1 initialization starting")
+def _do_prewarm_models():
+    """Background model pre-warm without blocking server bind or health checks."""
+    logger.info("[STARTUP] Candidate1 background initialization starting")
     try:
+        _configure_torch_runtime()
+        import torch
         from ai.candidate1_adapter import Candidate1InferenceService
         import numpy as np
         svc = Candidate1InferenceService.get_instance()
@@ -1822,15 +1877,35 @@ async def lifespan(_: FastAPI):
                 device=svc.device,
             )
         logger.info(
-            "[STARTUP] Candidate1 initialized [MD5=%s, classes=%d, device=%s]",
+            "[STARTUP] Candidate1 initialized in background [MD5=%s, classes=%d, device=%s]",
             svc.md5,
             svc.num_classes,
             svc.device,
         )
     except Exception as exc:
-        logger.warning("Candidate 1 pre-warm skipped or failed: %s", exc)
+        logger.warning("Candidate 1 background pre-warm skipped or failed: %s", exc)
 
-    logger.info("[STARTUP] Application startup complete")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    initialize_firebase_admin()
+    # Schema changes are intentionally applied before startup with
+    # `alembic upgrade head`, never with create_all() in an app worker.
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        logger.info("[STARTUP] Database connection verified")
+    except Exception as exc:
+        logger.warning("[STARTUP] Initial database verification warning: %s", exc)
+
+    if SEED_DEMO_DATA:
+        seed_data()
+    promote_initial_admin()
+
+    # Pre-warm Candidate 1 YOLO model in a non-blocking background task
+    asyncio.create_task(asyncio.to_thread(_do_prewarm_models))
+
+    logger.info("[STARTUP] Application startup complete (ready for traffic)")
     yield
     engine.dispose()
 
@@ -2129,9 +2204,9 @@ def update_fcm_token(
 
 @app.get("/complaints", response_model=list[Complaint])
 def get_complaints(db: Session = Depends(get_db)):
-    dept_map = {d.id: d.name for d in db.query(DepartmentDB).all()}
-    officer_map = {o.id: o.name for o in db.query(OfficerDB).all()}
-    complaints = db.query(ComplaintDB).all()
+    dept_map = get_cached_department_map(db)
+    officer_map = get_cached_officer_map(db)
+    complaints = db.query(ComplaintDB).order_by(ComplaintDB.reported_at.desc()).all()
     return [to_response(c, dept_map=dept_map, officer_map=officer_map) for c in complaints]
 
 
@@ -2527,7 +2602,9 @@ _smart_route_cache_lock = threading.Lock()
 _SMART_ROUTE_CACHE_TTL_SECONDS = 300
 
 
-def format_maneuver_instruction(maneuver: Optional[dict], name: str) -> str:
+def format_maneuver_instruction(
+    maneuver: Optional[dict], name: str, is_final_destination: bool = True
+) -> str:
     """Constructs a clean, human-readable turn instruction from OSRM step maneuver."""
     if not maneuver:
         return f"Follow {name}" if name else "Continue on current road"
@@ -2538,7 +2615,9 @@ def format_maneuver_instruction(maneuver: Optional[dict], name: str) -> str:
     if m_type == "depart":
         return f"Head out on {name}" if name else "Depart"
     elif m_type == "arrive":
-        return "Arrive at destination"
+        if is_final_destination:
+            return "Arrive at destination"
+        return f"Arrive at stop {road_label}".strip() if road_label else "Arrive at intermediate stop"
     elif m_type == "turn":
         if modifier:
             return f"Turn {modifier} {road_label}".strip()
@@ -2758,13 +2837,17 @@ def get_smart_route(req: SmartRouteRequest, db: Session = Depends(get_db)):
 
         steps = []
         legs = r.get("legs", [])
-        for leg in legs:
+        num_legs = len(legs)
+        for leg_idx, leg in enumerate(legs):
+            is_final_leg = (leg_idx == num_legs - 1)
             for s in leg.get("steps", []):
                 s_name = s.get("name", "")
                 s_dist = float(s.get("distance", 0.0))
                 s_dur = float(s.get("duration", 0.0))
                 s_maneuver = s.get("maneuver")
-                s_instr = format_maneuver_instruction(s_maneuver, s_name)
+                s_instr = format_maneuver_instruction(
+                    s_maneuver, s_name, is_final_destination=is_final_leg
+                )
                 steps.append(
                     {
                         "instruction": s_instr,
@@ -3245,6 +3328,91 @@ async def check_complaint_duplicate(
     }
 
 
+_IDEMPOTENCY_CACHE: Dict[str, dict] = {}
+_IDEMPOTENCY_LOCK = threading.Lock()
+_IDEMPOTENCY_EXPIRY: Dict[str, float] = {}
+
+
+def compute_complaint_payload_fingerprint(
+    category: str,
+    latitude: float,
+    longitude: float,
+    image_bytes: Optional[bytes] = None,
+    severity: Optional[str] = None,
+    location: Optional[str] = None,
+) -> str:
+    """Computes a deterministic SHA-256 fingerprint for a complaint submission payload."""
+    hasher = hashlib.sha256()
+    norm_cat = (category or "").strip().lower()
+    hasher.update(norm_cat.encode("utf-8"))
+    hasher.update(f"{latitude:.6f},{longitude:.6f}".encode("utf-8"))
+    if severity:
+        hasher.update(severity.strip().lower().encode("utf-8"))
+    if location:
+        hasher.update(location.strip().lower().encode("utf-8"))
+    if image_bytes:
+        hasher.update(hashlib.sha256(image_bytes).hexdigest().encode("utf-8"))
+    return hasher.hexdigest()
+
+
+def get_idempotent_response(
+    key: str,
+    incoming_fingerprint: Optional[str] = None,
+) -> Optional[dict]:
+    """
+    Retrieves a cached idempotent response.
+    If incoming_fingerprint is provided and matches the cached fingerprint, returns the cached response.
+    If incoming_fingerprint is provided and does not match, raises HTTPException 409 Conflict.
+    """
+    now = time.time()
+    with _IDEMPOTENCY_LOCK:
+        if key in _IDEMPOTENCY_CACHE:
+            if now < _IDEMPOTENCY_EXPIRY.get(key, 0):
+                entry = _IDEMPOTENCY_CACHE[key]
+                if isinstance(entry, dict) and "response" in entry:
+                    cached_fingerprint = entry.get("fingerprint")
+                    if incoming_fingerprint is not None and cached_fingerprint is not None:
+                        if incoming_fingerprint != cached_fingerprint:
+                            logger.warning(
+                                "Idempotency conflict for key %s: payload fingerprint mismatch",
+                                key,
+                            )
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail="Idempotency key was reused with a conflicting request payload.",
+                            )
+                    return entry["response"]
+                return entry
+            else:
+                _IDEMPOTENCY_CACHE.pop(key, None)
+                _IDEMPOTENCY_EXPIRY.pop(key, None)
+    return None
+
+
+def set_idempotent_response(
+    key: str,
+    response_data: dict,
+    fingerprint: Optional[str] = None,
+    ttl_seconds: float = 600.0,
+):
+    now = time.time()
+    with _IDEMPOTENCY_LOCK:
+        if len(_IDEMPOTENCY_CACHE) > 500:
+            expired = [k for k, exp in _IDEMPOTENCY_EXPIRY.items() if now >= exp]
+            for k in expired:
+                _IDEMPOTENCY_CACHE.pop(k, None)
+                _IDEMPOTENCY_EXPIRY.pop(k, None)
+            if len(_IDEMPOTENCY_CACHE) > 500:
+                oldest = min(_IDEMPOTENCY_EXPIRY, key=_IDEMPOTENCY_EXPIRY.get)
+                _IDEMPOTENCY_CACHE.pop(oldest, None)
+                _IDEMPOTENCY_EXPIRY.pop(oldest, None)
+        _IDEMPOTENCY_CACHE[key] = {
+            "response": response_data,
+            "fingerprint": fingerprint,
+        }
+        _IDEMPOTENCY_EXPIRY[key] = now + ttl_seconds
+
+
 @app.post("/complaints/check-and-create")
 async def check_and_create_complaint(
     file: UploadFile = File(...),
@@ -3270,6 +3438,28 @@ async def check_and_create_complaint(
     If a duplicate is found, no new row is created — the existing
     complaint is returned instead, along with "duplicate": true.
     """
+    submission_token = (idempotency_key or x_request_id or "").strip()
+    idempotency_cache_key = None
+    payload_fingerprint = None
+    image_bytes = await file.read()
+    if submission_token:
+        user_scope = str(current_user.id) if current_user else "anon"
+        idempotency_cache_key = f"{user_scope}:{submission_token}"
+        payload_fingerprint = compute_complaint_payload_fingerprint(
+            category=category,
+            latitude=latitude,
+            longitude=longitude,
+            image_bytes=image_bytes,
+            severity=severity,
+            location=location,
+        )
+        cached_result = get_idempotent_response(
+            idempotency_cache_key,
+            incoming_fingerprint=payload_fingerprint,
+        )
+        if cached_result is not None:
+            logger.info("Idempotent complaint submission re-served for key: %s", idempotency_cache_key)
+            return cached_result
     # ------------------------------------------------------------
     # FINAL ROAD LOCATION SAFETY CHECK
     # ------------------------------------------------------------
@@ -3296,7 +3486,6 @@ async def check_and_create_complaint(
                 "Please move closer to the affected road and try again."
             ),
         )
-    image_bytes = await file.read()
     try:
         raw_image = Image.open(io.BytesIO(image_bytes))
         image = ImageOps.exif_transpose(raw_image).convert("RGB")
@@ -3328,11 +3517,18 @@ async def check_and_create_complaint(
             db.commit()
             db.refresh(existing)
 
-        return {
+        resp = {
             "duplicate": True,
             "message": "This issue appears to already be reported nearby.",
             "complaint": to_response(existing, db),
         }
+        if idempotency_cache_key:
+            set_idempotent_response(
+                idempotency_cache_key,
+                resp,
+                fingerprint=payload_fingerprint,
+            )
+        return resp
 
 
     # ------------------------------------------------------------
@@ -3591,11 +3787,18 @@ async def check_and_create_complaint(
             detail=f"Failed to submit complaint cleanly: {str(exc)}",
         ) from exc
 
-    return {
+    resp = {
         "duplicate": False,
         "message": "Complaint created.",
         "complaint": to_response(new_complaint, db),
     }
+    if idempotency_cache_key:
+        set_idempotent_response(
+            idempotency_cache_key,
+            resp,
+            fingerprint=payload_fingerprint,
+        )
+    return resp
 
 
 @app.patch("/complaints/{complaint_id}/status")
@@ -3642,11 +3845,16 @@ def update_status(
 
 @app.get("/stats")
 def get_stats(db: Session = Depends(get_db)):
-    rows = db.query(ComplaintDB.status).all()
-    total = len(rows)
-    in_progress = sum(1 for (st,) in rows if st == "In Progress")
-    resolved = sum(1 for (st,) in rows if st == "Resolved")
-    pending = sum(1 for (st,) in rows if st in ("Submitted", "Pending"))
+    status_counts = (
+        db.query(ComplaintDB.status, func.count(ComplaintDB.id))
+        .group_by(ComplaintDB.status)
+        .all()
+    )
+    counts = {st: cnt for st, cnt in status_counts if st is not None}
+    total = sum(counts.values())
+    in_progress = counts.get("In Progress", 0)
+    resolved = counts.get("Resolved", 0)
+    pending = counts.get("Submitted", 0) + counts.get("Pending", 0)
     return {
         "total": total,
         "in_progress": in_progress,
@@ -3675,6 +3883,7 @@ def create_department(
     db.add(dept)
     db.commit()
     db.refresh(dept)
+    invalidate_static_metadata_cache()
     return DepartmentOut(id=dept.id, name=dept.name)
 
 
@@ -3852,6 +4061,7 @@ def create_officer(
     )
     db.commit()
     db.refresh(officer)
+    invalidate_static_metadata_cache()
     return OfficerOut(
         id=officer.id,
         name=officer.name,
@@ -3901,6 +4111,7 @@ def update_officer_categories(
     )
     db.commit()
     db.refresh(officer)
+    invalidate_static_metadata_cache()
 
     dept = db.query(DepartmentDB).filter(DepartmentDB.id == officer.department_id).first()
     linked_user = db.query(UserDB).filter(UserDB.id == officer.user_id).first() if officer.user_id else None
@@ -3942,6 +4153,7 @@ def update_officer_status(
     )
     db.commit()
     db.refresh(officer)
+    invalidate_static_metadata_cache()
 
     dept = db.query(DepartmentDB).filter(DepartmentDB.id == officer.department_id).first()
     linked_user = db.query(UserDB).filter(UserDB.id == officer.user_id).first() if officer.user_id else None
